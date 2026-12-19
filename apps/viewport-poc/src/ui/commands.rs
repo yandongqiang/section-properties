@@ -1001,17 +1001,158 @@ impl Command {
     }
 }
 
+impl Command {
+    /// The command with stable id `id`, if it still exists (recent /
+    /// favourite lists persist ids across versions; unknown ids are
+    /// skipped by the palette instead of breaking it).
+    pub fn by_id(id: &str) -> Option<Command> {
+        Command::ALL.iter().copied().find(|c| c.id() == id)
+    }
+
+    /// Chinese label regardless of the live UI language (pinyin search
+    /// and the start page's favourite list use it in both languages).
+    /// Composed labels (`New: …`) already carry Chinese through `trf!`
+    /// when the UI is Chinese; in English the plain-label table covers
+    /// the rest.
+    pub fn label_zh(&self) -> String {
+        if viewport_poc::i18n::is_zh() {
+            return self.label();
+        }
+        let en = self.label_en();
+        viewport_poc::i18n::zh(&en)
+            .map(str::to_string)
+            .unwrap_or(en)
+    }
+
+    /// Pinyin-initial string of the Chinese label (`运行分析` → `yxfx`),
+    /// empty when the label has no known CJK character.
+    pub fn pinyin_initials(&self) -> String {
+        viewport_poc::pinyin::initials(&self.label_zh())
+    }
+
+    /// Workflow stage （建模/荷载/分析/设计/结果/工具） for palette grouping.
+    pub const fn workflow_stage(&self) -> super::nx::registry::WorkflowStage {
+        use super::nx::registry::WorkflowStage as W;
+        match self {
+            Command::Loads(_)
+            | Command::Moving(_)
+            | Command::AddNodeLoad
+            | Command::AddMemberLoad => W::Loads,
+            Command::Dynamics(_)
+            | Command::AnalysisRound(_)
+            | Command::RunAnalysis
+            | Command::SolverBackend(_) => W::Analysis,
+            Command::Psc(_)
+            | Command::Steel(_)
+            | Command::Concrete(_)
+            | Command::SteelIntl(_)
+            | Command::Timber(_)
+            | Command::Seismic(_)
+            | Command::Composite(_)
+            | Command::Building(_)
+            | Command::BridgeDesign(_)
+            | Command::Connections(_) => W::Design,
+            Command::ResultMode(_)
+            | Command::Results(_)
+            | Command::ToggleDeformed
+            | Command::ToggleDiagrams
+            | Command::Capture(_) => W::Results,
+            Command::UnitSystem
+            | Command::DefineUcs
+            | Command::ToggleCoordSystem
+            | Command::ModelTool(_)
+            | Command::Query
+            | Command::Properties(_)
+            | Command::Boundary(_)
+            | Command::Stage(_)
+            | Command::Cable(_)
+            | Command::General(_)
+            | Command::Plate(_)
+            | Command::Solid(_)
+            | Command::Bridge(_)
+            | Command::Storey(_)
+            | Command::SelectAll
+            | Command::Select(_)
+            | Command::BatchModify
+            | Command::AddSupport
+            | Command::DeleteSelection
+            | Command::ClearSelection => W::Modeling,
+            _ => W::Tools,
+        }
+    }
+}
+
 /// Rank the whole registry against `query` (best match first).
 ///
 /// Matching runs over `label`, `category` and `id`; ties are broken by label
 /// so the order is deterministic.  An empty query returns every command.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn search(query: &str) -> Vec<Command> {
+    search_ranked(query, &[], &[])
+}
+
+/// [`search`] with the palette's personalisation (GUI round G1):
+///
+/// * **Pinyin-initial matching** — an all-letter query also matches the
+///   pinyin initials of each command's Chinese label (`yxfx` → 运行分析，
+///   `hzzh` → 荷载组合）, in either UI language.  Pinyin scores are
+///   penalised so a direct label/id match always outranks a pinyin-only
+///   match for the same query.
+/// * **Favourites / recent** — with an empty query the list opens with
+///   the favourite commands (star order), then the recently used ones
+///   (newest first), then the rest of the registry; with a query,
+///   favourites and recent commands get a small score bonus.  Unknown
+///   persisted ids are skipped; every command still appears exactly once
+///   for an empty query (301 reachable).
+pub fn search_ranked(query: &str, favorites: &[String], recent: &[String]) -> Vec<Command> {
+    let query = query.trim();
+    if query.is_empty() {
+        let mut out: Vec<Command> = Vec::with_capacity(Command::ALL.len());
+        for id in favorites.iter().chain(recent.iter()) {
+            if let Some(cmd) = Command::by_id(id)
+                && !out.contains(&cmd)
+            {
+                out.push(cmd);
+            }
+        }
+        for cmd in Command::ALL {
+            if !out.contains(&cmd) {
+                out.push(cmd);
+            }
+        }
+        return out;
+    }
+    // Pinyin matching only for plain letter queries (ids contain dots /
+    // underscores, Chinese queries match the label directly).
+    let pinyin_query = query.chars().all(|c| c.is_ascii_alphabetic());
     let mut scored: Vec<(i32, Command)> = Command::ALL
         .iter()
         .filter_map(|&cmd| {
-            let haystacks = [cmd.label(), cmd.category().label().to_string(), cmd.id()];
-            let refs: [&str; 3] = [&haystacks[0], &haystacks[1], &haystacks[2]];
-            viewport_poc::commands::best_score(query, &refs).map(|score| (score, cmd))
+            let haystacks = [
+                cmd.label(),
+                cmd.label_zh(),
+                cmd.category().label().to_string(),
+                cmd.id(),
+            ];
+            let refs: [&str; 4] = [&haystacks[0], &haystacks[1], &haystacks[2], &haystacks[3]];
+            let direct = viewport_poc::commands::best_score(query, &refs);
+            let pinyin = pinyin_query.then(|| {
+                let initials = cmd.pinyin_initials();
+                viewport_poc::commands::fuzzy_score(query, &initials).map(|s| s / 2 - 10)
+            });
+            let mut score = match (direct, pinyin.flatten()) {
+                (Some(d), Some(p)) => d.max(p),
+                (Some(d), None) => d,
+                (None, Some(p)) => p,
+                (None, None) => return None,
+            };
+            let id = cmd.id();
+            if favorites.iter().any(|f| f == &id) {
+                score += 3;
+            } else if recent.iter().any(|r| r == &id) {
+                score += 1;
+            }
+            Some((score, cmd))
         })
         .collect();
     scored.sort_by(|a, b| {
@@ -1114,6 +1255,14 @@ impl ViewportApp {
                 viewport_poc::i18n::tr(reason)
             )));
             return;
+        }
+        // GUI round G1: remember the command for the palette's 最近使用
+        // section (the palette toggle itself and Exit are not recorded).
+        if !matches!(cmd, Command::TogglePalette | Command::Exit)
+            && self.nav.push_recent_command(&cmd.id())
+        {
+            #[cfg(not(test))]
+            self.persist_settings();
         }
         match cmd {
             // ── File ──
@@ -1412,6 +1561,44 @@ mod tests {
         assert!(search("workspace").contains(&Command::SwitchModule(WorkModule::Model)));
         assert!(search("boundary").contains(&Command::AddSupport));
         assert!(search("zzzz-not-a-command").is_empty());
+    }
+
+    /// GUI round G1: pinyin-initial search finds Chinese commands in
+    /// either UI language, and a direct label match outranks pinyin-only.
+    #[test]
+    fn search_matches_pinyin_initials() {
+        assert_eq!(Command::RunAnalysis.pinyin_initials(), "yxfx");
+        assert_eq!(search("yxfx")[0], Command::RunAnalysis);
+        assert!(
+            search("xjk").contains(&Command::New),
+            "新建空模型 by initials"
+        );
+        assert!(
+            search("mlmb").contains(&Command::TogglePalette),
+            "命令面板 by initials"
+        );
+        // Direct English label match still wins over pinyin-only matches.
+        assert_eq!(search("undo")[0], Command::Undo);
+        assert_eq!(search("tog")[0].label(), "Toggle Cut-Face Cap");
+    }
+
+    /// GUI round G1: empty query opens with favourites then recent, every
+    /// command exactly once (301 reachable); unknown ids are skipped.
+    #[test]
+    fn search_ranked_puts_favorites_then_recent_first() {
+        let favorites = vec!["tools.palette".to_string(), "no.such.command".into()];
+        let recent = vec!["analysis.run".to_string(), "tools.palette".into()];
+        let out = search_ranked("", &favorites, &recent);
+        assert_eq!(out.len(), 301);
+        assert_eq!(out[0], Command::TogglePalette);
+        assert_eq!(out[1], Command::RunAnalysis);
+        let mut ids: Vec<String> = out.iter().map(|c| c.id()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 301, "no duplicates, none dropped");
+        // With a query, a favourite gets a bonus but matching still rules.
+        let out = search_ranked("yxfx", &["analysis.run".to_string()], &[]);
+        assert_eq!(out[0], Command::RunAnalysis);
     }
 
     #[test]

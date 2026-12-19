@@ -247,6 +247,117 @@ pub fn tab_named(name: &str) -> Option<usize> {
     TABS.iter().position(|t| t.name == name)
 }
 
+// ── Workflow grouping (GUI round G1) ────────────────────────────────────
+//
+// The registry above keeps the Civil NX tab/panel structure (it is the
+// feature-map source and the placeholder paths quote it), so the G1
+// "regroup by workflow" is a *display* regrouping: the Ribbon tab row
+// orders the existing tabs by engineering workflow stage —
+// 建模 → 荷载 → 分析 → 设计 → 结果 → 工具 — with a stage strip over the
+// tab row, and no tab, panel or command is removed or renamed.  The
+// old → new tab order is:
+//
+//   old: Project, View, Structure, Bridge, Node/Element, Properties,
+//        Boundary, Load, Analysis, Results, Pushover, Design, Rating, Apps
+//   new: Structure, Bridge, Node/Element, Properties, Boundary (建模),
+//        Load (荷载), Analysis, Pushover (分析), Design, Rating (设计),
+//        Results (结果), Project, View, Apps (工具)
+//
+// `nx_tab` stays an index into `TABS`; only the tab-row iteration order
+// changes (`display_order`), so module sync, `NX_TAB=<name>` and every
+// registry test are unaffected.
+
+/// Engineering workflow stage a Ribbon tab (or command) belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WorkflowStage {
+    /// 建模 — structure / bridge / node-element / properties / boundary.
+    Modeling,
+    /// 荷载 — load definition.
+    Loads,
+    /// 分析 — analysis control / perform / pushover.
+    Analysis,
+    /// 设计 — design checks / rating.
+    Design,
+    /// 结果 — result display / tables.
+    Results,
+    /// 工具 — project settings / view / apps.
+    Tools,
+}
+
+impl WorkflowStage {
+    /// All stages in workflow order.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub const ALL: [WorkflowStage; 6] = [
+        WorkflowStage::Modeling,
+        WorkflowStage::Loads,
+        WorkflowStage::Analysis,
+        WorkflowStage::Design,
+        WorkflowStage::Results,
+        WorkflowStage::Tools,
+    ];
+
+    /// English label (the string-table key; Chinese via `tr`).
+    pub const fn label(self) -> &'static str {
+        match self {
+            WorkflowStage::Modeling => "Modeling",
+            WorkflowStage::Loads => "Loads",
+            WorkflowStage::Analysis => "Analysis",
+            WorkflowStage::Design => "Design",
+            WorkflowStage::Results => "Results",
+            WorkflowStage::Tools => "Tools",
+        }
+    }
+}
+
+/// Workflow stage of the Ribbon tab named `name` (`None` for an unknown
+/// name — the tab row then treats it as 工具 so nothing disappears).
+pub fn tab_stage(name: &str) -> Option<WorkflowStage> {
+    Some(match name {
+        "Structure" | "Bridge" | "Node / Element" | "Properties" | "Boundary" => {
+            WorkflowStage::Modeling
+        }
+        "Load" => WorkflowStage::Loads,
+        "Analysis" | "Pushover" => WorkflowStage::Analysis,
+        "Design" | "Rating" => WorkflowStage::Design,
+        "Results" => WorkflowStage::Results,
+        "Project" | "View" | "Apps" | "File" => WorkflowStage::Tools,
+        _ => return None,
+    })
+}
+
+/// Ribbon tab-row display order: indices into [`TABS`], grouped by
+/// workflow stage (stable within a stage).  A permutation of `0..TABS.len()`
+/// — every tab stays reachable, only the order changes.
+pub fn display_order() -> Vec<usize> {
+    let mut order: Vec<usize> = (0..TABS.len()).collect();
+    order.sort_by_key(|&i| tab_stage(TABS[i].name).unwrap_or(WorkflowStage::Tools));
+    order
+}
+
+/// Where a command lives in the Ribbon: `(tab, panel, status)` of the
+/// first non-shortcut registry item wired to it (File menu included;
+/// drop-down sub-commands resolve to their parent item).  `None` when the
+/// command has no Ribbon entry (palette / shortcut only) — the palette
+/// then shows no location hint instead of inventing one.
+pub fn command_location(cmd: Command) -> Option<(&'static str, &'static str, Status)> {
+    for tab in std::iter::once(&FILE_MENU).chain(TABS.iter()) {
+        for (_, panel, item) in tab.items() {
+            if item.shortcut {
+                continue;
+            }
+            if item.command == Some(cmd) {
+                return Some((tab.name, panel.name, item.status));
+            }
+            for sub in item.sub {
+                if sub_item(item, sub).command == Some(cmd) {
+                    return Some((tab.name, panel.name, item.status));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Counts of (done, partial, todo) items over the whole registry.
 pub fn status_counts() -> (usize, usize, usize) {
     let mut c = (0, 0, 0);
@@ -439,6 +550,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// GUI round G1: the workflow display order is a permutation of all
+    /// tabs (none removed), grouped 建模→荷载→分析→设计→结果→工具， and every
+    /// one of the 301 palette commands stays reachable (palette lists the
+    /// whole registry; Ribbon location resolves for the wired majority).
+    #[test]
+    fn workflow_display_order_keeps_every_tab_and_command() {
+        let order = display_order();
+        assert_eq!(order.len(), TABS.len());
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..TABS.len()).collect::<Vec<_>>());
+        let stages: Vec<WorkflowStage> = order
+            .iter()
+            .map(|&i| tab_stage(TABS[i].name).expect("every tab has a stage"))
+            .collect();
+        assert!(
+            stages.windows(2).all(|w| w[0] <= w[1]),
+            "stages must be grouped in workflow order: {stages:?}"
+        );
+        for stage in WorkflowStage::ALL {
+            assert!(stages.contains(&stage), "stage {stage:?} has a tab");
+        }
+        // All 301 commands reachable through the palette registry.
+        assert_eq!(Command::ALL.len(), 301);
+        let located = Command::ALL
+            .iter()
+            .filter(|&&c| command_location(c).is_some())
+            .count();
+        println!("commands with a Ribbon location: {located}/301");
+        assert!(
+            located >= 250,
+            "most commands carry a Ribbon location hint, got {located}"
+        );
+        // Spot-check the hint + badge source.
+        let (tab, _panel, _status) =
+            command_location(Command::RunAnalysis).expect("Run Analysis is on the Ribbon");
+        assert_eq!(tab, "Analysis");
     }
 
     #[test]

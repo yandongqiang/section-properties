@@ -264,14 +264,23 @@ struct ViewportApp {
     storey: ui::nx::storey::StoreyState,
     /// AI assistant pane (AI round 1; Ribbon + palette only).
     ai: ui::ai::AiUi,
+    /// Navigation preferences (GUI round G1): start-page toggle, recent
+    /// files, palette recent / favourite commands (persisted in settings).
+    nav: persistence::NavPrefs,
+    /// Start page overlay open (GUI round G1; Ribbon 首页 reopens it).
+    start_open: bool,
+    /// Inline notice on the start page (e.g. a recent file is missing).
+    start_notice: Option<String>,
 }
 
 /// Action waiting for unsaved-changes confirmation.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum PendingAction {
     None,
     New,
     Open,
+    /// Open a specific recent file (start page, GUI round G1).
+    OpenPath(std::path::PathBuf),
     Clear,
     LoadPreset(model::PresetModel),
 }
@@ -552,6 +561,9 @@ impl eframe::App for ViewportApp {
 
         // ── Command Palette (Phase 159-A; modal overlay, Ctrl+Shift+P) ───
         ui::palette::show(self, ctx);
+
+        // ── Start page (GUI round G1; launch overlay / Ribbon 首页) ────
+        ui::startpage::show(self, ctx);
 
         // ── Screenshot reply (Phase P7-3 C1) ────────────────────────────
         // `ViewportCommand::Screenshot` is answered by eframe *after* the
@@ -1171,6 +1183,16 @@ fn main() -> eframe::Result {
             // `open_from_path`; startup itself never fails on it.
             if let Some(path) = &cli_project {
                 app.open_from_path(path);
+            }
+            // Start page (GUI round G1): on by default, skipped with a CLI
+            // project argument (see `ui::startpage`).
+            ui::startpage::maybe_show_on_launch(&mut app, cli_project.is_some());
+            // Debug screenshot hook: NX_PALETTE=<query> opens the command
+            // palette with that query typed.
+            #[cfg(debug_assertions)]
+            if let Ok(q) = std::env::var("NX_PALETTE") {
+                app.start_open = false;
+                ui::palette::open_with_query(&mut app, &q);
             }
             match gl_status {
                 Ok(()) => app.messages.push(AppMessage::info(trf!(

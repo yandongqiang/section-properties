@@ -26,6 +26,9 @@ const ROWS: usize = 3;
 const CAPTION_SIZE: f32 = 10.0;
 /// Command text size.
 const ITEM_SIZE: f32 = 11.5;
+/// Tab-row button height (GUI round G1: one consistent height for the
+/// File / 首页 / tab buttons).
+const TAB_H: f32 = 24.0;
 
 /// The placeholder currently shown in the "Not implemented" dialog.
 #[derive(Debug, Clone)]
@@ -54,25 +57,72 @@ pub fn show_ribbon(app: &mut ViewportApp, root: &mut egui::Ui) {
     sync_tab_with_module(app);
     egui::Panel::top("nx_ribbon").show(root, |ui| {
         // ── Tab row ──
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            file_button(app, ui);
-            ui.add_space(4.0);
-            for (i, tab) in TABS.iter().enumerate() {
-                let selected = app.nx_tab == i;
-                let text = egui::RichText::new(trs(tab.name)).size(theme::TEXT_BODY);
-                let text = if selected { text.strong() } else { text };
-                if ui.add(egui::Button::selectable(selected, text)).clicked() {
-                    if app.nx_tab != i {
-                        app.nx_mode = 0;
+        // GUI round G1: tabs are grouped by engineering workflow stage
+        // （建模 → 荷载 → 分析 → 设计 → 结果 → 工具， see
+        // `registry::display_order`) with a small stage label before each
+        // group; the registry order itself is unchanged and no tab is
+        // removed.  The row scrolls horizontally on narrow windows
+        // instead of cutting tabs off.
+        egui::ScrollArea::horizontal()
+            .id_salt("nx_ribbon_tabs")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    file_button(app, ui);
+                    // 首页 (start page) — chrome button, not a registry
+                    // command, so the 301-command registry is unchanged.
+                    let home = egui::RichText::new(trf!("Start", "首页")).size(theme::TEXT_BODY);
+                    if ui
+                        .add(
+                            egui::Button::selectable(app.start_open, home)
+                                .min_size(egui::vec2(0.0, TAB_H)),
+                        )
+                        .on_hover_text(trf!(
+                            "Start page: recent files, samples, wizards",
+                            "开始页：最近文件、示例模型、向导"
+                        ))
+                        .clicked()
+                    {
+                        super::super::startpage::open(app);
                     }
-                    app.nx_tab = i;
-                    if let Some(m) = tab.module {
-                        app.module = m;
+                    ui.add_space(4.0);
+                    let mut last_stage: Option<registry::WorkflowStage> = None;
+                    for i in registry::display_order() {
+                        let tab = &TABS[i];
+                        let stage =
+                            registry::tab_stage(tab.name).unwrap_or(registry::WorkflowStage::Tools);
+                        if last_stage != Some(stage) {
+                            if last_stage.is_some() {
+                                ui.separator();
+                            }
+                            ui.label(
+                                theme::small(trs(stage.label()))
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                            last_stage = Some(stage);
+                        }
+                        let selected = app.nx_tab == i;
+                        let text = egui::RichText::new(trs(tab.name)).size(theme::TEXT_BODY);
+                        let text = if selected { text.strong() } else { text };
+                        if ui
+                            .add(
+                                egui::Button::selectable(selected, text)
+                                    .min_size(egui::vec2(0.0, TAB_H)),
+                            )
+                            .clicked()
+                        {
+                            if app.nx_tab != i {
+                                app.nx_mode = 0;
+                            }
+                            app.nx_tab = i;
+                            if let Some(m) = tab.module {
+                                app.module = m;
+                            }
+                        }
                     }
-                }
-            }
-        });
+                });
+            });
         ui.add_space(1.0);
         // ── Panel row ──
         let tab = TABS[app.nx_tab.min(TABS.len() - 1)];

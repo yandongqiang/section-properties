@@ -20,6 +20,142 @@ pub struct WindowPrefs {
     pub height: f32,
 }
 
+/// Navigation preferences (GUI round G1): the start page, the recent-file
+/// list it shows, and the command palette's recent / favourite commands.
+///
+/// Additive `AppSettings` field: absent in older settings files → defaults
+/// (start page on, empty lists); written only when it differs from the
+/// defaults, so older files stay byte-for-byte unchanged until the user
+/// opens a project or runs a command.  Every code-derived cap here is
+/// GUI-editable on the start page （最近文件上限） with the defaults below.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NavPrefs {
+    /// Show the start page on launch (skipped when a project file is
+    /// given on the command line).  Default on; the start page itself and
+    /// the Ribbon 首页 button can turn it off / reopen it any time.
+    #[serde(default = "default_true")]
+    pub show_start_page: bool,
+    /// Most recently opened / saved project paths, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_files: Vec<String>,
+    /// Maximum entries kept in [`recent_files`](Self::recent_files)
+    /// (GUI-editable on the start page, clamped to `1..=50`).
+    #[serde(default = "default_recent_limit")]
+    pub recent_limit: usize,
+    /// Most recently executed command ids (`Command::id`), newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_commands: Vec<String>,
+    /// Favourite command ids, in the order they were starred.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorite_commands: Vec<String>,
+}
+
+/// `true` default for serde bool fields that default on.
+fn default_true() -> bool {
+    true
+}
+
+/// Default recent-file cap (GUI-editable, see [`NavPrefs::recent_limit`]).
+fn default_recent_limit() -> usize {
+    NavPrefs::DEFAULT_RECENT_LIMIT
+}
+
+impl Default for NavPrefs {
+    fn default() -> Self {
+        Self {
+            show_start_page: true,
+            recent_files: Vec::new(),
+            recent_limit: Self::DEFAULT_RECENT_LIMIT,
+            recent_commands: Vec::new(),
+            favorite_commands: Vec::new(),
+        }
+    }
+}
+
+impl NavPrefs {
+    /// Default cap for the recent-file list.
+    pub const DEFAULT_RECENT_LIMIT: usize = 10;
+    /// Cap for the recent-command list (palette section).
+    pub const RECENT_COMMAND_LIMIT: usize = 12;
+    /// Cap for the favourite-command list (palette section).
+    pub const FAVORITE_LIMIT: usize = 32;
+
+    /// Whether these are exactly the defaults (then nothing is written).
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Clamp / de-duplicate values from a hand-edited settings file.
+    pub fn sanitized(mut self) -> Self {
+        self.recent_limit = self.recent_limit.clamp(1, 50);
+        dedupe_keep_first(&mut self.recent_files);
+        self.recent_files.truncate(self.recent_limit);
+        dedupe_keep_first(&mut self.recent_commands);
+        self.recent_commands.truncate(Self::RECENT_COMMAND_LIMIT);
+        dedupe_keep_first(&mut self.favorite_commands);
+        self.favorite_commands.truncate(Self::FAVORITE_LIMIT);
+        self
+    }
+
+    /// Record `path` as the most recent project file (moved to the front
+    /// when already listed, capped at [`recent_limit`](Self::recent_limit)).
+    /// Returns whether the list changed.
+    pub fn push_recent_file(&mut self, path: &str) -> bool {
+        push_front_capped(&mut self.recent_files, path, self.recent_limit.max(1))
+    }
+
+    /// Drop `path` from the recent-file list.  Returns whether it was there.
+    pub fn remove_recent_file(&mut self, path: &str) -> bool {
+        let before = self.recent_files.len();
+        self.recent_files.retain(|p| p != path);
+        self.recent_files.len() != before
+    }
+
+    /// Record a command id as most recently used.  Returns whether the
+    /// list changed (re-running the newest command changes nothing).
+    pub fn push_recent_command(&mut self, id: &str) -> bool {
+        push_front_capped(&mut self.recent_commands, id, Self::RECENT_COMMAND_LIMIT)
+    }
+
+    /// Whether command `id` is a favourite.
+    pub fn is_favorite(&self, id: &str) -> bool {
+        self.favorite_commands.iter().any(|f| f == id)
+    }
+
+    /// Star / unstar command `id`; returns the new favourite state.
+    pub fn toggle_favorite(&mut self, id: &str) -> bool {
+        if let Some(i) = self.favorite_commands.iter().position(|f| f == id) {
+            self.favorite_commands.remove(i);
+            false
+        } else {
+            self.favorite_commands.push(id.to_string());
+            self.favorite_commands.truncate(Self::FAVORITE_LIMIT);
+            true
+        }
+    }
+}
+
+/// Move-or-insert `value` at the front of `list`, capped at `limit`.
+/// Empty values are ignored.  Returns whether the list changed.
+fn push_front_capped(list: &mut Vec<String>, value: &str, limit: usize) -> bool {
+    if value.trim().is_empty() {
+        return false;
+    }
+    if list.first().is_some_and(|v| v == value) && list.len() <= limit {
+        return false;
+    }
+    list.retain(|v| v != value);
+    list.insert(0, value.to_string());
+    list.truncate(limit);
+    true
+}
+
+/// Remove duplicates and blank entries, keeping the first occurrence.
+fn dedupe_keep_first(list: &mut Vec<String>) {
+    let mut seen = std::collections::HashSet::new();
+    list.retain(|v| !v.trim().is_empty() && seen.insert(v.clone()));
+}
+
 /// Application settings persisted outside of any project.
 ///
 /// Kept deliberately small: the chrome theme plus the cheaply captured window
@@ -102,6 +238,11 @@ pub struct AppSettings {
     /// when they differ from the defaults.
     #[serde(default, skip_serializing_if = "crate::ai::AiPrefs::is_default")]
     pub ai: crate::ai::AiPrefs,
+    /// Navigation preferences (GUI round G1): start page toggle, recent
+    /// files, palette recent / favourite commands.  Additive: absent →
+    /// defaults (start page on); written only when non-default.
+    #[serde(default, skip_serializing_if = "NavPrefs::is_default")]
+    pub nav: NavPrefs,
 }
 
 impl AppSettings {
@@ -110,6 +251,7 @@ impl AppSettings {
         self.view = self.view.sanitized();
         self.snap = self.snap.sanitized();
         self.ai = self.ai.sanitized();
+        self.nav = self.nav.sanitized();
         self
     }
 
@@ -141,6 +283,7 @@ impl Default for AppSettings {
             capture_dir: None,
             update: Default::default(),
             ai: Default::default(),
+            nav: Default::default(),
         }
     }
 }
@@ -384,6 +527,7 @@ mod tests {
             capture_dir: None,
             update: Default::default(),
             ai: Default::default(),
+            nav: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -450,6 +594,7 @@ mod tests {
             capture_dir: None,
             update: Default::default(),
             ai: Default::default(),
+            nav: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -604,6 +749,7 @@ mod tests {
                 capture_dir: None,
                 update: Default::default(),
                 ai: Default::default(),
+                nav: Default::default(),
             },
         )
         .unwrap();
@@ -766,6 +912,7 @@ mod tests {
                 capture_dir: None,
                 update: Default::default(),
                 ai: Default::default(),
+                nav: Default::default(),
             },
         )
         .unwrap();
@@ -836,5 +983,84 @@ mod tests {
         assert!(warning.is_some(), "corrupt layout must be reported");
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// GUI round G1: nav prefs (start page / recent files / recent +
+    /// favourite commands) round-trip, defaults are not written, and an
+    /// older settings file without the field loads with the start page on.
+    #[test]
+    fn nav_prefs_round_trip_and_old_file_compat() {
+        let path = std::env::temp_dir().join("test_nav_prefs_round_trip.json");
+        let _ = std::fs::remove_file(&path);
+        save_settings(&path, &AppSettings::default()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("\"nav\""),
+            "default nav prefs not written: {text}"
+        );
+        let mut changed = AppSettings::default();
+        changed.nav.show_start_page = false;
+        changed.nav.recent_limit = 5;
+        changed.nav.push_recent_file("D:/models/a.saproject");
+        changed.nav.push_recent_file("D:/models/b.saproject");
+        changed.nav.push_recent_command("analysis.run");
+        changed.nav.toggle_favorite("tools.palette");
+        save_settings(&path, &changed).unwrap();
+        let (loaded, warning) = load_settings_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded.nav, changed.nav);
+        assert_eq!(
+            loaded.nav.recent_files,
+            ["D:/models/b.saproject", "D:/models/a.saproject"],
+            "newest first"
+        );
+        // Older settings file (no nav field) → start page on, empty lists.
+        std::fs::write(&path, br#"{"dark_mode":true}"#).unwrap();
+        let (old, warning) = load_settings_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(old.nav, NavPrefs::default());
+        assert!(old.nav.show_start_page);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Recent lists de-duplicate, move-to-front, cap, and survive a
+    /// hand-edited file with duplicates / blanks / an out-of-range limit.
+    #[test]
+    fn nav_recent_lists_dedupe_cap_and_sanitize() {
+        let mut nav = NavPrefs {
+            recent_limit: 3,
+            ..NavPrefs::default()
+        };
+        assert!(nav.push_recent_file("a"));
+        assert!(nav.push_recent_file("b"));
+        assert!(!nav.push_recent_file("b"), "already newest: no change");
+        assert!(nav.push_recent_file("a"), "re-open moves to front");
+        assert_eq!(nav.recent_files, ["a", "b"]);
+        nav.push_recent_file("c");
+        nav.push_recent_file("d");
+        assert_eq!(nav.recent_files, ["d", "c", "a"], "capped at the limit");
+        assert!(nav.remove_recent_file("c"));
+        assert!(!nav.remove_recent_file("c"));
+        assert!(!nav.push_recent_file("  "), "blank paths are ignored");
+
+        assert!(nav.push_recent_command("analysis.run"));
+        assert!(!nav.push_recent_command("analysis.run"));
+        assert!(nav.toggle_favorite("analysis.run"));
+        assert!(nav.is_favorite("analysis.run"));
+        assert!(!nav.toggle_favorite("analysis.run"));
+        assert!(!nav.is_favorite("analysis.run"));
+
+        let messy = NavPrefs {
+            show_start_page: true,
+            recent_files: vec!["x".into(), "x".into(), "".into(), "y".into()],
+            recent_limit: 999,
+            recent_commands: vec!["a".into(), "a".into()],
+            favorite_commands: vec!["f".into(), "f".into()],
+        }
+        .sanitized();
+        assert_eq!(messy.recent_limit, 50, "limit clamps to 1..=50");
+        assert_eq!(messy.recent_files, ["x", "y"]);
+        assert_eq!(messy.recent_commands, ["a"]);
+        assert_eq!(messy.favorite_commands, ["f"]);
     }
 }
