@@ -475,8 +475,9 @@ impl DialogHost {
     }
 }
 
-/// Widest a floating tool dialog may grow (points).
-pub const DIALOG_MAX_WIDTH: f32 = 680.0;
+/// Widest a floating tool dialog may grow (points) — the wide step of
+/// the design-language dialog widths (`ui::theme`).
+pub const DIALOG_MAX_WIDTH: f32 = super::theme::DIALOG_WIDTH_WIDE;
 
 /// Opt-in docking for a tool dialog window (see the module docs).
 pub trait DockableWindow: Sized {

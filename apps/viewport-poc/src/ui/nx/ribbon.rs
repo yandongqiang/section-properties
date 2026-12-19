@@ -565,7 +565,7 @@ fn paint_item(app: &ViewportApp, ui: &mut egui::Ui, item: &NxItem, label: &str) 
         match item.status {
             Status::Done => {}
             Status::Partial => {
-                painter.circle_filled(c, 2.2, theme::STALE_C);
+                painter.circle_filled(c, 2.2, theme::partial_color(visuals.dark_mode));
             }
             Status::Todo => {
                 painter.circle_stroke(
@@ -591,7 +591,7 @@ fn menu_entry(app: &ViewportApp, ui: &mut egui::Ui, item: &NxItem, label: &str) 
     let font = egui::FontId::proportional(theme::TEXT_BODY);
     let mut job = egui::text::LayoutJob::default();
     job.append(label, 0.0, egui::TextFormat::simple(font.clone(), color));
-    if let Some((marker, c)) = status_marker(item.status, weak) {
+    if let Some((marker, c)) = status_marker(item.status, weak, ui.visuals().dark_mode) {
         job.append(marker, 6.0, egui::TextFormat::simple(font, c));
     }
     ui.add(egui::Button::new(job).frame(false))
@@ -602,10 +602,11 @@ fn menu_entry(app: &ViewportApp, ui: &mut egui::Ui, item: &NxItem, label: &str) 
 pub(crate) fn status_marker(
     status: Status,
     weak: egui::Color32,
+    dark: bool,
 ) -> Option<(&'static str, egui::Color32)> {
     match status {
         Status::Done => None,
-        Status::Partial => Some(("\u{2022}", theme::STALE_C)),
+        Status::Partial => Some(("\u{2022}", theme::partial_color(dark))),
         Status::Todo => Some(("\u{25cb}", weak)),
     }
 }

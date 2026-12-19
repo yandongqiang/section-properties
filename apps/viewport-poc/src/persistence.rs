@@ -20,6 +20,27 @@ pub struct WindowPrefs {
     pub height: f32,
 }
 
+/// Interface font-size steps (GUI round G2): whole-window zoom factors
+/// offered in View Options, persisted as [`AppSettings::font_scale`].
+/// Code defaults, GUI-editable; a hand-edited settings value snaps to
+/// the nearest step.
+pub const FONT_SCALES: [f32; 4] = [0.9, 1.0, 1.1, 1.25];
+
+/// Default interface font scale (no zoom).
+pub const DEFAULT_FONT_SCALE: f32 = 1.0;
+
+/// Snap an arbitrary (hand-edited / stale) font scale to the nearest
+/// offered step; non-finite values fall back to the default.
+pub fn snap_font_scale(v: f32) -> f32 {
+    if !v.is_finite() {
+        return DEFAULT_FONT_SCALE;
+    }
+    FONT_SCALES
+        .into_iter()
+        .min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+        .unwrap_or(DEFAULT_FONT_SCALE)
+}
+
 /// Navigation preferences (GUI round G1): the start page, the recent-file
 /// list it shows, and the command palette's recent / favourite commands.
 ///
@@ -243,16 +264,30 @@ pub struct AppSettings {
     /// defaults (start page on); written only when non-default.
     #[serde(default, skip_serializing_if = "NavPrefs::is_default")]
     pub nav: NavPrefs,
+    /// Interface font scale (GUI round G2): one of [`FONT_SCALES`],
+    /// applied as the egui zoom factor.  Additive, optional field:
+    /// absent (older settings files) means 1.0; written only once the
+    /// user picks a step, so older files stay byte-for-byte unchanged
+    /// until then.  Hand-edited values snap to the nearest step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_scale: Option<f32>,
 }
 
 impl AppSettings {
     /// Clamp out-of-range values from a hand-edited settings file.
     pub fn sanitized(mut self) -> Self {
+        self.font_scale = self.font_scale.map(snap_font_scale);
         self.view = self.view.sanitized();
         self.snap = self.snap.sanitized();
         self.ai = self.ai.sanitized();
         self.nav = self.nav.sanitized();
         self
+    }
+
+    /// The interface font scale these settings select (absent → 1.0,
+    /// hand-edited values snapped to the nearest offered step).
+    pub fn ui_font_scale(&self) -> f32 {
+        self.font_scale.map_or(DEFAULT_FONT_SCALE, snap_font_scale)
     }
 
     /// The UI language these settings select (absent / unknown → 中文).
@@ -284,6 +319,7 @@ impl Default for AppSettings {
             update: Default::default(),
             ai: Default::default(),
             nav: Default::default(),
+            font_scale: None,
         }
     }
 }
@@ -528,6 +564,7 @@ mod tests {
             update: Default::default(),
             ai: Default::default(),
             nav: Default::default(),
+            font_scale: Some(1.25),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -595,6 +632,7 @@ mod tests {
             update: Default::default(),
             ai: Default::default(),
             nav: Default::default(),
+            font_scale: None,
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -750,6 +788,7 @@ mod tests {
                 update: Default::default(),
                 ai: Default::default(),
                 nav: Default::default(),
+                font_scale: None,
             },
         )
         .unwrap();
@@ -913,6 +952,7 @@ mod tests {
                 update: Default::default(),
                 ai: Default::default(),
                 nav: Default::default(),
+                font_scale: None,
             },
         )
         .unwrap();
@@ -1062,5 +1102,32 @@ mod tests {
         assert_eq!(messy.recent_files, ["x", "y"]);
         assert_eq!(messy.recent_commands, ["a"]);
         assert_eq!(messy.favorite_commands, ["f"]);
+    }
+
+    /// G2: font scale steps snap, absent means 1.0, and a default
+    /// settings file does not grow the new key.
+    #[test]
+    fn font_scale_snaps_to_offered_steps() {
+        assert_eq!(FONT_SCALES, [0.9, 1.0, 1.1, 1.25]);
+        for step in FONT_SCALES {
+            assert_eq!(snap_font_scale(step), step);
+        }
+        assert_eq!(snap_font_scale(1.17), 1.1);
+        assert_eq!(snap_font_scale(1.18), 1.25);
+        assert_eq!(snap_font_scale(0.5), 0.9);
+        assert_eq!(snap_font_scale(3.0), 1.25);
+        assert_eq!(snap_font_scale(f32::NAN), DEFAULT_FONT_SCALE);
+        assert_eq!(AppSettings::default().ui_font_scale(), 1.0);
+        let json = serde_json::to_string(&AppSettings::default()).unwrap();
+        assert!(
+            !json.contains("font_scale"),
+            "default file unchanged: {json}"
+        );
+        let odd = AppSettings {
+            font_scale: Some(1.17),
+            ..AppSettings::default()
+        }
+        .sanitized();
+        assert_eq!(odd.font_scale, Some(1.1));
     }
 }

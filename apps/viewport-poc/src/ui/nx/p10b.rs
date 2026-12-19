@@ -148,12 +148,6 @@ impl ViewportApp {
     }
 }
 
-fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
-        .on_hover_text(tr("Reset to the default"))
-        .clicked()
-}
-
 fn case_name(model: &viewport_poc::edit_model::EditModel, c: u32) -> String {
     model
         .load_case(LoadCaseId(c))
@@ -211,7 +205,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.selectable_value(&mut d.target_ulf, n.clone(), trs(n));
                         }
                     });
-                if reset(ui, !d.target_ulf.is_empty()) {
+                if theme::reset_button(ui, !d.target_ulf.is_empty()) {
                     d.target_ulf.clear();
                 }
                 ui.end_row();
@@ -220,13 +214,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.set_max_width(VALUE_W);
                     ui.checkbox(&mut d.closure_iteration, theme::small(tr("forward cable forces = target (linear influence)")));
                 });
-                if reset(ui, d.closure_iteration != def.closure_iteration) {
+                if theme::reset_button(ui, d.closure_iteration != def.closure_iteration) {
                     d.closure_iteration = def.closure_iteration;
                 }
                 ui.end_row();
                 ui.label(tr("Closure tolerance (relative)"));
                 ui.add(egui::DragValue::new(&mut d.closure_tol).speed(1e-7).range(1e-12..=0.1).max_decimals(10));
-                if reset(ui, d.closure_tol != def.closure_tol) {
+                if theme::reset_button(ui, d.closure_tol != def.closure_tol) {
                     d.closure_tol = def.closure_tol;
                 }
                 ui.end_row();
@@ -237,7 +231,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.set_max_width(VALUE_W);
                     ui.checkbox(&mut d.check.enabled, theme::small(tr("T ≤ fpk·A/K (installation & erection: K construction; final: K service) — shown, not enforced")));
                 });
-                if reset(ui, d.check.enabled != dc.enabled) {
+                if theme::reset_button(ui, d.check.enabled != dc.enabled) {
                     d.check.enabled = dc.enabled;
                 }
                 ui.end_row();
@@ -251,7 +245,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                         ui.label(theme::small(FPK_STATUS));
                     });
-                    if reset(ui, d.check.fpk != dc.fpk) {
+                    if theme::reset_button(ui, d.check.fpk != dc.fpk) {
                         d.check.fpk = dc.fpk;
                     }
                     ui.end_row();
@@ -261,7 +255,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         ui.add(egui::DragValue::new(&mut d.check.k_service).speed(0.01).range(0.1..=10.0).max_decimals(3));
                         ui.label(theme::small(K_STATUS));
                     });
-                    if reset(ui, d.check.k_service != dc.k_service) {
+                    if theme::reset_button(ui, d.check.k_service != dc.k_service) {
                         d.check.k_service = dc.k_service;
                     }
                     ui.end_row();
@@ -271,7 +265,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         ui.add(egui::DragValue::new(&mut d.check.k_construction).speed(0.01).range(0.1..=10.0).max_decimals(3));
                         ui.label(theme::small(K_STATUS));
                     });
-                    if reset(ui, d.check.k_construction != dc.k_construction) {
+                    if theme::reset_button(ui, d.check.k_construction != dc.k_construction) {
                         d.check.k_construction = dc.k_construction;
                     }
                     ui.end_row();
@@ -280,7 +274,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         ui.set_max_width(VALUE_W);
                         ui.checkbox(&mut d.check.bound_in_solve, theme::small(tr("t ≤ fpk·A/K construction as inequality constraints (LDP / NNLS); needs the closure iteration")));
                     });
-                    if reset(ui, d.check.bound_in_solve != dc.bound_in_solve) {
+                    if theme::reset_button(ui, d.check.bound_in_solve != dc.bound_in_solve) {
                         d.check.bound_in_solve = dc.bound_in_solve;
                     }
                     ui.end_row();
@@ -294,7 +288,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.checkbox(&mut d.adjust.jacking, tr("Jacking (horizontal force pair across the closure, released after closure)"));
                     ui.label(theme::small(tr("Extra unknowns of the closure solve (weighted least squares with the installation tensions); needs the closure iteration. Default off.")));
                 });
-                if reset(ui, d.adjust.counterweight != da.counterweight || d.adjust.jacking != da.jacking) {
+                if theme::reset_button(ui, d.adjust.counterweight != da.counterweight || d.adjust.jacking != da.jacking) {
                     d.adjust.counterweight = da.counterweight;
                     d.adjust.jacking = da.jacking;
                 }
@@ -305,7 +299,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         ui.set_max_width(VALUE_W);
                         ui.checkbox(&mut d.adjust.downward_only, theme::small(tr("factor ≥ 0 (a ballast cannot pull up); off: either sign (e.g. lifting / pull-down jack)")));
                     });
-                    if reset(ui, d.adjust.downward_only != da.downward_only) {
+                    if theme::reset_button(ui, d.adjust.downward_only != da.downward_only) {
                         d.adjust.downward_only = da.downward_only;
                     }
                     ui.end_row();
@@ -320,7 +314,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.add(egui::DragValue::new(v).speed(0.05).range(0.0..=1000.0).max_decimals(3));
                             ui.label(theme::small(tr("rows scaled by max |target| (cables: max |N|; girder / reactions: max end force) — engineering choice, not a code value")));
                         });
-                        if reset(ui, *v != dv) {
+                        if theme::reset_button(ui, *v != dv) {
                             *v = dv;
                         }
                         ui.end_row();
@@ -338,7 +332,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         _ => "cables activated with their unstressed length L0; PT-only load groups skipped",
                     }));
                 });
-                if reset(ui, d.method != 0) {
+                if theme::reset_button(ui, d.method != 0) {
                     d.method = 0;
                 }
                 ui.end_row();
@@ -457,7 +451,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }
         let stale = t.revision != rev;
         win.dockable(ctx, egui::Id::unique("nx_p10b_tuning"), tr("Cable Force Tuning")).open(&mut open).show_scrolled(ctx, |ui| {
-            ui.set_max_width(640.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             ui.label(theme::small(trf!(
                 "ULF '{}' ({}): adjust the factors of the unit pretension cases; responses = base + Σ x·influence (exact linear \
                  superposition of the case results, no re-analysis).", "ULF '{}'（{}）：调整单位初拉力工况的系数；响应 = 基本 + Σ x·影响值（工况结果的精确线性叠加，无需重新分析）。",
@@ -470,7 +464,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Step"));
                 ui.add(egui::DragValue::new(&mut t.step).speed(0.001).range(1e-6..=10.0).max_decimals(6));
-                if reset(ui, t.step != STEP) {
+                if theme::reset_button(ui, t.step != STEP) {
                     t.step = STEP;
                 }
                 if ui.button(tr("Reset to ULF optimum")).clicked() {

@@ -289,3 +289,7 @@
 {"en": "Stresses are in global axes at the element centroid; contours are nodal averages. Beam section stresses are in the Results CSV export (beam section stress table).", "zh": "应力为单元形心处的整体坐标分量；云图为节点平均值。梁截面应力见结果 CSV 导出（梁截面应力表）。"}
 {"en": "Modeling", "zh": "建模"}
 {"en": "Loads", "zh": "荷载"}
+{"en": "Interface", "zh": "界面"}
+{"en": "Font size", "zh": "字号"}
+{"en": "Interface font size: scales the whole window (menus, dialogs and viewport labels), saved in the settings file", "zh": "界面字号：整体缩放窗口（菜单、对话框与视口标注），保存在设置文件中"}
+{"en": "verified (secondary)", "zh": "已核实（次级）"}

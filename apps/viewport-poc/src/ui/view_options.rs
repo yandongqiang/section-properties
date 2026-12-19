@@ -91,6 +91,27 @@ pub fn settings_ui(app: &mut ViewportApp, ui: &mut egui::Ui) -> bool {
     {
         v = viewport_poc::display::ViewPrefs::default();
     }
+    ui.separator();
+    // GUI round G2: interface font size (whole-window zoom steps,
+    // persisted in the settings file; applies immediately).
+    ui.label(super::theme::header(tr("Interface")));
+    ui.horizontal(|ui| {
+        ui.label(tr("Font size"))
+            .on_hover_text(tr(
+                "Interface font size: scales the whole window (menus, dialogs and viewport labels), saved in the settings file",
+            ));
+        for scale in super::theme::FONT_SCALES {
+            let label = format!("{}%", (scale * 100.0).round() as i32);
+            if ui
+                .selectable_label(app.font_scale == scale, label)
+                .clicked()
+                && app.font_scale != scale
+            {
+                app.font_scale = scale;
+                app.persist_settings();
+            }
+        }
+    });
     if v != before {
         app.view_prefs = v;
         app.apply_view_prefs();

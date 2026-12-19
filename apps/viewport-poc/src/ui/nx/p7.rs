@@ -382,7 +382,18 @@ pub(crate) fn comp_editor(ui: &mut egui::Ui, salt: &str, c: &mut CompSel) {
 /// Small 2-D plot of an influence line.
 fn status_label(ui: &mut egui::Ui, key: &str) {
     if let Some((_, _, st, src)) = JtgD60Settings::STATUS.iter().find(|r| r.0 == key) {
-        ui.label(theme::small(st.label())).on_hover_text(trs(*src));
+        let status = match st {
+            viewport_poc::moving::CodeStatus::Verified => {
+                design_codes::time_dependent::VerificationStatus::Verified
+            }
+            viewport_poc::moving::CodeStatus::VerifiedSecondary => {
+                design_codes::time_dependent::VerificationStatus::VerifiedSecondary
+            }
+            viewport_poc::moving::CodeStatus::Partial => {
+                design_codes::time_dependent::VerificationStatus::Partial
+            }
+        };
+        theme::status_badge(ui, status, Some(src));
     } else {
         ui.label("");
     }
@@ -410,12 +421,6 @@ fn num(ui: &mut egui::Ui, v: &mut f64, speed: f64) -> bool {
         .changed()
 }
 
-fn reset_btn(ui: &mut egui::Ui, changed: bool) -> bool {
-    ui.add_enabled(changed, egui::Button::new(tr("Reset")).small())
-        .on_hover_text(tr("Reset to the JTG D60-2015 value"))
-        .clicked()
-}
-
 /// Editable JTG D60 values with per-row code-default reset and status.
 pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
     let def = JtgD60Settings::default();
@@ -429,7 +434,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         item(ui, tr("Lane load qk, Class I (kN/m)"));
         num(ui, &mut s.qk, 0.1);
         status_label(ui, "qk");
-        if reset_btn(ui, s.qk != def.qk) {
+        if theme::reset_button_hover(ui, s.qk != def.qk, "Reset to the JTG D60-2015 value") {
             s.qk = def.qk;
         }
         ui.end_row();
@@ -451,7 +456,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         });
         status_label(ui, "pk");
         let pk_ch = (s.pk_lo, s.pk_hi, s.pk_span_lo, s.pk_span_hi) != (def.pk_lo, def.pk_hi, def.pk_span_lo, def.pk_span_hi);
-        if reset_btn(ui, pk_ch) {
+        if theme::reset_button_hover(ui, pk_ch, "Reset to the JTG D60-2015 value") {
             (s.pk_lo, s.pk_hi, s.pk_span_lo, s.pk_span_hi) = (def.pk_lo, def.pk_hi, def.pk_span_lo, def.pk_span_hi);
         }
         ui.end_row();
@@ -459,7 +464,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         item(ui, tr("Class II / Class I ratio (qk and Pk)"));
         num(ui, &mut s.class_ii_ratio, 0.01);
         status_label(ui, "ii");
-        if reset_btn(ui, s.class_ii_ratio != def.class_ii_ratio) {
+        if theme::reset_button_hover(ui, s.class_ii_ratio != def.class_ii_ratio, "Reset to the JTG D60-2015 value") {
             s.class_ii_ratio = def.class_ii_ratio;
         }
         ui.end_row();
@@ -467,7 +472,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         item(ui, tr("Pk factor for shear effects"));
         num(ui, &mut s.pk_shear_factor, 0.01);
         status_label(ui, "shear");
-        if reset_btn(ui, s.pk_shear_factor != def.pk_shear_factor) {
+        if theme::reset_button_hover(ui, s.pk_shear_factor != def.pk_shear_factor, "Reset to the JTG D60-2015 value") {
             s.pk_shear_factor = def.pk_shear_factor;
         }
         ui.end_row();
@@ -486,7 +491,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
             }
         });
         status_label(ui, "lanes");
-        if reset_btn(ui, s.lane_factors != def.lane_factors) {
+        if theme::reset_button_hover(ui, s.lane_factors != def.lane_factors, "Reset to the JTG D60-2015 value") {
             s.lane_factors = def.lane_factors;
         }
         ui.end_row();
@@ -513,7 +518,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
             }
         });
         status_label(ui, "long");
-        if reset_btn(ui, s.longitudinal != def.longitudinal) {
+        if theme::reset_button_hover(ui, s.longitudinal != def.longitudinal, "Reset to the JTG D60-2015 value") {
             s.longitudinal = def.longitudinal.clone();
         }
         ui.end_row();
@@ -541,7 +546,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         });
         status_label(ui, "mu");
         let mu_ch = [s.mu_a, s.mu_b, s.mu_f_lo, s.mu_f_hi, s.mu_lo, s.mu_hi] != [def.mu_a, def.mu_b, def.mu_f_lo, def.mu_f_hi, def.mu_lo, def.mu_hi];
-        if reset_btn(ui, mu_ch) {
+        if theme::reset_button_hover(ui, mu_ch, "Reset to the JTG D60-2015 value") {
             (s.mu_a, s.mu_b, s.mu_f_lo, s.mu_f_hi, s.mu_lo, s.mu_hi) = (def.mu_a, def.mu_b, def.mu_f_lo, def.mu_f_hi, def.mu_lo, def.mu_hi);
         }
         ui.end_row();
@@ -557,7 +562,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         item(ui, tr("Vehicle load 550 kN"));
         note(ui, theme::small(tr("30/120/120/140/140 kN, 3.0+1.4+7.0+1.4 m \u{2014} define a User vehicle to change")));
-        ui.label(theme::small(tr("verified (secondary)")));
+        theme::status_badge(ui, design_codes::time_dependent::VerificationStatus::VerifiedSecondary, None);
         ui.label("");
         ui.end_row();
         item(ui, tr("Manual \u{3bc}"));
@@ -1155,18 +1160,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 ui.label(theme::small(e.as_str()).color(ui.visuals().warn_fg_color));
             }
         }, Some(|ui: &mut egui::Ui| {
-            ui.horizontal_wrapped(|ui| {
-                if !is_result {
-                    apply = ui.button(tr("Apply")).clicked();
-                    if ui.button(tr("OK")).clicked() {
-                        apply = true;
-                        close = true;
-                    }
-                }
-                if ui.button(tr("Close")).clicked() {
-                    close = true;
-                }
-            });
+            let out = theme::ok_apply_cancel_footer(ui, !is_result);
+            apply = out.ok || out.apply;
+            close = out.ok || out.cancel;
         }));
     app.p7.show_lanes = show_lanes;
     if let Some(v) = show_il {

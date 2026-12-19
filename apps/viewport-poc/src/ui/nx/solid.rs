@@ -715,12 +715,6 @@ impl ViewportApp {
     }
 }
 
-fn reset_btn(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
-        .on_hover_text(tr("Reset to the default"))
-        .clicked()
-}
-
 fn material_row(ui: &mut egui::Ui, d: &mut SolidDraft, app: &ViewportApp) {
     let Some(m) = app.project.model.as_ref() else {
         return;
@@ -738,7 +732,7 @@ fn material_row(ui: &mut egui::Ui, d: &mut SolidDraft, app: &ViewportApp) {
                 ui.selectable_value(&mut d.material, Some(x.id), &x.name);
             }
         });
-    if reset_btn(ui, d.material.is_some()) {
+    if theme::reset_button(ui, d.material.is_some()) {
         d.material = None;
     }
     ui.end_row();
@@ -753,7 +747,7 @@ fn integration_row(ui: &mut egui::Ui, d: &mut SolidDraft) {
                 ui.selectable_value(&mut d.integration, k, trs(k.label()));
             }
         });
-    if reset_btn(ui, d.integration != SolidIntegration::Full) {
+    if theme::reset_button(ui, d.integration != SolidIntegration::Full) {
         d.integration = SolidIntegration::Full;
     }
     ui.end_row();
@@ -798,7 +792,7 @@ fn vec3_row(
             );
         }
     });
-    if reset_btn(ui, *v != default) {
+    if theme::reset_button(ui, *v != default) {
         *v = default;
     }
     ui.end_row();
@@ -807,7 +801,7 @@ fn vec3_row(
 fn count_row(ui: &mut egui::Ui, label: &str, v: &mut usize, default: usize, max: usize) {
     ui.label(trs(label));
     ui.add(egui::DragValue::new(v).range(1..=max).speed(0.2));
-    if reset_btn(ui, *v != default) {
+    if theme::reset_button(ui, *v != default) {
         *v = default;
     }
     ui.end_row();
@@ -821,7 +815,7 @@ fn bias_row(ui: &mut egui::Ui, label: &str, v: &mut f64) {
             .speed(0.01)
             .max_decimals(3),
     );
-    if reset_btn(ui, *v != 1.0) {
+    if theme::reset_button(ui, *v != 1.0) {
         *v = 1.0;
     }
     ui.end_row();
@@ -905,7 +899,7 @@ fn area_mesh_ui(ui: &mut egui::Ui, d: &mut SolidDraft, app: &ViewportApp, units:
                     .speed(0.001 * units.factor(Quantity::Length))
                     .range(1e-6..=100.0),
             );
-            if reset_btn(ui, d.thickness != DEFAULT_THICKNESS) {
+            if theme::reset_button(ui, d.thickness != DEFAULT_THICKNESS) {
                 d.thickness = DEFAULT_THICKNESS;
             }
             ui.end_row();
@@ -917,7 +911,7 @@ fn area_mesh_ui(ui: &mut egui::Ui, d: &mut SolidDraft, app: &ViewportApp, units:
                         ui.selectable_value(&mut d.plate_kind, k, trs(k.label()));
                     }
                 });
-            if reset_btn(ui, d.plate_kind != PlateKind::Thin) {
+            if theme::reset_button(ui, d.plate_kind != PlateKind::Thin) {
                 d.plate_kind = PlateKind::Thin;
             }
             ui.end_row();
@@ -1013,7 +1007,7 @@ fn extrude_ui(ui: &mut egui::Ui, d: &mut SolidDraft, app: &ViewportApp, units: U
                         );
                     }
                 });
-                if reset_btn(ui, d.axis_dir != [0.0, 0.0, 1.0]) {
+                if theme::reset_button(ui, d.axis_dir != [0.0, 0.0, 1.0]) {
                     d.axis_dir = [0.0, 0.0, 1.0];
                 }
                 ui.end_row();
@@ -1023,7 +1017,7 @@ fn extrude_ui(ui: &mut egui::Ui, d: &mut SolidDraft, app: &ViewportApp, units: U
                         .range(-360.0..=360.0)
                         .speed(1.0),
                 );
-                if reset_btn(ui, d.angle_deg != 90.0) {
+                if theme::reset_button(ui, d.angle_deg != 90.0) {
                     d.angle_deg = 90.0;
                 }
                 ui.end_row();
@@ -1072,7 +1066,7 @@ fn pressure_ui(ui: &mut egui::Ui, d: &mut SolidDraft, app: &ViewportApp, units: 
                 unit_drag(&mut d.p, units, Quantity::Stress)
                     .speed(10.0 * units.factor(Quantity::Stress)),
             );
-            if reset_btn(ui, d.p != 10_000.0) {
+            if theme::reset_button(ui, d.p != 10_000.0) {
                 d.p = 10_000.0;
             }
             ui.end_row();
@@ -1283,7 +1277,7 @@ fn free_mesh_ui(
                 unit_drag(&mut d.plane_offset, units, Quantity::Length)
                     .speed(0.01 * units.factor(Quantity::Length)),
             );
-            if reset_btn(ui, d.plane_offset != 0.0) {
+            if theme::reset_button(ui, d.plane_offset != 0.0) {
                 d.plane_offset = 0.0;
             }
             ui.end_row();
@@ -1293,7 +1287,7 @@ fn free_mesh_ui(
                     .speed(0.01 * units.factor(Quantity::Length))
                     .range(1e-6..=1e6),
             );
-            if reset_btn(ui, d.mesh_settings.target_size != def.target_size) {
+            if theme::reset_button(ui, d.mesh_settings.target_size != def.target_size) {
                 d.mesh_settings.target_size = def.target_size;
             }
             ui.end_row();
@@ -1303,7 +1297,7 @@ fn free_mesh_ui(
                     .range(0.0..=35.0)
                     .speed(0.5),
             );
-            if reset_btn(ui, d.mesh_settings.min_angle_deg != def.min_angle_deg) {
+            if theme::reset_button(ui, d.mesh_settings.min_angle_deg != def.min_angle_deg) {
                 d.mesh_settings.min_angle_deg = def.min_angle_deg;
             }
             ui.end_row();
@@ -1327,7 +1321,7 @@ fn free_mesh_ui(
                     .speed(0.001 * units.factor(Quantity::Length))
                     .range(1e-6..=100.0),
             );
-            if reset_btn(ui, d.thickness != DEFAULT_THICKNESS) {
+            if theme::reset_button(ui, d.thickness != DEFAULT_THICKNESS) {
                 d.thickness = DEFAULT_THICKNESS;
             }
             ui.end_row();
@@ -1339,7 +1333,7 @@ fn free_mesh_ui(
                         ui.selectable_value(&mut d.plate_kind, k, trs(k.label()));
                     }
                 });
-            if reset_btn(ui, d.plate_kind != PlateKind::Thin) {
+            if theme::reset_button(ui, d.plate_kind != PlateKind::Thin) {
                 d.plate_kind = PlateKind::Thin;
             }
             ui.end_row();
@@ -1433,7 +1427,7 @@ fn adaptive_ui(
                     .speed(0.01)
                     .max_decimals(3),
             );
-            if reset_btn(
+            if theme::reset_button(
                 ui,
                 d.mesh_settings.adaptive_fraction != def.adaptive_fraction,
             ) {
@@ -1785,7 +1779,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .dockable(ctx, id, trs(d.tool.label()))
         .open(&mut open)
         .show_scrolled_with(ctx, read_only, |ui| {
-            ui.set_max_width(640.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             match d.tool {
                 SolidTool::Create => create_ui(ui, &mut d, app),
                 SolidTool::AreaMesh => area_mesh_ui(ui, &mut d, app, units),

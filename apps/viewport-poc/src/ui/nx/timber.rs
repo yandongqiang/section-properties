@@ -24,7 +24,7 @@ use viewport_poc::timber_design::{
 
 use super::super::theme;
 use super::p2::fmt_num;
-use super::steel_intl::{MAP_GROUPS, coeff_grid, reset, role_list, status_text};
+use super::steel_intl::{MAP_GROUPS, role_list};
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
 use viewport_poc::i18n::trs;
@@ -194,14 +194,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     let tool = d.tool;
     let footer = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
-            if tool != TimberTool::Perform && ui.button(tr("Apply")).clicked() {
-                apply = true;
-            }
-            if ui.button(tr("Close")).clicked() {
-                close = true;
-            }
-        });
+        let out = theme::apply_close_footer(ui, tool != TimberTool::Perform);
+        apply |= out.apply;
+        close |= out.close;
     };
     win.dockable(
         ctx,
@@ -213,7 +208,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ctx,
         false,
         |ui| {
-            ui.set_max_width(620.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             match d.tool {
                 TimberTool::Parameters => parameters_ui(ui, &mut d),
                 TimberTool::Material => material_ui(ui, &mut d, model),
@@ -300,7 +295,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut TimberDraft) {
                  design are not modelled.",
             )));
             let rows = GbCoefficients::provenance();
-            coeff_grid(
+            theme::coeff_grid(
                 ui,
                 &rows,
                 d.data.gb_coeff.fields_mut(),
@@ -344,7 +339,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut TimberDraft) {
                         .speed(0.01)
                         .range(0.0..=2.0),
                 );
-                if reset(ui, d.data.kmod_override != 0.0) {
+                if theme::reset_code_button(ui, d.data.kmod_override != 0.0) {
                     d.data.kmod_override = 0.0;
                 }
             });
@@ -355,7 +350,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut TimberDraft) {
                 fmt_num(timber::kdef_solid(d.data.service_class))
             )));
             let rows = Ec5Coefficients::provenance();
-            coeff_grid(
+            theme::coeff_grid(
                 ui,
                 &rows,
                 d.data.ec5_coeff.fields_mut(),
@@ -376,7 +371,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut TimberDraft) {
                 .speed(0.01)
                 .range(0.01..=10.0),
         );
-        if reset(ui, d.data.default_kx != 1.0 || d.data.default_ky != 1.0) {
+        if theme::reset_code_button(ui, d.data.default_kx != 1.0 || d.data.default_ky != 1.0) {
             d.data.default_kx = 1.0;
             d.data.default_ky = 1.0;
         }
@@ -455,7 +450,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut TimberDraft, model: &EditModel) {
     ] {
         theme::form_row(ui, lw, tr(label), |ui| {
             ui.add(egui::DragValue::new(v).speed(0.1).range(0.0..=100_000.0));
-            if reset(ui, *v != 0.0) {
+            if theme::reset_code_button(ui, *v != 0.0) {
                 *v = 0.0;
             }
         });
@@ -481,7 +476,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut TimberDraft, model: &EditModel) {
                         for v in [g.fm, g.fc, g.ft, g.fv, g.e] {
                             ui.label(trs(fmt_num(v)));
                         }
-                        ui.label(theme::small(status_text(g.status)));
+                        theme::status_badge(ui, g.status, None);
                         ui.end_row();
                     }
                 });
@@ -508,7 +503,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut TimberDraft, model: &EditModel) {
                         for v in [g.fm_k, g.ft0_k, g.fc0_k, g.fv_k, g.e0_mean, g.e0_05] {
                             ui.label(trs(fmt_num(v)));
                         }
-                        ui.label(theme::small(status_text(g.status)));
+                        theme::status_badge(ui, g.status, None);
                         ui.end_row();
                     }
                 });
@@ -634,7 +629,7 @@ fn member_ui(ui: &mut egui::Ui, d: &mut TimberDraft, model: &EditModel, sel: &[u
     let num_row = |ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, note: &str| {
         theme::form_row(ui, lw, tr(label), |ui| {
             ui.add(egui::DragValue::new(v).speed(0.01).max_decimals(4));
-            if reset(ui, *v != def) {
+            if theme::reset_code_button(ui, *v != def) {
                 *v = def;
             }
             if !note.is_empty() {
@@ -825,7 +820,7 @@ fn perform_ui(
                         ui.label(trs(rows.len().to_string()));
                         let t = egui::RichText::new(trs(ng.to_string()));
                         ui.label(trs(if ng > 0 {
-                            t.color(egui::Color32::from_rgb(230, 80, 60))
+                            t.color(theme::ng_color(ui.visuals().dark_mode))
                         } else {
                             t
                         }));
@@ -859,7 +854,7 @@ fn perform_ui(
                                 ui.label(trs(&m.governing_label));
                                 let t = egui::RichText::new(trs(format!("{:.3}", m.ratio)));
                                 ui.label(trs(if m.ratio > 1.0 {
-                                    t.color(egui::Color32::from_rgb(230, 80, 60))
+                                    t.color(theme::ng_color(ui.visuals().dark_mode))
                                 } else {
                                     t
                                 }));
@@ -870,7 +865,7 @@ fn perform_ui(
                         });
                 });
             for w in &r.warnings {
-                ui.label(theme::small(format!("⚠ {}", tr(w))));
+                theme::warning_row(ui, tr(w));
             }
         }
     }

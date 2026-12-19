@@ -19,7 +19,7 @@ use viewport_poc::seismic_design::{SeismicData, SeismicMemberParam, SeismicResul
 
 use super::super::theme;
 use super::p2::fmt_num;
-use super::steel_intl::{coeff_grid, reset, role_list};
+use super::steel_intl::role_list;
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
 use viewport_poc::i18n::trs;
@@ -250,14 +250,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     let tool = d.tool;
     let footer = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
-            if tool != SeismicTool::Perform && ui.button(tr("Apply")).clicked() {
-                apply = true;
-            }
-            if ui.button(tr("Close")).clicked() {
-                close = true;
-            }
-        });
+        let out = theme::apply_close_footer(ui, tool != SeismicTool::Perform);
+        apply |= out.apply;
+        close |= out.close;
     };
     win.dockable(
         ctx,
@@ -269,7 +264,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ctx,
         false,
         |ui| {
-            ui.set_max_width(620.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             match d.tool {
                 SeismicTool::Parameters => parameters_ui(ui, &mut d),
                 SeismicTool::MemberParams => member_ui(ui, &mut d, model, &sel_members),
@@ -371,7 +366,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut SeismicDraft) {
     });
     theme::form_row(ui, lw, tr("Seismic grade (0 = auto)"), |ui| {
         ui.add(egui::DragValue::new(&mut d.data.grade).range(0..=4));
-        if reset(ui, d.data.grade != 0) {
+        if theme::reset_code_button(ui, d.data.grade != 0) {
             d.data.grade = 0;
         }
     });
@@ -381,7 +376,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut SeismicDraft) {
                 .speed(0.1)
                 .range(0.0..=1000.0),
         );
-        if reset(ui, d.data.height != 0.0) {
+        if theme::reset_code_button(ui, d.data.height != 0.0) {
             d.data.height = 0.0;
         }
     });
@@ -395,7 +390,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut SeismicDraft) {
                     .speed(0.01)
                     .range(0.0..=30.0),
             );
-            if reset(ui, d.data.period != 0.0) {
+            if theme::reset_code_button(ui, d.data.period != 0.0) {
                 d.data.period = 0.0;
             }
         },
@@ -411,7 +406,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut SeismicDraft) {
                     .range(0.0..=0.2)
                     .max_decimals(5),
             );
-            if reset(ui, d.data.rare_drift_demand != 0.0) {
+            if theme::reset_code_button(ui, d.data.rare_drift_demand != 0.0) {
                 d.data.rare_drift_demand = 0.0;
             }
             ui.label(theme::small(tr("e.g. from pushover")));
@@ -423,7 +418,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut SeismicDraft) {
                 .speed(0.01)
                 .range(1.0..=2.0),
         );
-        if reset(ui, d.data.torsion_limit != 1.2) {
+        if theme::reset_code_button(ui, d.data.torsion_limit != 1.2) {
             d.data.torsion_limit = 1.2;
         }
     });
@@ -455,7 +450,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut SeismicDraft) {
         ))
     )));
     let rows = Coefficients::provenance();
-    coeff_grid(
+    theme::coeff_grid(
         ui,
         &rows,
         d.data.coeff.fields_mut(),
@@ -624,7 +619,7 @@ fn perform_ui(
                         ui.label(trs(fmt_num(row.capacity)));
                         let t = egui::RichText::new(trs(format!("{:.3}", row.ratio)));
                         ui.label(trs(if row.ratio > 1.0 {
-                            t.color(egui::Color32::from_rgb(230, 80, 60))
+                            t.color(theme::ng_color(ui.visuals().dark_mode))
                         } else {
                             t
                         }));
@@ -659,7 +654,7 @@ fn perform_ui(
                                 ui.label(tr(m.governing));
                                 let t = egui::RichText::new(trs(format!("{:.3}", m.ratio)));
                                 ui.label(trs(if m.ratio > 1.0 {
-                                    t.color(egui::Color32::from_rgb(230, 80, 60))
+                                    t.color(theme::ng_color(ui.visuals().dark_mode))
                                 } else {
                                     t
                                 }));
@@ -669,7 +664,7 @@ fn perform_ui(
                         });
                 });
             for w in &r.warnings {
-                ui.label(theme::small(format!("⚠ {}", tr(w))));
+                theme::warning_row(ui, tr(w));
             }
         }
     }

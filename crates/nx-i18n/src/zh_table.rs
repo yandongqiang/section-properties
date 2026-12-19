@@ -2,6 +2,12 @@
 // Review data: docs/i18n/zh/*.jsonl; regenerate instead of editing by hand.
 
 pub(super) static ZH: &[(&str, &str)] = &[
+    ("Interface", "界面"),
+    ("Font size", "字号"),
+    (
+        "Interface font size: scales the whole window (menus, dialogs and viewport labels), saved in the settings file",
+        "界面字号：整体缩放窗口（菜单、对话框与视口标注），保存在设置文件中",
+    ),
     ("Modeling", "建模"),
     ("Loads", "荷载"),
     ("Import MGT/MCT File", "导入 MGT/MCT 文件"),
@@ -6376,7 +6382,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("vehicle has no axles", "车辆没有车轴"),
     ("verified", "已核实"),
-    ("verified (secondary)", "二手核实"),
+    ("verified (secondary)", "已核实（次级）"),
     (
         "verified clause text; snapped to element ends; 1-2 bent-up bars / 1-3 anchorage ends not modelled (partial)",
         "已核实条文原文；位置取至单元端部；1-2 弯起钢筋 / 1-3 锚固端未建模（部分）",

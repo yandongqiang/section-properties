@@ -15,7 +15,6 @@ use egui;
 
 use design_codes::aisc360::{self, Coefficients as AiscCoeff};
 use design_codes::en1993::{self, Coefficients as Ec3Coeff};
-use design_codes::time_dependent::{ParamInfo, VerificationStatus};
 use viewport_poc::app_state::{AnalysisStatus, AppMessage};
 use viewport_poc::edit_model::EditModel;
 use viewport_poc::steel_intl_design::{
@@ -90,33 +89,6 @@ pub(crate) const MAP_GROUPS: [&str; 6] = [
     "Combined axial + bending",
     "Slenderness / deflection",
 ];
-
-pub(crate) fn status_text(s: VerificationStatus) -> &'static str {
-    match s {
-        VerificationStatus::Verified => "verified",
-        VerificationStatus::VerifiedSecondary => "verified (secondary)",
-        VerificationStatus::Partial => "partial",
-        VerificationStatus::Unverified => "unverified",
-    }
-}
-
-pub(crate) fn prov(ui: &mut egui::Ui, r: Option<&ParamInfo>) {
-    match r {
-        Some(r) => {
-            ui.label(theme::small(status_text(r.status)))
-                .on_hover_text(format!("{} — {}", r.label, r.source));
-        }
-        None => {
-            ui.label(theme::small("—"));
-        }
-    }
-}
-
-pub(crate) fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
-        .on_hover_text(tr("Reset to the code value"))
-        .clicked()
-}
 
 /// English grid labels (provenance labels are Chinese; shown on hover).
 fn en_label(key: &str) -> &str {
@@ -229,14 +201,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     let tool = d.tool;
     let footer = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
-            if tool != SteelIntlTool::Perform && ui.button(tr("Apply")).clicked() {
-                apply = true;
-            }
-            if ui.button(tr("Close")).clicked() {
-                close = true;
-            }
-        });
+        let out = theme::apply_close_footer(ui, tool != SteelIntlTool::Perform);
+        apply |= out.apply;
+        close |= out.close;
     };
     win.dockable(
         ctx,
@@ -248,7 +215,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ctx,
         false,
         |ui| {
-            ui.set_max_width(620.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             match d.tool {
                 SteelIntlTool::Parameters => parameters_ui(ui, &mut d),
                 SteelIntlTool::Material => material_ui(ui, &mut d, model),
@@ -331,35 +298,6 @@ fn code_selector(ui: &mut egui::Ui, d: &mut SteelIntlDraft) {
     }
 }
 
-pub(crate) fn coeff_grid(
-    ui: &mut egui::Ui,
-    rows: &[ParamInfo],
-    fields: Vec<(&'static str, &mut f64)>,
-    id: &str,
-    en_label: fn(&str) -> &str,
-) {
-    egui::Grid::new(id)
-        .num_columns(4)
-        .striped(true)
-        .show(ui, |ui| {
-            for (k, v) in fields {
-                let info = rows.iter().find(|r| r.key == k);
-                let def = info.map_or(*v, |r| r.default);
-                ui.label(trs(en_label(k)));
-                ui.add(
-                    egui::DragValue::new(v)
-                        .speed((def.abs() * 0.01).max(1e-6))
-                        .max_decimals(6),
-                );
-                prov(ui, info);
-                if reset(ui, *v != def) {
-                    *v = def;
-                }
-                ui.end_row();
-            }
-        });
-}
-
 fn parameters_ui(ui: &mut egui::Ui, d: &mut SteelIntlDraft) {
     code_selector(ui, d);
     match d.data.intl_code() {
@@ -372,7 +310,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut SteelIntlDraft) {
                  modelled (partial).",
             )));
             let rows = AiscCoeff::provenance();
-            coeff_grid(
+            theme::coeff_grid(
                 ui,
                 &rows,
                 d.data.aisc_coeff.fields_mut(),
@@ -390,7 +328,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut SteelIntlDraft) {
                  the recommended ones — a National Annex may differ.",
             )));
             let rows = Ec3Coeff::provenance();
-            coeff_grid(
+            theme::coeff_grid(
                 ui,
                 &rows,
                 d.data.ec3_coeff.fields_mut(),
@@ -411,7 +349,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut SteelIntlDraft) {
                 .speed(0.01)
                 .range(0.01..=10.0),
         );
-        if reset(ui, d.data.default_kx != 1.0 || d.data.default_ky != 1.0) {
+        if theme::reset_code_button(ui, d.data.default_kx != 1.0 || d.data.default_ky != 1.0) {
             d.data.default_kx = 1.0;
             d.data.default_ky = 1.0;
         }
@@ -487,7 +425,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut SteelIntlDraft, model: &EditModel) {
     ] {
         theme::form_row(ui, lw, tr(label), |ui| {
             ui.add(egui::DragValue::new(v).speed(1.0).range(0.0..=1000.0));
-            if reset(ui, *v != 0.0) {
+            if theme::reset_code_button(ui, *v != 0.0) {
                 *v = 0.0;
             }
         });
@@ -508,7 +446,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut SteelIntlDraft, model: &EditModel) {
                         ui.label(trs(g.name));
                         ui.label(trs(fmt_num(g.fy)));
                         ui.label(trs(fmt_num(g.fu)));
-                        ui.label(theme::small(status_text(g.status)));
+                        theme::status_badge(ui, g.status, None);
                         ui.end_row();
                     }
                 });
@@ -527,7 +465,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut SteelIntlDraft, model: &EditModel) {
                         ui.label(trs(g.name));
                         ui.label(trs(fmt_num(g.fy_40)));
                         ui.label(trs(fmt_num(g.fu_40)));
-                        ui.label(theme::small(status_text(g.status)));
+                        theme::status_badge(ui, g.status, None);
                         ui.end_row();
                     }
                 });
@@ -639,7 +577,7 @@ fn member_ui(ui: &mut egui::Ui, d: &mut SteelIntlDraft, model: &EditModel, sel: 
     let num_row = |ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, note: &str| {
         theme::form_row(ui, lw, tr(label), |ui| {
             ui.add(egui::DragValue::new(v).speed(0.01).max_decimals(4));
-            if reset(ui, *v != def) {
+            if theme::reset_code_button(ui, *v != def) {
                 *v = def;
             }
             if !note.is_empty() {
@@ -928,7 +866,7 @@ fn perform_ui(
                         ui.label(trs(rows.len().to_string()));
                         let t = egui::RichText::new(trs(ng.to_string()));
                         ui.label(trs(if ng > 0 {
-                            t.color(egui::Color32::from_rgb(230, 80, 60))
+                            t.color(theme::ng_color(ui.visuals().dark_mode))
                         } else {
                             t
                         }));
@@ -964,7 +902,7 @@ fn perform_ui(
                                 ui.label(trs(&m.governing_label));
                                 let t = egui::RichText::new(trs(format!("{:.3}", m.ratio)));
                                 ui.label(trs(if m.ratio > 1.0 {
-                                    t.color(egui::Color32::from_rgb(230, 80, 60))
+                                    t.color(theme::ng_color(ui.visuals().dark_mode))
                                 } else {
                                     t
                                 }));
@@ -975,7 +913,7 @@ fn perform_ui(
                         });
                 });
             for w in &r.warnings {
-                ui.label(theme::small(format!("⚠ {}", tr(w))));
+                theme::warning_row(ui, tr(w));
             }
         }
     }

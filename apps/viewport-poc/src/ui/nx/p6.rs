@@ -817,18 +817,12 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
             }
             ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                if !matches!(d.tool, DynTool::VibrationModes | DynTool::BucklingModes) && ui.button(tr("OK")).clicked() {
-                    apply = true;
-                    close = true;
-                }
-                if !matches!(d.tool, DynTool::VibrationModes | DynTool::BucklingModes) && ui.button(tr("Apply")).clicked() {
-                    apply = true;
-                }
-                if ui.button(tr("Close")).clicked() {
-                    close = true;
-                }
-            });
+            let out = theme::ok_apply_cancel_footer(
+                ui,
+                !matches!(d.tool, DynTool::VibrationModes | DynTool::BucklingModes),
+            );
+            apply = out.ok || out.apply;
+            close = out.ok || out.cancel;
         });
     app.display.animate_modes = animate;
     if let Some((k, i)) = select {
