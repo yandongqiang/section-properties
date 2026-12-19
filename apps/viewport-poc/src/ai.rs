@@ -1,5 +1,15 @@
-//! AI assistant (AI round 1): OpenAI-compatible chat client, typed
+//! AI assistant (AI rounds 1–2): OpenAI-compatible chat client, typed
 //! command schema and atomic application to the editable model.
+//!
+//! Round 2 adds: analysis-configuration commands (`set_analysis`,
+//! load-combination CRUD, `run_analysis` kinds), a structured result
+//! digest for interpretation (`query_results` kind `digest`, NG list
+//! with locations), multi-step plans (the model proposes steps, the
+//! user approves the plan, then each step is preview-confirmed /
+//! auto-run exactly like a round-1 batch), and SSE streaming output
+//! with a non-streaming fallback.  Round-1 safety rules are unchanged:
+//! key local-only, preview-confirm model changes, queries auto-run,
+//! context previewable before sending.
 //!
 //! Design decisions (yan-approved plan, 2026-12-18):
 //!
@@ -28,14 +38,19 @@
 //! `structural_model::units`), so loads are scaled by 1000 on the way in
 //! and results are scaled back on the way out.
 //!
-//! Honest partials (round 1): no streaming (the whole reply arrives at
-//! once), no multi-step planning loop (one reply = at most one batch;
-//! the user asks again for the next step), tool-calling is best-effort
-//! (a `tools` definition is sent and `tool_calls` are parsed when the
-//! provider returns them, with a no-tools retry on HTTP 400; the
-//! documented JSON-block format always works), and cancelling stops the
-//! UI from waiting but cannot abort a request already sent (the
-//! configured timeout bounds it).
+//! Honest partials (round 2): streaming is best-effort (SSE when the
+//! provider honours `stream: true`, otherwise the whole reply arrives
+//! at once; streamed `tool_calls` fragments are accumulated but some
+//! providers only stream text — the JSON-block format always works),
+//! multi-step plans are proposed in one reply and executed step by
+//! step under user control (the model is not re-asked between steps,
+//! so a plan cannot react to intermediate results — partial),
+//! tool-calling is best-effort (a `tools` definition is sent and
+//! `tool_calls` are parsed when the provider returns them, with a
+//! no-tools retry on HTTP 400), and cancelling a non-streaming request
+//! stops the UI from waiting but cannot abort it at the provider (a
+//! streaming request is aborted by dropping the response body; the
+//! configured timeout bounds both).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -45,9 +60,10 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use structural_analysis::FrameAnalysisResult3D;
+use structural_model::dynamics::{BucklingControl, BucklingTerm};
 use structural_model::edit_model::{
-    EditModel, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId,
-    SupportSpec,
+    ComboTerm, EditModel, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D,
+    NodalLoadSpec, NodeId, SupportSpec,
 };
 use structural_model::properties::{MaterialId, SectionId};
 
@@ -56,6 +72,9 @@ use crate::trf;
 
 /// Maximum commands accepted in one batch.
 pub const MAX_COMMANDS: usize = 200;
+/// Hard cap on multi-step plan length (the GUI-editable
+/// [`AiPrefs::max_plan_steps`] can only lower it).
+pub const MAX_PLAN_STEPS: usize = 20;
 /// Maximum ids accepted in one id list.
 pub const MAX_IDS: usize = 500;
 /// Coordinate bound (m) — generous, only catches nonsense / unit slips.
@@ -153,6 +172,14 @@ pub struct AiPrefs {
     /// Whole-request timeout in seconds (5–600).
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
+    /// Stream the reply token-by-token (SSE) when the provider
+    /// supports it; falls back to a whole-reply request (round 2).
+    #[serde(default = "default_streaming")]
+    pub streaming: bool,
+    /// Maximum multi-step plan length the user will be asked to
+    /// approve (1–20; round 2).  Longer plans are rejected whole.
+    #[serde(default = "default_max_plan_steps")]
+    pub max_plan_steps: u32,
 }
 
 fn default_preset() -> String {
@@ -169,6 +196,12 @@ fn default_temperature() -> f64 {
 }
 fn default_timeout_secs() -> u64 {
     120
+}
+fn default_streaming() -> bool {
+    true
+}
+fn default_max_plan_steps() -> u32 {
+    8
 }
 
 /// Manual `Debug`: the key must never reach a log line.
@@ -188,6 +221,8 @@ impl std::fmt::Debug for AiPrefs {
             .field("model", &self.model)
             .field("temperature", &self.temperature)
             .field("timeout_secs", &self.timeout_secs)
+            .field("streaming", &self.streaming)
+            .field("max_plan_steps", &self.max_plan_steps)
             .finish()
     }
 }
@@ -201,6 +236,8 @@ impl Default for AiPrefs {
             model: default_model(),
             temperature: default_temperature(),
             timeout_secs: default_timeout_secs(),
+            streaming: default_streaming(),
+            max_plan_steps: default_max_plan_steps(),
         }
     }
 }
@@ -217,6 +254,7 @@ impl AiPrefs {
         }
         self.temperature = self.temperature.clamp(0.0, 2.0);
         self.timeout_secs = self.timeout_secs.clamp(5, 600);
+        self.max_plan_steps = self.max_plan_steps.clamp(1, MAX_PLAN_STEPS as u32);
         self.base_url = self.base_url.trim().to_string();
         self.model = self.model.trim().to_string();
         self
@@ -455,9 +493,9 @@ fn tools_definition() -> serde_json::Value {
                 "type": "object",
                 "properties": {
                     "commands": { "type": "array", "items": { "type": "object" } },
+                    "plan": { "type": "object" },
                     "reply": { "type": "string" }
-                },
-                "required": ["commands"]
+                }
             }
         }
     }])
@@ -468,12 +506,13 @@ pub fn chat_request_body(
     prefs: &AiPrefs,
     messages: &[ChatMessage],
     with_tools: bool,
+    stream: bool,
 ) -> serde_json::Value {
     let mut body = serde_json::json!({
         "model": prefs.model.trim(),
         "messages": messages,
         "temperature": prefs.temperature.clamp(0.0, 2.0),
-        "stream": false,
+        "stream": stream,
     });
     if with_tools {
         body["tools"] = tools_definition();
@@ -519,7 +558,7 @@ fn chat_once(
     with_tools: bool,
 ) -> Result<AiReply, AiError> {
     let url = format!("{}/chat/completions", prefs.normalized_base());
-    let body = chat_request_body(prefs, messages, with_tools).to_string();
+    let body = chat_request_body(prefs, messages, with_tools, false).to_string();
     let mut req = agent(prefs)
         .post(&url)
         .header("Content-Type", "application/json")
@@ -540,6 +579,163 @@ fn chat_once(
         return Err(map_http_status(status, &text));
     }
     parse_chat_response(&text)
+}
+
+/// Accumulates an OpenAI-style SSE stream (`data: {…}` lines, ended by
+/// `data: [DONE]`): content deltas are returned for live display,
+/// `tool_calls` argument fragments are stitched together.  Pure and
+/// unit-tested with fixture lines; malformed lines are ignored (some
+/// providers interleave keep-alive comments).
+#[derive(Debug, Default)]
+pub struct SseAccumulator {
+    content: String,
+    tool_args: String,
+    saw_tool_call: bool,
+    pub done: bool,
+}
+
+impl SseAccumulator {
+    /// Feed one line; returns the new content delta, if any.
+    pub fn feed_line(&mut self, line: &str) -> Option<String> {
+        let line = line.trim();
+        let data = line.strip_prefix("data:")?.trim();
+        if data == "[DONE]" {
+            self.done = true;
+            return None;
+        }
+        let value: serde_json::Value = serde_json::from_str(data).ok()?;
+        let delta = value.pointer("/choices/0/delta")?;
+        if let Some(calls) = delta.get("tool_calls").and_then(|c| c.as_array()) {
+            for call in calls {
+                if let Some(args) = call.pointer("/function/arguments").and_then(|a| a.as_str()) {
+                    self.saw_tool_call = true;
+                    self.tool_args.push_str(args);
+                }
+            }
+        }
+        let text = delta.get("content").and_then(|c| c.as_str())?;
+        if text.is_empty() {
+            return None;
+        }
+        self.content.push_str(text);
+        Some(text.to_string())
+    }
+
+    /// The finished reply, through the same strict batch validation
+    /// as a non-streaming response.
+    pub fn finish(self) -> Result<AiReply, AiError> {
+        if self.saw_tool_call && !self.tool_args.trim().is_empty() {
+            let batch_value: serde_json::Value =
+                serde_json::from_str(&self.tool_args).map_err(|e| {
+                    AiError::Parse(trf!(
+                        "tool_calls arguments are not valid JSON: {e}",
+                        "tool_calls 参数不是有效 JSON：{e}"
+                    ))
+                })?;
+            let batch = parse_batch_value(&batch_value).map_err(AiError::Parse)?;
+            let text = if !batch.reply.trim().is_empty() {
+                batch.reply.clone()
+            } else {
+                self.content.trim().to_string()
+            };
+            return Ok(AiReply {
+                text,
+                batch: Some(batch),
+            });
+        }
+        // Reuse the non-streaming content path (JSON block extraction).
+        let body = serde_json::json!({
+            "choices": [{"message": {"content": self.content}}]
+        })
+        .to_string();
+        parse_chat_response(&body)
+    }
+}
+
+/// Streaming chat (round 2): `stream: true`, SSE deltas passed to
+/// `on_delta` as they arrive.  Falls back to the whole-reply path when
+/// the provider answers with plain JSON instead of an event stream.
+/// Cancelling drops the response body, which aborts the transfer.
+pub fn chat_streaming(
+    prefs: &AiPrefs,
+    messages: &[ChatMessage],
+    cancel: &Arc<AtomicBool>,
+    on_delta: &mut dyn FnMut(&str),
+) -> Result<AiReply, AiError> {
+    prefs.validate()?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AiError::Cancelled);
+    }
+    match chat_stream_once(prefs, messages, cancel, true, on_delta) {
+        Err(AiError::Http(400, _)) => chat_stream_once(prefs, messages, cancel, false, on_delta),
+        other => other,
+    }
+}
+
+fn chat_stream_once(
+    prefs: &AiPrefs,
+    messages: &[ChatMessage],
+    cancel: &Arc<AtomicBool>,
+    with_tools: bool,
+    on_delta: &mut dyn FnMut(&str),
+) -> Result<AiReply, AiError> {
+    use std::io::BufRead;
+    let url = format!("{}/chat/completions", prefs.normalized_base());
+    let body = chat_request_body(prefs, messages, with_tools, true).to_string();
+    let mut req = agent(prefs)
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "text/event-stream")
+        .header(
+            "User-Agent",
+            &format!("Apus/{} (AI assistant)", env!("CARGO_PKG_VERSION")),
+        );
+    if let Some(auth) = auth_header(prefs) {
+        req = req.header("Authorization", &auth);
+    }
+    let mut response = req.send(body.as_str()).map_err(map_ureq_error)?;
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        let text = response
+            .body_mut()
+            .read_to_string()
+            .map_err(map_ureq_error)?;
+        return Err(map_http_status(status, &text));
+    }
+    let is_sse = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.contains("text/event-stream"));
+    if !is_sse {
+        // Provider ignored stream:true — whole-reply fallback.
+        let text = response
+            .body_mut()
+            .read_to_string()
+            .map_err(map_ureq_error)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(AiError::Cancelled);
+        }
+        return parse_chat_response(&text);
+    }
+    let mut acc = SseAccumulator::default();
+    let reader = std::io::BufReader::new(response.body_mut().as_reader());
+    for line in reader.lines() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(AiError::Cancelled);
+        }
+        let line = line.map_err(|e| AiError::Network(e.to_string()))?;
+        if let Some(delta) = acc.feed_line(&line) {
+            on_delta(&delta);
+        }
+        if acc.done {
+            break;
+        }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AiError::Cancelled);
+    }
+    acc.finish()
 }
 
 /// Test the connection: `GET {base}/models` (works for Ollama without a
@@ -715,7 +911,10 @@ fn extract_batch_json(content: &str) -> Option<String> {
     }
     let start = content.find('{')?;
     let end = content.rfind('}')?;
-    if end > start && content[start..=end].contains("\"commands\"") {
+    if end > start
+        && (content[start..=end].contains("\"commands\"")
+            || content[start..=end].contains("\"plan\""))
+    {
         Some(content[start..=end].to_string())
     } else {
         None
@@ -761,6 +960,18 @@ pub enum ElemRef {
 
 fn default_zero() -> f64 {
     0.0
+}
+
+/// One `(load case, factor)` term at the AI boundary (combinations,
+/// buckling / P-Δ reference loads).  `constant` is buckling-only
+/// (Civil NX load type: constant terms are not scaled by λ).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComboTermIn {
+    pub case_id: u32,
+    pub factor: f64,
+    #[serde(default)]
+    pub constant: bool,
 }
 
 /// One typed AI command (schema v1).  Unknown fields are rejected by
@@ -859,7 +1070,91 @@ pub enum AiCommand {
         #[serde(default)]
         case_id: Option<u32>,
     },
-    RunAnalysis {},
+    /// Configure one analysis type (round 2).  `kind`: `linear` /
+    /// `p_delta` / `buckling` / `modal` / `nonlinear` /
+    /// `construction_stages`.  Only the fields relevant to the kind
+    /// are applied; irrelevant fields are rejected, never ignored.
+    /// Enabling modal/buckling/P-Δ writes the corresponding
+    /// `AnalysisControl` entry (the main analysis run then includes
+    /// it); disabling clears it.  Nonlinear fields edit
+    /// `NonlinearSettings`; construction-stage fields edit the
+    /// `CsControl` switches (stages themselves are defined in the GUI
+    /// — partial).
+    SetAnalysis {
+        kind: String,
+        #[serde(default)]
+        enabled: Option<bool>,
+        #[serde(default)]
+        n_modes: Option<u32>,
+        #[serde(default)]
+        max_iterations: Option<u32>,
+        #[serde(default)]
+        tolerance: Option<f64>,
+        /// Reference-load terms (buckling / P-Δ).
+        #[serde(default)]
+        terms: Option<Vec<ComboTermIn>>,
+        /// Nonlinear control: `load` / `displacement` / `arc_length`.
+        #[serde(default)]
+        control: Option<String>,
+        #[serde(default)]
+        steps: Option<u32>,
+        #[serde(default)]
+        target_lambda: Option<f64>,
+        #[serde(default)]
+        target_disp_m: Option<f64>,
+        #[serde(default)]
+        pattern_case_id: Option<u32>,
+        #[serde(default)]
+        gravity_case_id: Option<u32>,
+        #[serde(default)]
+        control_node: Option<u32>,
+        /// Nonlinear control direction: `x` / `y` / `z`.
+        #[serde(default)]
+        control_dir: Option<String>,
+        /// Nonlinear stage carry-over mode.
+        #[serde(default)]
+        stage_mode: Option<bool>,
+        /// Construction-stage time effects.
+        #[serde(default)]
+        creep: Option<bool>,
+        #[serde(default)]
+        shrinkage: Option<bool>,
+        #[serde(default)]
+        auto_steps: Option<u32>,
+    },
+    /// Create a load combination (round 2).
+    CreateCombination {
+        name: String,
+        terms: Vec<ComboTermIn>,
+        #[serde(default)]
+        r#ref: Option<String>,
+    },
+    /// Rename and/or replace the terms of a combination, addressed by
+    /// `combination_id` or exact `name` (round 2).
+    ModifyCombination {
+        #[serde(default)]
+        combination_id: Option<u32>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        new_name: Option<String>,
+        #[serde(default)]
+        terms: Option<Vec<ComboTermIn>>,
+    },
+    /// Delete a combination by id or exact name (round 2).
+    DeleteCombination {
+        #[serde(default)]
+        combination_id: Option<u32>,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    RunAnalysis {
+        /// `static` (default, full main analysis) / `nonlinear`
+        /// (material/contact nonlinear job).  Construction stages run
+        /// inside the main analysis when stages are defined.
+        #[serde(default)]
+        kind: Option<String>,
+    },
     QueryResults {
         /// `displacements` / `reactions` / `forces` / `design_ratios`.
         kind: String,
@@ -876,7 +1171,9 @@ impl AiCommand {
     pub fn is_mutating(&self) -> bool {
         !matches!(
             self,
-            AiCommand::RunAnalysis {} | AiCommand::QueryResults { .. } | AiCommand::ModelSummary {}
+            AiCommand::RunAnalysis { .. }
+                | AiCommand::QueryResults { .. }
+                | AiCommand::ModelSummary {}
         )
     }
     pub fn op_name(&self) -> &'static str {
@@ -892,18 +1189,48 @@ impl AiCommand {
             AiCommand::ElementLoad { .. } => "element_load",
             AiCommand::DeleteElements { .. } => "delete_elements",
             AiCommand::ScaleLoads { .. } => "scale_loads",
-            AiCommand::RunAnalysis {} => "run_analysis",
+            AiCommand::SetAnalysis { .. } => "set_analysis",
+            AiCommand::CreateCombination { .. } => "create_combination",
+            AiCommand::ModifyCombination { .. } => "modify_combination",
+            AiCommand::DeleteCombination { .. } => "delete_combination",
+            AiCommand::RunAnalysis { .. } => "run_analysis",
             AiCommand::QueryResults { .. } => "query_results",
             AiCommand::ModelSummary {} => "model_summary",
         }
     }
 }
 
+/// One step of a multi-step plan (round 2): a titled command batch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiPlanStep {
+    pub title: String,
+    pub commands: Vec<AiCommand>,
+}
+
+impl AiPlanStep {
+    pub fn has_mutations(&self) -> bool {
+        self.commands.iter().any(|c| c.is_mutating())
+    }
+}
+
+/// A multi-step plan proposed in one reply (round 2).  The user
+/// approves the plan first; each step then goes through the same
+/// preview-confirm / auto-query path as a round-1 batch.  The model
+/// is not re-asked between steps (partial: no reaction to
+/// intermediate results).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiPlan {
+    pub title: String,
+    pub steps: Vec<AiPlanStep>,
+}
+
 /// One validated batch: commands plus the model's reply text.
+/// Exactly one of `commands` / `plan` carries the proposal.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AiBatch {
     pub commands: Vec<AiCommand>,
     pub reply: String,
+    pub plan: Option<AiPlan>,
 }
 
 impl AiBatch {
@@ -926,7 +1253,31 @@ fn allowed_fields(op: &str) -> Option<&'static [&'static str]> {
         "element_load" => &["op", "element", "qx", "qy", "qz"],
         "delete_elements" => &["op", "elements", "plates"],
         "scale_loads" => &["op", "factor", "case_id"],
-        "run_analysis" => &["op"],
+        "set_analysis" => &[
+            "op",
+            "kind",
+            "enabled",
+            "n_modes",
+            "max_iterations",
+            "tolerance",
+            "terms",
+            "control",
+            "steps",
+            "target_lambda",
+            "target_disp_m",
+            "pattern_case_id",
+            "gravity_case_id",
+            "control_node",
+            "control_dir",
+            "stage_mode",
+            "creep",
+            "shrinkage",
+            "auto_steps",
+        ],
+        "create_combination" => &["op", "name", "terms", "ref"],
+        "modify_combination" => &["op", "combination_id", "name", "new_name", "terms"],
+        "delete_combination" => &["op", "combination_id", "name"],
+        "run_analysis" => &["op", "kind"],
         "query_results" => &["op", "kind", "ids", "top_n"],
         "model_summary" => &["op"],
         _ => return None,
@@ -938,21 +1289,21 @@ fn allowed_fields(op: &str) -> Option<&'static [&'static str]> {
 /// accepted, as some tool-calling providers emit only that).
 /// Errors are user-facing and name the offending command index.
 pub fn parse_batch_value(value: &serde_json::Value) -> Result<AiBatch, String> {
-    let (commands_value, reply) = match value {
-        serde_json::Value::Array(_) => (value.clone(), String::new()),
+    match value {
+        serde_json::Value::Array(_) => Ok(AiBatch {
+            commands: parse_commands(value)?,
+            reply: String::new(),
+            plan: None,
+        }),
         serde_json::Value::Object(map) => {
             for key in map.keys() {
-                if key != "commands" && key != "reply" {
+                if key != "commands" && key != "reply" && key != "plan" {
                     return Err(trf!(
                         "unknown field \"{key}\" in command batch",
                         "命令批次中有未知字段“{key}”"
                     ));
                 }
             }
-            let commands = map
-                .get("commands")
-                .cloned()
-                .ok_or_else(|| tr("command batch has no \"commands\" array").to_string())?;
             let reply = match map.get("reply") {
                 None => String::new(),
                 Some(serde_json::Value::String(s)) => s.clone(),
@@ -960,10 +1311,32 @@ pub fn parse_batch_value(value: &serde_json::Value) -> Result<AiBatch, String> {
                     return Err(tr("\"reply\" must be a string").to_string());
                 }
             };
-            (commands, reply)
+            match (map.get("commands"), map.get("plan")) {
+                (Some(_), Some(_)) => {
+                    Err(tr("a reply carries either \"commands\" or \"plan\", not both").to_string())
+                }
+                (Some(commands), None) => Ok(AiBatch {
+                    commands: parse_commands(commands)?,
+                    reply,
+                    plan: None,
+                }),
+                (None, Some(plan)) => Ok(AiBatch {
+                    commands: Vec::new(),
+                    reply,
+                    plan: Some(parse_plan(plan)?),
+                }),
+                (None, None) => {
+                    Err(tr("command batch has no \"commands\" array or \"plan\"").to_string())
+                }
+            }
         }
-        _ => return Err(tr("command batch must be a JSON object").to_string()),
-    };
+        _ => Err(tr("command batch must be a JSON object").to_string()),
+    }
+}
+
+/// Strictly validate + parse one command array (shared by batches and
+/// plan steps).
+fn parse_commands(commands_value: &serde_json::Value) -> Result<Vec<AiCommand>, String> {
     let items = commands_value
         .as_array()
         .ok_or_else(|| tr("\"commands\" must be an array").to_string())?;
@@ -1018,7 +1391,98 @@ pub fn parse_batch_value(value: &serde_json::Value) -> Result<AiBatch, String> {
             .map_err(|e| trf!("command {} ({op}): {e}", "第 {} 条命令（{op}）：{e}", i + 1))?;
         commands.push(cmd);
     }
-    Ok(AiBatch { commands, reply })
+    Ok(commands)
+}
+
+/// Strictly validate + parse a multi-step plan
+/// (`{"title": "…", "steps": [{"title": "…", "commands": […]}, …]}`).
+fn parse_plan(value: &serde_json::Value) -> Result<AiPlan, String> {
+    let map = value
+        .as_object()
+        .ok_or_else(|| tr("\"plan\" must be a JSON object").to_string())?;
+    for key in map.keys() {
+        if key != "title" && key != "steps" {
+            return Err(trf!(
+                "unknown field \"{key}\" in plan",
+                "计划中有未知字段“{key}”"
+            ));
+        }
+    }
+    let title = match map.get("title") {
+        None => String::new(),
+        Some(serde_json::Value::String(s)) if s.chars().count() <= 200 => s.clone(),
+        Some(_) => {
+            return Err(tr("plan title must be a string of at most 200 characters").to_string());
+        }
+    };
+    let steps_value = map
+        .get("steps")
+        .ok_or_else(|| tr("plan has no \"steps\" array").to_string())?;
+    let items = steps_value
+        .as_array()
+        .ok_or_else(|| tr("\"steps\" must be an array").to_string())?;
+    if items.is_empty() {
+        return Err(tr("plan has no steps").to_string());
+    }
+    if items.len() > MAX_PLAN_STEPS {
+        return Err(trf!(
+            "plan has too many steps ({}, max {})",
+            "计划步数过多（{} 步，上限 {} 步）",
+            items.len(),
+            MAX_PLAN_STEPS
+        ));
+    }
+    let mut steps = Vec::with_capacity(items.len());
+    for (i, item) in items.iter().enumerate() {
+        let step_map = item.as_object().ok_or_else(|| {
+            trf!(
+                "plan step {} is not a JSON object",
+                "计划第 {} 步不是 JSON 对象",
+                i + 1
+            )
+        })?;
+        for key in step_map.keys() {
+            if key != "title" && key != "commands" {
+                return Err(trf!(
+                    "plan step {}: unknown field \"{key}\"",
+                    "计划第 {} 步：未知字段“{key}”",
+                    i + 1
+                ));
+            }
+        }
+        let step_title = match step_map.get("title") {
+            None => String::new(),
+            Some(serde_json::Value::String(s)) if s.chars().count() <= 200 => s.clone(),
+            Some(_) => {
+                return Err(trf!(
+                    "plan step {}: title must be a string of at most 200 characters",
+                    "计划第 {} 步：标题须为不超过 200 字的字符串",
+                    i + 1
+                ));
+            }
+        };
+        let commands_value = step_map.get("commands").ok_or_else(|| {
+            trf!(
+                "plan step {} has no \"commands\" array",
+                "计划第 {} 步缺少 \"commands\" 数组",
+                i + 1
+            )
+        })?;
+        let commands = parse_commands(commands_value)
+            .map_err(|e| trf!("plan step {}: {e}", "计划第 {} 步：{e}", i + 1))?;
+        if commands.is_empty() {
+            return Err(trf!(
+                "plan step {} has no commands",
+                "计划第 {} 步没有命令",
+                i + 1
+            ));
+        }
+        steps.push(AiPlanStep {
+            title: step_title,
+            commands,
+        });
+    }
+    Ok(AiPlan { title, steps })
 }
 
 /// Parse a batch from raw JSON text (tests / demo).
@@ -1142,7 +1606,7 @@ fn validate_command_shape(cmd: &AiCommand) -> Result<(), String> {
         }
         AiCommand::QueryResults { kind, ids, top_n } => {
             match kind.as_str() {
-                "displacements" | "reactions" | "forces" | "design_ratios" => {}
+                "displacements" | "reactions" | "forces" | "design_ratios" | "digest" => {}
                 other => {
                     return Err(trf!(
                         "unknown query kind \"{other}\"",
@@ -1160,8 +1624,208 @@ fn validate_command_shape(cmd: &AiCommand) -> Result<(), String> {
             }
             Ok(())
         }
-        AiCommand::RunAnalysis {} | AiCommand::ModelSummary {} => Ok(()),
+        AiCommand::SetAnalysis { .. } => validate_set_analysis(cmd),
+        AiCommand::CreateCombination { name, terms, r#ref } => {
+            check_combo_name(name)?;
+            check_terms(terms)?;
+            check_ref_name(r#ref)
+        }
+        AiCommand::ModifyCombination {
+            combination_id,
+            name,
+            new_name,
+            terms,
+        } => {
+            if combination_id.is_none() && name.is_none() {
+                return Err(tr("modify_combination needs combination_id or name").to_string());
+            }
+            if new_name.is_none() && terms.is_none() {
+                return Err(tr("modify_combination needs new_name and/or terms").to_string());
+            }
+            if let Some(n) = new_name {
+                check_combo_name(n)?;
+            }
+            if let Some(t) = terms {
+                check_terms(t)?;
+            }
+            Ok(())
+        }
+        AiCommand::DeleteCombination {
+            combination_id,
+            name,
+        } => {
+            if combination_id.is_none() && name.is_none() {
+                return Err(tr("delete_combination needs combination_id or name").to_string());
+            }
+            Ok(())
+        }
+        AiCommand::RunAnalysis { kind } => match kind.as_deref() {
+            None | Some("static") | Some("nonlinear") => Ok(()),
+            Some(other) => Err(trf!(
+                "unknown run_analysis kind \"{other}\" (static/nonlinear)",
+                "未知 run_analysis 类型“{other}”（static/nonlinear）"
+            )),
+        },
+        AiCommand::ModelSummary {} => Ok(()),
     }
+}
+
+fn check_combo_name(name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(tr("combination name must be 1–100 characters").to_string());
+    }
+    Ok(())
+}
+
+fn check_terms(terms: &[ComboTermIn]) -> Result<(), String> {
+    if terms.is_empty() {
+        return Err(tr("terms must not be empty").to_string());
+    }
+    if terms.len() > 50 {
+        return Err(tr("too many terms (max 50)").to_string());
+    }
+    for t in terms {
+        if !t.factor.is_finite() || t.factor.abs() > 100.0 {
+            return Err(tr("term factor must be finite within ±100").to_string());
+        }
+    }
+    Ok(())
+}
+
+/// `set_analysis` shape: kind known, numeric ranges sane, and fields
+/// irrelevant to the kind rejected (a hallucinated field must never
+/// be silently ignored).
+fn validate_set_analysis(cmd: &AiCommand) -> Result<(), String> {
+    let AiCommand::SetAnalysis {
+        kind,
+        enabled,
+        n_modes,
+        max_iterations,
+        tolerance,
+        terms,
+        control,
+        steps,
+        target_lambda,
+        target_disp_m,
+        pattern_case_id,
+        gravity_case_id,
+        control_node,
+        control_dir,
+        stage_mode,
+        creep,
+        shrinkage,
+        auto_steps,
+    } = cmd
+    else {
+        unreachable!()
+    };
+    let relevant: &[&str] = match kind.as_str() {
+        "linear" => &["enabled"],
+        "modal" => &["enabled", "n_modes", "max_iterations", "tolerance"],
+        "buckling" => &["enabled", "n_modes", "terms"],
+        "p_delta" => &["enabled", "max_iterations", "tolerance", "terms"],
+        "nonlinear" => &[
+            "control",
+            "steps",
+            "max_iterations",
+            "tolerance",
+            "target_lambda",
+            "target_disp_m",
+            "pattern_case_id",
+            "gravity_case_id",
+            "control_node",
+            "control_dir",
+            "stage_mode",
+        ],
+        "construction_stages" => &["enabled", "creep", "shrinkage", "auto_steps"],
+        other => {
+            return Err(trf!(
+                "unknown analysis kind \"{other}\" (linear/p_delta/buckling/modal/nonlinear/construction_stages)",
+                "未知分析类型“{other}”（linear/p_delta/buckling/modal/nonlinear/construction_stages）"
+            ));
+        }
+    };
+    let present: [(&str, bool); 17] = [
+        ("enabled", enabled.is_some()),
+        ("n_modes", n_modes.is_some()),
+        ("max_iterations", max_iterations.is_some()),
+        ("tolerance", tolerance.is_some()),
+        ("terms", terms.is_some()),
+        ("control", control.is_some()),
+        ("steps", steps.is_some()),
+        ("target_lambda", target_lambda.is_some()),
+        ("target_disp_m", target_disp_m.is_some()),
+        ("pattern_case_id", pattern_case_id.is_some()),
+        ("gravity_case_id", gravity_case_id.is_some()),
+        ("control_node", control_node.is_some()),
+        ("control_dir", control_dir.is_some()),
+        ("stage_mode", stage_mode.is_some()),
+        ("creep", creep.is_some()),
+        ("shrinkage", shrinkage.is_some()),
+        ("auto_steps", auto_steps.is_some()),
+    ];
+    for (field, is_present) in present {
+        if is_present && !relevant.contains(&field) {
+            return Err(trf!(
+                "field \"{field}\" does not apply to analysis kind \"{kind}\"",
+                "字段“{field}”不适用于分析类型“{kind}”"
+            ));
+        }
+    }
+    if kind == "linear" && *enabled == Some(false) {
+        return Err(
+            tr("linear static analysis is the baseline and cannot be disabled").to_string(),
+        );
+    }
+    if let Some(n) = n_modes
+        && (*n == 0 || *n > 500)
+    {
+        return Err(tr("n_modes must be within 1–500").to_string());
+    }
+    if let Some(n) = max_iterations
+        && (*n == 0 || *n > 100_000)
+    {
+        return Err(tr("max_iterations must be within 1–100000").to_string());
+    }
+    if let Some(t) = tolerance
+        && (!t.is_finite() || *t <= 0.0 || *t >= 1.0)
+    {
+        return Err(tr("tolerance must be within (0, 1)").to_string());
+    }
+    if let Some(t) = terms {
+        check_terms(t)?;
+    }
+    if let Some(c) = control
+        && !matches!(c.as_str(), "load" | "displacement" | "arc_length")
+    {
+        return Err(trf!(
+            "unknown nonlinear control \"{c}\" (load/displacement/arc_length)",
+            "未知非线性控制“{c}”（load/displacement/arc_length）"
+        ));
+    }
+    if let Some(n) = steps
+        && (*n == 0 || *n > 10_000)
+    {
+        return Err(tr("steps must be within 1–10000").to_string());
+    }
+    if let Some(v) = target_lambda {
+        finite(*v, "target_lambda", 1.0e4)?;
+    }
+    if let Some(v) = target_disp_m {
+        finite(*v, "target_disp_m", 1.0e4)?;
+    }
+    if let Some(d) = control_dir
+        && !matches!(d.as_str(), "x" | "y" | "z")
+    {
+        return Err(tr("control_dir must be x, y or z").to_string());
+    }
+    if let Some(n) = auto_steps
+        && (*n == 0 || *n > 1000)
+    {
+        return Err(tr("auto_steps must be within 1–1000").to_string());
+    }
+    Ok(())
 }
 
 fn check_id_list(len: usize) -> Result<(), String> {
@@ -1186,8 +1850,8 @@ fn check_id_list(len: usize) -> Result<(), String> {
 pub struct ApplyOutcome {
     /// One human-readable line per command (preview / execution log).
     pub lines: Vec<String>,
-    /// The batch asked to run the analysis.
-    pub run_analysis: bool,
+    /// The batch asked to run an analysis: `static` / `nonlinear`.
+    pub run_analysis: Option<String>,
     /// Query commands to execute after application (auto-run path).
     pub queries: Vec<AiCommand>,
     /// Whether the model actually changed.
@@ -1210,8 +1874,9 @@ pub fn apply_batch(
     let mut node_refs: HashMap<String, NodeId> = HashMap::new();
     let mut elem_refs: HashMap<String, MemberId> = HashMap::new();
     let mut plate_refs: HashMap<String, u32> = HashMap::new();
+    let mut combo_refs: HashMap<String, LoadCaseId> = HashMap::new();
     let mut lines = Vec::new();
-    let mut run_analysis = false;
+    let mut run_analysis: Option<String> = None;
     let mut queries = Vec::new();
 
     let resolve_node =
@@ -1543,9 +2208,96 @@ pub fn apply_batch(
                     case.0
                 ));
             }
-            AiCommand::RunAnalysis {} => {
-                run_analysis = true;
-                lines.push(tr("Run analysis").to_string());
+            AiCommand::SetAnalysis { .. } => {
+                let line = apply_set_analysis(&mut m, cmd).map_err(step)?;
+                lines.push(line);
+            }
+            AiCommand::CreateCombination { name, terms, r#ref } => {
+                if let Some(n) = r#ref
+                    && combo_refs.contains_key(n)
+                {
+                    return Err(step(trf!(
+                        "duplicate combination ref \"{n}\"",
+                        "组合引用“{n}”重复"
+                    )));
+                }
+                if m.combinations().iter().any(|c| c.name == name.trim()) {
+                    return Err(step(trf!(
+                        "a combination named \"{}\" already exists",
+                        "已存在名为“{}”的组合",
+                        name.trim()
+                    )));
+                }
+                let combo_terms = resolve_terms(&m, terms).map_err(step)?;
+                let id = m
+                    .add_load_combination(name)
+                    .map_err(|e| step(e.message()))?;
+                m.set_combination_terms(id, combo_terms)
+                    .map_err(|e| step(e.message()))?;
+                if let Some(n) = r#ref {
+                    combo_refs.insert(n.clone(), id);
+                }
+                lines.push(trf!(
+                    "Create load combination {} \"{}\" ({})",
+                    "创建荷载组合 {}“{}”({})",
+                    id.0,
+                    name.trim(),
+                    terms_label(terms)
+                ));
+            }
+            AiCommand::ModifyCombination {
+                combination_id,
+                name,
+                new_name,
+                terms,
+            } => {
+                let id = resolve_combination(&m, *combination_id, name.as_deref()).map_err(step)?;
+                if let Some(t) = terms {
+                    let combo_terms = resolve_terms(&m, t).map_err(step)?;
+                    m.set_combination_terms(id, combo_terms)
+                        .map_err(|e| step(e.message()))?;
+                }
+                if let Some(n) = new_name {
+                    m.rename_load_combination(id, n)
+                        .map_err(|e| step(e.message()))?;
+                }
+                let label = m
+                    .combination(id)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_default();
+                lines.push(trf!(
+                    "Modify load combination {} \"{}\"",
+                    "修改荷载组合 {}“{}”",
+                    id.0,
+                    label
+                ));
+            }
+            AiCommand::DeleteCombination {
+                combination_id,
+                name,
+            } => {
+                let id = resolve_combination(&m, *combination_id, name.as_deref()).map_err(step)?;
+                let label = m
+                    .combination(id)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_default();
+                m.delete_load_combination(id)
+                    .map_err(|e| step(e.message()))?;
+                lines.push(trf!(
+                    "Delete load combination {} \"{}\"",
+                    "删除荷载组合 {}“{}”",
+                    id.0,
+                    label
+                ));
+            }
+            AiCommand::RunAnalysis { kind } => {
+                let kind = kind.as_deref().unwrap_or("static");
+                run_analysis = Some(kind.to_string());
+                lines.push(if kind == "nonlinear" {
+                    tr("Run nonlinear analysis").to_string()
+                } else {
+                    tr("Run analysis").to_string()
+                });
             }
             AiCommand::QueryResults { .. } | AiCommand::ModelSummary {} => {
                 validate_query_ids(&m, cmd).map_err(step)?;
@@ -1559,6 +2311,7 @@ pub fn apply_batch(
                             "displacements" => "displacements",
                             "reactions" => "reactions",
                             "forces" => "element forces",
+                            "digest" => "result digest",
                             _ => "design ratios",
                         })
                     ),
@@ -1578,6 +2331,306 @@ pub fn apply_batch(
             changed,
         },
     ))
+}
+
+fn resolve_terms(m: &EditModel, terms: &[ComboTermIn]) -> Result<Vec<ComboTerm>, String> {
+    let mut out = Vec::with_capacity(terms.len());
+    for t in terms {
+        if m.load_case(LoadCaseId(t.case_id)).is_none() {
+            return Err(trf!(
+                "load case {} does not exist",
+                "荷载工况 {} 不存在",
+                t.case_id
+            ));
+        }
+        out.push(ComboTerm {
+            case: LoadCaseId(t.case_id),
+            factor: t.factor,
+        });
+    }
+    Ok(out)
+}
+
+fn terms_label(terms: &[ComboTermIn]) -> String {
+    terms
+        .iter()
+        .map(|t| format!("{}×case{}", t.factor, t.case_id))
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
+fn resolve_combination(
+    m: &EditModel,
+    id: Option<u32>,
+    name: Option<&str>,
+) -> Result<LoadCaseId, String> {
+    if let Some(id) = id {
+        return if m.combination(LoadCaseId(id)).is_some() {
+            Ok(LoadCaseId(id))
+        } else {
+            Err(trf!(
+                "load combination {id} does not exist",
+                "荷载组合 {id} 不存在"
+            ))
+        };
+    }
+    let name = name.unwrap_or_default().trim();
+    m.combinations()
+        .iter()
+        .find(|c| c.name == name)
+        .map(|c| c.id)
+        .ok_or_else(|| {
+            trf!(
+                "no load combination named \"{name}\"",
+                "没有名为“{name}”的荷载组合"
+            )
+        })
+}
+
+/// Apply one `set_analysis` command; returns the preview line.
+/// All writes go through `edit_loads` (validated, rolled back on
+/// error), so an invalid configuration changes nothing.
+fn apply_set_analysis(m: &mut EditModel, cmd: &AiCommand) -> Result<String, String> {
+    let AiCommand::SetAnalysis {
+        kind,
+        enabled,
+        n_modes,
+        max_iterations,
+        tolerance,
+        terms,
+        control,
+        steps,
+        target_lambda,
+        target_disp_m,
+        pattern_case_id,
+        gravity_case_id,
+        control_node,
+        control_dir,
+        stage_mode,
+        creep,
+        shrinkage,
+        auto_steps,
+    } = cmd
+    else {
+        unreachable!()
+    };
+    // Reference-load cases must exist before touching anything.
+    if let Some(t) = terms {
+        resolve_terms(m, t)?;
+    }
+    for case in [pattern_case_id, gravity_case_id].into_iter().flatten() {
+        if m.load_case(LoadCaseId(*case)).is_none() {
+            return Err(trf!(
+                "load case {case} does not exist",
+                "荷载工况 {case} 不存在"
+            ));
+        }
+    }
+    if let Some(node) = control_node
+        && *node != 0
+        && m.node(NodeId(*node)).is_none()
+    {
+        return Err(trf!("node {node} does not exist", "节点 {node} 不存在"));
+    }
+    let on = enabled.unwrap_or(true);
+    let line = match kind.as_str() {
+        "linear" => {
+            // Baseline: enabling linear clears the P-Δ modifier.
+            let had = m.loads().analysis.p_delta.is_some();
+            m.edit_loads(|d| d.analysis.p_delta = None)
+                .map_err(|e| e.message())?;
+            if had {
+                tr("Linear static analysis (P-Delta cleared)").to_string()
+            } else {
+                tr("Linear static analysis (baseline, unchanged)").to_string()
+            }
+        }
+        "modal" => {
+            if on {
+                let mut eigen = m.loads().analysis.eigen.unwrap_or_default();
+                if let Some(n) = n_modes {
+                    eigen.n_modes = *n;
+                }
+                if let Some(n) = max_iterations {
+                    eigen.max_iterations = *n;
+                }
+                if let Some(t) = tolerance {
+                    eigen.tolerance = *t;
+                }
+                let n = eigen.n_modes;
+                m.edit_loads(|d| d.analysis.eigen = Some(eigen))
+                    .map_err(|e| e.message())?;
+                trf!(
+                    "Modal (eigenvalue) analysis on: {n} modes",
+                    "启用模态（特征值）分析：{n} 阶"
+                )
+            } else {
+                m.edit_loads(|d| d.analysis.eigen = None)
+                    .map_err(|e| e.message())?;
+                tr("Modal (eigenvalue) analysis off").to_string()
+            }
+        }
+        "buckling" => {
+            if on {
+                let mut control = m
+                    .loads()
+                    .analysis
+                    .buckling
+                    .clone()
+                    .unwrap_or(BucklingControl {
+                        n_modes: 5,
+                        positive_only: true,
+                        terms: Vec::new(),
+                    });
+                if let Some(n) = n_modes {
+                    control.n_modes = *n;
+                }
+                if let Some(t) = terms {
+                    control.terms = t
+                        .iter()
+                        .map(|t| BucklingTerm {
+                            case: t.case_id,
+                            factor: t.factor,
+                            constant: t.constant,
+                        })
+                        .collect();
+                }
+                if control.terms.is_empty() {
+                    return Err(
+                        tr("buckling analysis needs reference-load terms (terms)").to_string()
+                    );
+                }
+                let n = control.n_modes;
+                m.edit_loads(|d| d.analysis.buckling = Some(control))
+                    .map_err(|e| e.message())?;
+                trf!("Buckling analysis on: {n} modes", "启用屈曲分析：{n} 阶")
+            } else {
+                m.edit_loads(|d| d.analysis.buckling = None)
+                    .map_err(|e| e.message())?;
+                tr("Buckling analysis off").to_string()
+            }
+        }
+        "p_delta" => {
+            if on {
+                let mut control = m.loads().analysis.p_delta.clone().unwrap_or_default();
+                if control.terms.is_empty() {
+                    control.terms = vec![(m.active_case().0, 1.0)];
+                }
+                if let Some(n) = max_iterations {
+                    control.max_iterations = *n;
+                }
+                if let Some(t) = tolerance {
+                    control.tolerance = *t;
+                }
+                if let Some(t) = terms {
+                    control.terms = t.iter().map(|t| (t.case_id, t.factor)).collect();
+                }
+                let (iters, tol) = (control.max_iterations, control.tolerance);
+                m.edit_loads(|d| d.analysis.p_delta = Some(control))
+                    .map_err(|e| e.message())?;
+                trf!(
+                    "P-Delta analysis on: max {iters} iterations, tolerance {tol}",
+                    "启用 P-Δ 分析：最多 {iters} 次迭代，容差 {tol}"
+                )
+            } else {
+                m.edit_loads(|d| d.analysis.p_delta = None)
+                    .map_err(|e| e.message())?;
+                tr("P-Delta analysis off").to_string()
+            }
+        }
+        "nonlinear" => {
+            let mut nl = m.loads().nonlinear.clone();
+            if let Some(c) = control {
+                nl.control = match c.as_str() {
+                    "load" => 0,
+                    "arc_length" => 2,
+                    _ => 1,
+                };
+            }
+            if let Some(n) = steps {
+                nl.steps = *n;
+            }
+            if let Some(n) = max_iterations {
+                nl.max_iterations = *n;
+            }
+            if let Some(t) = tolerance {
+                nl.tolerance = *t;
+            }
+            if let Some(v) = target_lambda {
+                nl.target_lambda = *v;
+            }
+            if let Some(v) = target_disp_m {
+                nl.target_disp = *v;
+            }
+            if let Some(c) = pattern_case_id {
+                nl.pattern_case = *c;
+            }
+            if let Some(c) = gravity_case_id {
+                nl.gravity_case = *c;
+            }
+            if let Some(n) = control_node {
+                nl.control_node = *n;
+            }
+            if let Some(d) = control_dir {
+                nl.control_dir = match d.as_str() {
+                    "x" => 0,
+                    "y" => 1,
+                    _ => 2,
+                };
+            }
+            if let Some(b) = stage_mode {
+                nl.stage_mode = *b;
+            }
+            let (ctrl, steps_n) = (nl.control, nl.steps);
+            m.edit_loads(|d| d.nonlinear = nl)
+                .map_err(|e| e.message())?;
+            trf!(
+                "Nonlinear analysis configured: control {}, {steps_n} steps (run with run_analysis kind nonlinear)",
+                "非线性分析已配置：控制方式 {}，{steps_n} 步（用 run_analysis kind nonlinear 运行）",
+                tr(match ctrl {
+                    0 => "load",
+                    2 => "arc-length",
+                    _ => "displacement",
+                })
+            )
+        }
+        "construction_stages" => {
+            if on && m.loads().stage.stages.is_empty() {
+                return Err(tr(
+                    "no construction stages are defined yet — define stages in the GUI first (the AI cannot create stages yet, partial)",
+                )
+                .to_string());
+            }
+            let n_stages = m.loads().stage.stages.len();
+            let (creep_v, shrink_v, auto_v) = (*creep, *shrinkage, *auto_steps);
+            m.edit_loads(|d| {
+                if !on {
+                    d.stage.control.creep = false;
+                    d.stage.control.shrinkage = false;
+                }
+                if let Some(b) = creep_v {
+                    d.stage.control.creep = b;
+                }
+                if let Some(b) = shrink_v {
+                    d.stage.control.shrinkage = b;
+                }
+                if let Some(n) = auto_v {
+                    d.stage.control.auto_steps = n as usize;
+                }
+            })
+            .map_err(|e| e.message())?;
+            if on {
+                trf!(
+                    "Construction-stage analysis on: {n_stages} stages (runs inside the main analysis)",
+                    "启用施工阶段分析：{n_stages} 个阶段（随主分析运行）"
+                )
+            } else {
+                tr("Construction-stage time effects off (creep/shrinkage)").to_string()
+            }
+        }
+        _ => unreachable!("kind validated in validate_set_analysis"),
+    };
+    Ok(line)
 }
 
 type ElemResolver<'a> =
@@ -1766,6 +2819,40 @@ pub fn model_summary(model: &EditModel) -> String {
             }
         ));
     }
+    if model.combinations().is_empty() {
+        out.push_str("load combinations: none defined\n");
+    } else {
+        out.push_str("load combinations (id: name = terms):\n");
+        for c in model.combinations().iter().take(50) {
+            let terms = c
+                .terms
+                .iter()
+                .map(|t| format!("{}×case{}", t.factor, t.case.0))
+                .collect::<Vec<_>>()
+                .join(" + ");
+            out.push_str(&format!("  {}: {} = {}\n", c.id.0, c.name, terms));
+        }
+    }
+    {
+        let a = &model.loads().analysis;
+        let nl = &model.loads().nonlinear;
+        out.push_str(&format!(
+            "analysis config: modal {}, buckling {}, p_delta {}, nonlinear control {} steps {}, construction stages {}\n",
+            a.eigen
+                .map_or_else(|| "off".to_string(), |e| format!("on ({} modes)", e.n_modes)),
+            a.buckling
+                .as_ref()
+                .map_or_else(|| "off".to_string(), |b| format!("on ({} modes)", b.n_modes)),
+            if a.p_delta.is_some() { "on" } else { "off" },
+            match nl.control {
+                0 => "load",
+                2 => "arc_length",
+                _ => "displacement",
+            },
+            nl.steps,
+            model.loads().stage.stages.len()
+        ));
+    }
     out.push_str(&format!(
         "loads in active case: {} nodal, {} distributed, {} point\n",
         model.n_nodal_loads(),
@@ -1831,6 +2918,7 @@ pub fn run_query(
         AiCommand::QueryResults { kind, ids, top_n } => {
             let top = top_n.unwrap_or(20).clamp(1, 200);
             match kind.as_str() {
+                "digest" => result_digest(model, result, ratios, top),
                 "design_ratios" => query_ratios(ratios, ids.as_deref(), top),
                 _ => {
                     let Some(result) = result else {
@@ -1984,6 +3072,213 @@ fn query_ratios(ratios: &[DesignRatioRow], ids: Option<&[u32]>, top: usize) -> S
     out
 }
 
+/// Structured result digest for AI interpretation (round 2): maximum
+/// displacements (with node), storey drift when storeys are defined,
+/// reaction sums, element-force envelope, and the design NG list
+/// (ratio > 1) with element location.  Plain text with units, capped
+/// at `top` rows per section.  This exact text is what the panel
+/// previews before sending it for interpretation; partial labelling
+/// of the underlying checks is preserved, never upgraded.
+pub fn result_digest(
+    model: &EditModel,
+    result: Option<&FrameAnalysisResult3D>,
+    ratios: &[DesignRatioRow],
+    top: usize,
+) -> String {
+    let top = top.clamp(1, 200);
+    let mut out = String::from(
+        "Result digest (displacements mm, rotations mrad, forces kN, moments kN·m; Z up):\n",
+    );
+    match result {
+        None => {
+            out.push_str(
+                "analysis result: none current (run the analysis first; stale results are not summarised)\n",
+            );
+        }
+        Some(result) => {
+            // Maximum |displacement| per component, with node id.
+            let labels = ["ux", "uy", "uz", "rx", "ry", "rz"];
+            out.push_str("maximum displacements:\n");
+            for (comp, label) in labels.iter().enumerate() {
+                let mut best: Option<(u32, f64)> = None;
+                for (idx, node) in model.nodes().iter().enumerate() {
+                    let Some(v) = result.displacements.get(idx * 6 + comp) else {
+                        continue;
+                    };
+                    if best.is_none_or(|(_, b)| v.abs() > b.abs()) {
+                        best = Some((node.id.0, *v));
+                    }
+                }
+                if let Some((id, v)) = best {
+                    let shown = v * 1000.0;
+                    out.push_str(&format!("  {label} = {shown:.3} at node {id}\n"));
+                }
+            }
+            // Storey drift from defined storeys: max horizontal
+            // displacement of nodes at each floor level (within
+            // 1 cm), differenced between consecutive levels.
+            let storeys = &model.loads().storey.storeys;
+            if !storeys.is_empty() {
+                let mut levels: Vec<(String, f64, f64, f64)> = Vec::new(); // name, floor z, max |ux|, max |uy| (m)
+                let mut sorted: Vec<_> = storeys.iter().collect();
+                sorted.sort_by(|a, b| a.floor_z().partial_cmp(&b.floor_z()).unwrap());
+                for s in sorted {
+                    let (mut mx, mut my) = (0.0f64, 0.0f64);
+                    for (idx, node) in model.nodes().iter().enumerate() {
+                        if (node.z - s.floor_z()).abs() > 0.01 {
+                            continue;
+                        }
+                        if let Some(ux) = result.displacements.get(idx * 6) {
+                            mx = mx.max(ux.abs());
+                        }
+                        if let Some(uy) = result.displacements.get(idx * 6 + 1) {
+                            my = my.max(uy.abs());
+                        }
+                    }
+                    levels.push((s.name.clone(), s.floor_z(), mx, my));
+                }
+                out.push_str(
+                    "storey drift (max |u| at floor level, differenced; partial: envelope, not same-node drift):\n",
+                );
+                let mut prev: Option<(f64, f64, f64)> = None;
+                for (name, z, mx, my) in &levels {
+                    match prev {
+                        Some((pz, pmx, pmy)) if z > &pz => {
+                            let h = z - pz;
+                            let dx = (mx - pmx).abs();
+                            let dy = (my - pmy).abs();
+                            let ratio = |d: f64| {
+                                if d > 0.0 {
+                                    format!("1/{:.0}", h / d)
+                                } else {
+                                    "—".to_string()
+                                }
+                            };
+                            out.push_str(&format!(
+                                "  {name} (z={z:.2} m): drift x {:.2} mm ({}) y {:.2} mm ({})\n",
+                                dx * 1000.0,
+                                ratio(dx),
+                                dy * 1000.0,
+                                ratio(dy)
+                            ));
+                        }
+                        _ => out.push_str(&format!(
+                            "  {name} (z={z:.2} m): max |ux| {:.2} mm, max |uy| {:.2} mm\n",
+                            mx * 1000.0,
+                            my * 1000.0
+                        )),
+                    }
+                    prev = Some((*z, *mx, *my));
+                }
+            }
+            // Reaction sums (equilibrium sanity).
+            let mut sums = [0.0f64; 6];
+            for (idx, _) in model.nodes().iter().enumerate() {
+                for (comp, sum) in sums.iter_mut().enumerate() {
+                    if let Some(v) = result.reactions.get(idx * 6 + comp) {
+                        *sum += v;
+                    }
+                }
+            }
+            out.push_str(&format!(
+                "reaction sums: Rx={:.2} Ry={:.2} Rz={:.2} kN, Mx={:.2} My={:.2} Mz={:.2} kN·m\n",
+                sums[0] / 1000.0,
+                sums[1] / 1000.0,
+                sums[2] / 1000.0,
+                sums[3] / 1000.0,
+                sums[4] / 1000.0,
+                sums[5] / 1000.0
+            ));
+            // Element-force envelope per component (max |value|, element).
+            let flabels = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"];
+            out.push_str("element end-force envelope (local axes, max |value|):\n");
+            for (comp, label) in flabels.iter().enumerate() {
+                let mut best: Option<(u32, f64)> = None;
+                for (idx, member) in model.members().iter().enumerate() {
+                    let Some(f) = result.member_end_forces.get(idx) else {
+                        continue;
+                    };
+                    for v in [f[comp], f[comp + 6]] {
+                        if best.is_none_or(|(_, b)| v.abs() > b.abs()) {
+                            best = Some((member.id.0, v));
+                        }
+                    }
+                }
+                if let Some((id, v)) = best {
+                    out.push_str(&format!("  {label} = {:.2} at element {id}\n", v / 1000.0));
+                }
+            }
+        }
+    }
+    // Design ratios: NG list first (with location), then the highest
+    // passing ratios for context.
+    if ratios.is_empty() {
+        out.push_str("design ratios: no current design results (run a design check first)\n");
+    } else {
+        let mut sorted: Vec<&DesignRatioRow> = ratios.iter().collect();
+        sorted.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+        let ng: Vec<&&DesignRatioRow> = sorted.iter().filter(|r| r.2 > 1.0).collect();
+        out.push_str(&format!(
+            "design NG list (ratio > 1): {} of {} checks\n",
+            ng.len(),
+            sorted.len()
+        ));
+        for (check, id, ratio) in ng.iter().take(top) {
+            out.push_str(&format!(
+                "  NG {check}, element {id} ({}), ratio {ratio:.3}\n",
+                element_location(model, *id)
+            ));
+        }
+        if ng.len() > top {
+            out.push_str(&format!("  … {} more NG rows omitted\n", ng.len() - top));
+        }
+        out.push_str("highest design ratios:\n");
+        for (check, id, ratio) in sorted.iter().take(top.min(10)) {
+            out.push_str(&format!(
+                "  {check}, element {id} ({}), ratio {ratio:.3}\n",
+                element_location(model, *id)
+            ));
+        }
+    }
+    out.push_str(
+        "note: coefficients labelled partial in the app stay partial here; this digest is not a code-checked design report.\n",
+    );
+    out
+}
+
+/// `node_i -> node_j, section X, material Y` for a member id.
+fn element_location(model: &EditModel, id: u32) -> String {
+    match model.member(MemberId(id)) {
+        Some(m) => format!(
+            "nodes {}->{}, section {}, material {}",
+            m.node_i.0,
+            m.node_j.0,
+            m.section_id
+                .map_or_else(|| "-".to_string(), |s| s.0.to_string()),
+            m.material
+                .map_or_else(|| "-".to_string(), |s| s.0.to_string())
+        ),
+        None => "element not in model".to_string(),
+    }
+}
+
+/// The exact user message for result interpretation: the digest plus
+/// the interpretation instruction (previewable verbatim in the panel).
+pub fn interpretation_message(digest: &str, question: &str) -> String {
+    let q = if question.trim().is_empty() {
+        "Interpret these results: what governs, which NG items matter most, and what concrete changes would you propose?"
+    } else {
+        question.trim()
+    };
+    format!(
+        "Current analysis/design results:\n{digest}\nQuestion: {q}\n\
+         Explain the governing behaviour and the NG items first. If you propose model or \
+         analysis changes, return them as commands (or a multi-step plan) for preview-confirm; \
+         never claim a change is already applied. Label uncertain coefficients or assumptions \
+         \"partial / unverified\"."
+    )
+}
+
 // ── System prompt ──────────────────────────────────────────────────────
 
 /// The system prompt: conventions, schema, honesty rules.  Reply
@@ -2025,9 +3320,15 @@ Commands (\"op\" plus fields; no other fields are allowed):\n\
 - element_load {{element, qx?, qy?, qz?}} (uniform, local axes; all zero clears)\n\
 - delete_elements {{elements?: [ids/refs], plates?: [plate ids]}}\n\
 - scale_loads {{factor, case_id?}}\n\
-- run_analysis {{}}\n\
-- query_results {{kind: \"displacements\"|\"reactions\"|\"forces\"|\"design_ratios\", ids?, top_n?}}\n\
+- set_analysis {{kind: \"linear\"|\"p_delta\"|\"buckling\"|\"modal\"|\"nonlinear\"|\"construction_stages\", enabled?, n_modes?, max_iterations?, tolerance?, terms?: [{{case_id, factor, constant?}}] (buckling/p_delta reference loads), control?: \"load\"|\"displacement\"|\"arc_length\", steps?, target_lambda?, target_disp_m?, pattern_case_id?, gravity_case_id?, control_node?, control_dir?: \"x\"|\"y\"|\"z\", stage_mode? (nonlinear), creep?, shrinkage?, auto_steps? (construction_stages)}} — only fields relevant to the kind\n\
+- create_combination {{name, terms: [{{case_id, factor}}], ref?}}\n\
+- modify_combination {{combination_id? or name?, new_name?, terms?}}\n\
+- delete_combination {{combination_id? or name?}}\n\
+- run_analysis {{kind?: \"static\" (default full analysis incl. modal/buckling/p_delta/stages when configured) | \"nonlinear\"}}\n\
+- query_results {{kind: \"displacements\"|\"reactions\"|\"forces\"|\"design_ratios\"|\"digest\", ids?, top_n?}} (digest = structured summary with NG list)\n\
 - model_summary {{}}\n\
+\n\
+For a multi-step task, instead of \"commands\" return {{\"plan\": {{\"title\": \"…\", \"steps\": [{{\"title\": \"…\", \"commands\": [...]}}]}}, \"reply\": \"…\"}}. The user approves the plan, then confirms each mutating step separately (queries auto-run); keep plans short and each step self-contained, because you are not re-asked between steps and cannot see intermediate results.\n\
 \n\
 Honesty rules: if a value, coefficient or assumption is uncertain, label it \
 \"partial / unverified\" in the reply and say what would verify it. Do not \
@@ -2080,6 +3381,52 @@ pub fn demo_reply() -> AiReply {
         }"#,
     )
     .expect("demo batch is valid");
+    AiReply {
+        text: batch.reply.clone(),
+        batch: Some(batch),
+    }
+}
+
+/// Canned demo plan (`NX_AI_DEMO=1` + `NX_AI_DEMO_PLAN=1`): three
+/// steps — configure, combine, run + digest — through the same
+/// plan-approval / step-confirm path as a real provider reply.
+pub fn demo_plan_reply() -> AiReply {
+    let batch = parse_batch_json(
+        r#"{
+          "reply": "[DEMO] Canned multi-step plan (NX_AI_DEMO=1, no network). Approve the plan, then confirm each step.",
+          "plan": {
+            "title": "[DEMO] Modal + combination + digest",
+            "steps": [
+              {"title": "Enable modal analysis (6 modes)",
+               "commands": [{"op": "set_analysis", "kind": "modal", "enabled": true, "n_modes": 6}]},
+              {"title": "Create combination 1.35DL",
+               "commands": [{"op": "create_combination", "name": "1.35DL", "terms": [{"case_id": 0, "factor": 1.35}]}]},
+              {"title": "Run analysis and summarise",
+               "commands": [{"op": "run_analysis"}, {"op": "query_results", "kind": "digest", "top_n": 5}]}
+            ]
+          }
+        }"#,
+    )
+    .expect("demo plan is valid");
+    AiReply {
+        text: batch.reply.clone(),
+        batch: Some(batch),
+    }
+}
+
+/// Canned demo interpretation (`NX_AI_DEMO=1` +
+/// `NX_AI_DEMO_INTERPRET=1`): explanation text plus a proposed fix
+/// batch that still needs preview-confirm.
+pub fn demo_interpret_reply() -> AiReply {
+    let batch = parse_batch_json(
+        r#"{
+          "reply": "[DEMO] Canned interpretation (NX_AI_DEMO=1, no network): the digest would be explained here — governing displacement/NG items first, uncertain coefficients labelled partial / unverified. The proposed fix below is NOT applied until you confirm it.",
+          "commands": [
+            {"op": "set_analysis", "kind": "p_delta", "enabled": true, "max_iterations": 10}
+          ]
+        }"#,
+    )
+    .expect("demo interpretation is valid");
     AiReply {
         text: batch.reply.clone(),
         batch: Some(batch),
@@ -2171,7 +3518,7 @@ mod tests {
             api_key: "sk-test-secret".into(),
             ..Default::default()
         };
-        let body = chat_request_body(&prefs, &[ChatMessage::user("hi")], true).to_string();
+        let body = chat_request_body(&prefs, &[ChatMessage::user("hi")], true, false).to_string();
         assert!(!body.contains("sk-test-secret"));
         assert!(!system_prompt().contains("sk-test-secret"));
         assert!(!model_summary(&model).contains("sk-test-secret"));
@@ -2223,7 +3570,7 @@ mod tests {
         assert_eq!(reply.text, "running");
         assert!(matches!(
             reply.batch.unwrap().commands[0],
-            AiCommand::RunAnalysis {}
+            AiCommand::RunAnalysis { .. }
         ));
         // Garbage / missing choices are parse errors, not panics.
         assert!(parse_chat_response("not json").is_err());
@@ -2294,7 +3641,7 @@ mod tests {
         .unwrap();
         let (new_model, outcome) = apply_batch(&model, &batch).unwrap();
         assert!(outcome.changed);
-        assert!(outcome.run_analysis);
+        assert_eq!(outcome.run_analysis.as_deref(), Some("static"));
         assert_eq!(outcome.queries.len(), 2);
         assert_eq!(outcome.lines.len(), 13);
         assert!(outcome.lines[0].contains("node 4") || outcome.lines[0].contains("节点 4"));
@@ -2440,6 +3787,222 @@ mod tests {
         assert!(msg.contains("Model summary"));
         assert!(msg.contains("hello?"));
         assert_eq!(user_message(None, false, "hello?"), "hello?");
+    }
+
+    #[test]
+    fn analysis_config_and_combinations() {
+        let model = fixture_model();
+        let batch = parse_batch_json(
+            r#"{"commands":[
+                {"op":"set_analysis","kind":"modal","enabled":true,"n_modes":6},
+                {"op":"set_analysis","kind":"buckling","enabled":true,"n_modes":3,
+                 "terms":[{"case_id":0,"factor":1.0}]},
+                {"op":"set_analysis","kind":"p_delta","enabled":true,"max_iterations":10,
+                 "terms":[{"case_id":0,"factor":1.0}]},
+                {"op":"set_analysis","kind":"nonlinear","control":"arc_length","steps":80,
+                 "target_disp_m":0.2,"pattern_case_id":0,"stage_mode":true},
+                {"op":"create_combination","name":"1.35DL+1.4LL",
+                 "terms":[{"case_id":0,"factor":1.35}],"ref":"combo1"},
+                {"op":"modify_combination","name":"1.35DL+1.4LL","new_name":"ULS1"},
+                {"op":"run_analysis","kind":"nonlinear"},
+                {"op":"query_results","kind":"digest","top_n":3}
+            ]}"#,
+        )
+        .unwrap();
+        let (new_model, outcome) = apply_batch(&model, &batch).unwrap();
+        assert!(outcome.changed);
+        assert_eq!(outcome.run_analysis.as_deref(), Some("nonlinear"));
+        let a = &new_model.loads().analysis;
+        assert_eq!(a.eigen.unwrap().n_modes, 6);
+        assert_eq!(a.buckling.as_ref().unwrap().n_modes, 3);
+        assert_eq!(a.p_delta.as_ref().unwrap().max_iterations, 10);
+        let nl = &new_model.loads().nonlinear;
+        assert_eq!(nl.control, 2);
+        assert_eq!(nl.steps, 80);
+        assert!(nl.stage_mode);
+        assert_eq!(new_model.combinations().len(), 1);
+        assert_eq!(new_model.combinations()[0].name, "ULS1");
+        assert_eq!(new_model.combinations()[0].terms[0].factor, 1.35);
+        // Summary now carries combinations + analysis config.
+        let summary = model_summary(&new_model);
+        assert!(summary.contains("ULS1"), "{summary}");
+        assert!(summary.contains("modal on (6 modes)"), "{summary}");
+        // Disable paths + delete combination + linear clears P-Δ.
+        let batch = parse_batch_json(
+            r#"{"commands":[
+                {"op":"set_analysis","kind":"modal","enabled":false},
+                {"op":"set_analysis","kind":"linear","enabled":true},
+                {"op":"delete_combination","name":"ULS1"}
+            ]}"#,
+        )
+        .unwrap();
+        let (m2, _) = apply_batch(&new_model, &batch).unwrap();
+        assert!(m2.loads().analysis.eigen.is_none());
+        assert!(m2.loads().analysis.p_delta.is_none());
+        assert!(m2.combinations().is_empty());
+        // Invalid: irrelevant field, unknown kind, missing terms,
+        // duplicate combination, unknown case — all reject whole.
+        for bad in [
+            r#"{"commands":[{"op":"set_analysis","kind":"modal","steps":5}]}"#,
+            r#"{"commands":[{"op":"set_analysis","kind":"harmonic"}]}"#,
+            r#"{"commands":[{"op":"set_analysis","kind":"linear","enabled":false}]}"#,
+            r#"{"commands":[{"op":"set_analysis","kind":"buckling","enabled":true}]}"#,
+            r#"{"commands":[{"op":"set_analysis","kind":"construction_stages","enabled":true}]}"#,
+            r#"{"commands":[{"op":"create_combination","name":"X","terms":[{"case_id":9,"factor":1}]}]}"#,
+            r#"{"commands":[{"op":"modify_combination","name":"nope","new_name":"Y"}]}"#,
+            r#"{"commands":[{"op":"run_analysis","kind":"pushover"}]}"#,
+        ] {
+            let batch = parse_batch_json(bad).unwrap_or_else(|_| {
+                // Shape-level rejection is also a whole rejection.
+                AiBatch {
+                    commands: Vec::new(),
+                    reply: String::new(),
+                    plan: None,
+                }
+            });
+            if !batch.commands.is_empty() {
+                assert!(apply_batch(&model, &batch).is_err(), "{bad}");
+            }
+        }
+        // Shape-level rejections:
+        for bad in [
+            r#"{"commands":[{"op":"set_analysis","kind":"modal","steps":5}]}"#,
+            r#"{"commands":[{"op":"set_analysis","kind":"harmonic"}]}"#,
+            r#"{"commands":[{"op":"create_combination","name":"X","terms":[]}]}"#,
+            r#"{"commands":[{"op":"create_combination","name":"X","terms":[{"case_id":0,"factor":1,"bogus":2}]}]}"#,
+        ] {
+            assert!(parse_batch_json(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn plan_parsing_strict() {
+        let batch = parse_batch_json(
+            r#"{"reply":"plan","plan":{"title":"T","steps":[
+                {"title":"s1","commands":[{"op":"model_summary"}]},
+                {"title":"s2","commands":[{"op":"create_node","x":0,"y":0,"z":0}]}
+            ]}}"#,
+        )
+        .unwrap();
+        let plan = batch.plan.unwrap();
+        assert_eq!(plan.steps.len(), 2);
+        assert!(!plan.steps[0].has_mutations());
+        assert!(plan.steps[1].has_mutations());
+        for bad in [
+            r#"{"commands":[],"plan":{"steps":[{"commands":[{"op":"model_summary"}]}]}}"#,
+            r#"{"plan":{"steps":[]}}"#,
+            r#"{"plan":{"steps":[{"commands":[]}]}}"#,
+            r#"{"plan":{"bogus":1,"steps":[{"commands":[{"op":"model_summary"}]}]}}"#,
+            r#"{"plan":{"steps":[{"bogus":1,"commands":[{"op":"model_summary"}]}]}}"#,
+            r#"{"plan":{"steps":[{"commands":[{"op":"explode"}]}]}}"#,
+        ] {
+            assert!(parse_batch_json(bad).is_err(), "{bad}");
+        }
+        // Demo plan / interpretation fixtures are valid.
+        assert_eq!(
+            demo_plan_reply().batch.unwrap().plan.unwrap().steps.len(),
+            3
+        );
+        assert!(demo_interpret_reply().batch.unwrap().has_mutations());
+    }
+
+    #[test]
+    fn digest_and_interpretation_message() {
+        let model = fixture_model();
+        let mut result = FrameAnalysisResult3D {
+            n_nodes: 4,
+            n_members: 2,
+            ..Default::default()
+        };
+        result.displacements = vec![0.0; 24];
+        result.displacements[6 + 2] = -0.012;
+        result.reactions = vec![0.0; 24];
+        result.reactions[2] = 50_000.0;
+        result.member_end_forces = vec![[0.0; 12], [0.0; 12]];
+        result.member_end_forces[1][4] = -80_000.0; // My element 1
+        let ratios = vec![
+            ("Steel design".to_string(), 0, 0.5),
+            ("Steel design".to_string(), 1, 1.25),
+        ];
+        let digest = result_digest(&model, Some(&result), &ratios, 5);
+        assert!(digest.contains("uz = -12.000 at node 1"), "{digest}");
+        assert!(digest.contains("Rz=50.00"), "{digest}");
+        assert!(digest.contains("My = -80.00 at element 1"), "{digest}");
+        assert!(digest.contains("NG Steel design, element 1"), "{digest}");
+        assert!(digest.contains("ratio 1.250"), "{digest}");
+        assert!(digest.contains("partial"), "{digest}");
+        // No result / no ratios: honest, no invented numbers.
+        let empty = result_digest(&model, None, &[], 5);
+        assert!(empty.contains("none current"), "{empty}");
+        assert!(empty.contains("no current design results"), "{empty}");
+        let msg = interpretation_message(&digest, "");
+        assert!(msg.contains("Result digest"));
+        assert!(msg.contains("partial / unverified"));
+        // Digest via query command.
+        let q =
+            parse_batch_json(r#"{"commands":[{"op":"query_results","kind":"digest"}]}"#).unwrap();
+        assert!(run_query(&model, Some(&result), &ratios, &q.commands[0]).contains("NG"));
+    }
+
+    #[test]
+    fn sse_streaming_accumulator() {
+        let mut acc = SseAccumulator::default();
+        assert_eq!(acc.feed_line(": keep-alive"), None);
+        assert_eq!(
+            acc.feed_line(r#"data: {"choices":[{"delta":{"content":"Hel"}}]}"#),
+            Some("Hel".to_string())
+        );
+        assert_eq!(
+            acc.feed_line(r#"data: {"choices":[{"delta":{"content":"lo"}}]}"#),
+            Some("lo".to_string())
+        );
+        assert_eq!(acc.feed_line("data: [DONE]"), None);
+        assert!(acc.done);
+        let reply = acc.finish().unwrap();
+        assert_eq!(reply.text, "Hello");
+        assert!(reply.batch.is_none());
+        // Streamed JSON block becomes a validated batch.
+        let mut acc = SseAccumulator::default();
+        acc.feed_line(
+            r#"data: {"choices":[{"delta":{"content":"```json\n{\"commands\":[{\"op\":\"model_summary\"}],\"reply\":\"ok\"}\n```"}}]}"#,
+        );
+        let reply = acc.finish().unwrap();
+        assert_eq!(reply.text, "ok");
+        assert_eq!(reply.batch.unwrap().commands.len(), 1);
+        // Streamed tool_calls fragments stitch together.
+        let mut acc = SseAccumulator::default();
+        acc.feed_line(
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"{\"commands\":[{\"op\":\"run_"}}]}}]}"#,
+        );
+        acc.feed_line(
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"analysis\"}],\"reply\":\"go\"}"}}]}}]}"#,
+        );
+        let reply = acc.finish().unwrap();
+        assert_eq!(reply.text, "go");
+        assert!(matches!(
+            reply.batch.unwrap().commands[0],
+            AiCommand::RunAnalysis { .. }
+        ));
+        // Streaming request body carries stream:true and no key.
+        let prefs = AiPrefs {
+            api_key: "sk-test-secret".into(),
+            ..Default::default()
+        };
+        assert!(prefs.streaming);
+        assert_eq!(prefs.max_plan_steps, 8);
+        let body = chat_request_body(&prefs, &[ChatMessage::user("hi")], true, true);
+        assert_eq!(body["stream"], serde_json::json!(true));
+        assert!(!body.to_string().contains("sk-test-secret"));
+        // Old settings JSON without the new fields → defaults.
+        let old: AiPrefs = serde_json::from_str(r#"{"preset":"deepseek"}"#).unwrap();
+        assert!(old.streaming);
+        assert_eq!(old.max_plan_steps, 8);
+        let clamped = AiPrefs {
+            max_plan_steps: 99,
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(clamped.max_plan_steps, MAX_PLAN_STEPS as u32);
     }
 
     /// Every literal passed to `tr` here has a Chinese entry.

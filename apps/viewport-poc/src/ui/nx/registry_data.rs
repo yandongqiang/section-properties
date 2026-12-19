@@ -1368,8 +1368,8 @@ pub const TABS: &[NxTab] = &[
                         &[
                             done("Command Palette", C::TogglePalette).note("extra (not a Civil NX command)"),
                             done("About", C::About).note("extra (not a Civil NX command): version, embedded git hash and build date, registry counts computed from this registry, log-file path; ribbon + command palette only"),
-                            part("AI Assistant", C::AiAssistant, 9, "extra (not a Civil NX command): OpenAI-compatible chat (OpenAI/DeepSeek/Qwen/Kimi/Ollama presets), model-summary context preview, typed command batches previewed and confirmed before applying atomically as one undo step, queries auto-run; partial: no streaming, no multi-step planning, tool-calling best-effort, API key plaintext in local settings only"),
-                            part("AI Settings", C::AiSettings, 9, "extra (not a Civil NX command): provider preset, base URL, masked API key, model, temperature, timeout and connection test; partial: key stored plaintext in the local settings file (no OS keychain yet)"),
+                            part("AI Assistant", C::AiAssistant, 9, "extra (not a Civil NX command): OpenAI-compatible chat (OpenAI/DeepSeek/Qwen/Kimi/Ollama presets), model-summary context preview, typed command batches previewed and confirmed before applying atomically as one undo step, queries auto-run, analysis-configuration and load-combination commands, result digest interpretation, multi-step plans approved then confirmed step by step, SSE streaming with fallback; partial: plan steps cannot react to intermediate results, tool-calling best-effort, API key plaintext in local settings only"),
+                            part("AI Settings", C::AiSettings, 9, "extra (not a Civil NX command): provider preset, base URL, masked API key, model, temperature, timeout, streaming toggle, max plan steps and connection test; partial: key stored plaintext in the local settings file (no OS keychain yet)"),
                         ],
                     ),
                 ],
