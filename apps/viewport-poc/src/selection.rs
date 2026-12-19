@@ -578,6 +578,48 @@ impl ScreenRegion {
     }
 }
 
+/// Selection filter (GUI round G3): restricts **click, box and polygon**
+/// selection to the chosen entity types.  Session-only view state
+/// (never persisted, so a forgotten filter cannot survive a restart),
+/// default = all four types allowed.  Select-all / invert / by-number /
+/// by-property are deliberately **not** filtered (explicit commands).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelectionFilter {
+    pub nodes: bool,
+    pub members: bool,
+    pub plates: bool,
+    pub solids: bool,
+}
+
+impl Default for SelectionFilter {
+    fn default() -> Self {
+        Self {
+            nodes: true,
+            members: true,
+            plates: true,
+            solids: true,
+        }
+    }
+}
+
+impl SelectionFilter {
+    /// `true` when the filter restricts nothing.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Type-level test.
+    pub fn allows_type(&self, state: SelectionState) -> bool {
+        match state {
+            SelectionState::None => false,
+            SelectionState::Node(_) => self.nodes,
+            SelectionState::Member(_) => self.members,
+            SelectionState::Plate(_) => self.plates,
+            SelectionState::Solid(_) => self.solids,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,6 +627,27 @@ mod tests {
     #[test]
     fn defaults_to_none() {
         assert_eq!(SelectionState::default(), SelectionState::None);
+    }
+
+    #[test]
+    fn selection_filter_defaults_and_type_rules() {
+        let f = SelectionFilter::default();
+        assert!(f.is_default());
+        assert!(f.allows_type(SelectionState::Node(NodeId(1))));
+        assert!(f.allows_type(SelectionState::Member(MemberId(1))));
+        assert!(f.allows_type(SelectionState::Plate(PlateId(1))));
+        assert!(f.allows_type(SelectionState::Solid(SolidId(1))));
+        assert!(!f.allows_type(SelectionState::None));
+        // Plates only.
+        let f = SelectionFilter {
+            nodes: false,
+            members: false,
+            solids: false,
+            ..f
+        };
+        assert!(!f.is_default());
+        assert!(f.allows_type(SelectionState::Plate(PlateId(1))));
+        assert!(!f.allows_type(SelectionState::Node(NodeId(1))));
     }
 
     #[test]

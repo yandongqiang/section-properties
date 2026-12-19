@@ -33,7 +33,7 @@ use viewport_poc::{
     edit_model::{MemberId, MemberPointLoad3D, NodalLoadSpec, NodeId, SupportSpec},
     model, persistence,
     scene::ViewportScene,
-    selection::{SelectionSet, SelectionState},
+    selection::{SelectionFilter, SelectionSet, SelectionState},
 };
 
 use ui::WorkModule;
@@ -172,6 +172,17 @@ struct ViewportApp {
     /// Screen position where a rubber-band box-select drag began
     /// (a plain primary drag), or `None` when no box select is active.
     box_select_start: Option<egui::Pos2>,
+    /// Selection filter (GUI round G3): restricts click / box / polygon
+    /// selection; session-only, default = everything allowed.
+    sel_filter: SelectionFilter,
+    /// Entity under the cursor (GUI round G3 hover highlight); set by
+    /// the unified hover tooltip, `None` when nothing is hovered.
+    hover_target: SelectionState,
+    /// Live box-select count cache (GUI round G3): (computed at, count),
+    /// recomputed at most every ~80 ms while dragging.
+    box_live: std::cell::Cell<Option<(std::time::Instant, usize)>>,
+    /// Debug screenshot hook: fake box-select band (G3 demo only).
+    demo_box_band: Option<egui::Rect>,
     /// Command Palette state (Phase 159-A, Ctrl+Shift+P); in-memory only.
     palette: ui::palette::PaletteState,
     /// Load-module view state: staging buffer for a new load case's name.
@@ -917,6 +928,8 @@ fn main() -> eframe::Result {
             ui::nx::bridgedesign::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::capture::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::viewport::apply_gui3_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::bridge::apply_demo(&mut app);
             #[cfg(debug_assertions)]

@@ -130,6 +130,10 @@ impl ViewportApp {
             quick_edit: None,
             boundary_popup: None,
             box_select_start: None,
+            sel_filter: Default::default(),
+            hover_target: SelectionState::None,
+            box_live: std::cell::Cell::new(None),
+            demo_box_band: None,
             palette: super::palette::PaletteState::default(),
             new_case_name: String::new(),
             new_combo_name: String::new(),
@@ -438,6 +442,77 @@ impl ViewportApp {
             let (min, max) = scene.bounding_box();
             self.camera.frame(min, max);
         }
+    }
+
+    /// Zoom to selection (GUI round G3, Shift+F): frame the bounding
+    /// box of every selected node / member end / plate / solid node.
+    /// No-op (and the command disabled) with an empty selection.  A
+    /// single point is expanded to 5 % of the model diagonal so the
+    /// camera does not dive onto it.
+    pub(crate) fn zoom_to_selection(&mut self) {
+        let Some(scene) = &self.scene else { return };
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        let mut any = false;
+        let mut push = |p: [f64; 3]| {
+            any = true;
+            for a in 0..3 {
+                min[a] = min[a].min(p[a]);
+                max[a] = max[a].max(p[a]);
+            }
+        };
+        for id in self.selected.nodes() {
+            if let Some(i) = scene.node_ids.iter().position(|n| n == id)
+                && let Some(&p) = scene.node_positions.get(i)
+            {
+                push(p);
+            }
+        }
+        for id in self.selected.members() {
+            if let Some(i) = scene.member_index(*id)
+                && let Some(&(ni, nj)) = scene.member_nodes.get(i)
+            {
+                for n in [ni, nj] {
+                    if let Some(&p) = scene.node_positions.get(n) {
+                        push(p);
+                    }
+                }
+            }
+        }
+        for id in self.selected.plates() {
+            if let Some(k) = self.plate_scene.ids.iter().position(|x| *x == id.0) {
+                for &n in &self.plate_scene.plates[k] {
+                    if let Some(&p) = scene.node_positions.get(n) {
+                        push(p);
+                    }
+                }
+            }
+        }
+        for id in self.selected.solids() {
+            if let Some(k) = self.solid_scene.ids.iter().position(|x| *x == id.0) {
+                for &n in &self.solid_scene.nodes[k] {
+                    if let Some(&p) = scene.node_positions.get(n) {
+                        push(p);
+                    }
+                }
+            }
+        }
+        if !any {
+            return;
+        }
+        let (smin, smax) = scene.bounding_box();
+        let diag = (smax[0] - smin[0])
+            .hypot(smax[1] - smin[1])
+            .hypot(smax[2] - smin[2]);
+        let pad = (0.05 * diag).max(1e-6);
+        for a in 0..3 {
+            if max[a] - min[a] < pad {
+                let c = 0.5 * (min[a] + max[a]);
+                min[a] = c - pad * 0.5;
+                max[a] = c + pad * 0.5;
+            }
+        }
+        self.camera.frame(min, max);
     }
 
     /// Orientation-aware tight fit (same as a view-tab click): the model
@@ -792,7 +867,15 @@ impl ViewportApp {
                 hits.push(SelectionState::Solid(SolidId(id)));
             }
         }
+        if !self.sel_filter.is_default() {
+            hits.retain(|h| self.filter_allows(*h));
+        }
         hits
+    }
+
+    /// Does the G3 selection type filter allow `state`?
+    pub(crate) fn filter_allows(&self, state: SelectionState) -> bool {
+        state != SelectionState::None && self.sel_filter.allows_type(state)
     }
 
     /// Box / polygon selection combined by `mode`.
@@ -1966,7 +2049,9 @@ impl ViewportApp {
 
     /// Hit-test the mouse position against nodes, members and plates.
     pub(crate) fn pick(&self, mouse: [f64; 2], screen: [f64; 2]) -> SelectionState {
-        const THRESH: f64 = 12.0;
+        // G3: GUI-editable pick radius (default 12 px, persisted in the
+        // view options).
+        let thresh = self.view_prefs.pick_radius_px as f64;
         let Some(scene) = &self.scene else {
             return SelectionState::None;
         };
@@ -1984,7 +2069,7 @@ impl ViewportApp {
             }
             if let Some(p) = self.camera.project(pos, w, h) {
                 let d = (p.x - mouse[0]).hypot(p.y - mouse[1]);
-                if d < THRESH && best_node.map_or(true, |(_, bd)| d < bd) {
+                if d < thresh && best_node.map_or(true, |(_, bd)| d < bd) {
                     best_node = Some((i, d));
                 }
             }
@@ -2011,27 +2096,31 @@ impl ViewportApp {
                 continue;
             };
             let d = project::point_to_segment_dist_2d(mouse, [ps_i.x, ps_i.y], [ps_j.x, ps_j.y]);
-            if d < THRESH && best_mem.map_or(true, |(_, bd)| d < bd) {
+            if d < thresh && best_mem.map_or(true, |(_, bd)| d < bd) {
                 best_mem = Some((i, d));
             }
         }
-        // Priority node > member > plate (interaction & selection round): a
-        // node within the pick radius wins over a member, and a plate face is
+        // Absolute priority node > member > plate > solid (interaction &
+        // selection round; G3 kept it and made only the radius editable):
+        // a node within the pick radius wins over a member, and a face is
         // only considered when neither is within the radius.
         match (best_node, best_mem) {
             (Some((ni, _)), _) => SelectionState::Node(scene.node_ids[ni]),
             (None, Some((mi, _))) => SelectionState::Member(scene.member_ids[mi]),
-            // Plates, then solids, come last: a face hit never steals a
-            // node or member within the 12 px pick radius, and a plate
-            // wins over the solid behind it.
-            (None, None) => match self.pick_plate(mouse, screen) {
-                Some(id) => SelectionState::Plate(PlateId(id)),
-                None => self
-                    .pick_solid(mouse, screen)
-                    .map_or(SelectionState::None, |id| {
-                        SelectionState::Solid(SolidId(id))
-                    }),
-            },
+            (None, None) => self
+                .pick_face(mouse, screen)
+                .unwrap_or(SelectionState::None),
+        }
+    }
+
+    /// Plate face under the cursor, else solid face (a plate wins over
+    /// the solid behind it).
+    pub(crate) fn pick_face(&self, mouse: [f64; 2], screen: [f64; 2]) -> Option<SelectionState> {
+        match self.pick_plate(mouse, screen) {
+            Some(id) => Some(SelectionState::Plate(PlateId(id))),
+            None => self
+                .pick_solid(mouse, screen)
+                .map(|id| SelectionState::Solid(SolidId(id))),
         }
     }
 
@@ -2309,8 +2398,15 @@ impl ViewportApp {
             if ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
                 self.delete_selection();
             }
-            // View shortcuts: F = fit, 1..4 = standard views.
-            if ctx.input(|i| i.key_pressed(egui::Key::F)) {
+            // View shortcuts: F = fit, Shift+F = zoom to selection
+            // (G3), 1..7 = standard views.
+            if ctx
+                .input(|i| i.key_pressed(egui::Key::F) && i.modifiers.shift && !i.modifiers.command)
+            {
+                self.zoom_to_selection();
+            } else if ctx.input(|i| {
+                i.key_pressed(egui::Key::F) && !i.modifiers.shift && !i.modifiers.command
+            }) {
                 self.fit_view();
             }
             if ctx.input(|i| i.key_pressed(egui::Key::Num1)) {

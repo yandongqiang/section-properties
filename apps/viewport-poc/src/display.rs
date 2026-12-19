@@ -861,6 +861,19 @@ pub struct ViewPrefs {
     /// Results round: construction-stage slider at the viewport bottom
     /// (shown only when the model has construction stages; default on).
     pub stage_slider: bool,
+    /// GUI round G3: click / hover pick radius in logical px (default
+    /// 12, the historical hard-coded value; node > member > plate >
+    /// solid absolute priority is unchanged).
+    pub pick_radius_px: f32,
+    /// GUI round G3: model-info hover tooltip (id / type / section /
+    /// material / storey) with hover highlight, also without results.
+    /// Default on; independent of [`hover_values`](Self::hover_values).
+    pub hover_info: bool,
+    /// GUI round G3: live box-select count is computed (throttled)
+    /// while dragging only when the model entity total is at most
+    /// this; above it only the window/crossing label shows and the
+    /// count appears on release.  Default 20 000.
+    pub box_live_limit: u32,
 }
 
 impl ViewPrefs {
@@ -886,12 +899,26 @@ impl ViewPrefs {
     pub const DEFAULT_FOV_DEGREES: f32 = 60.0;
     /// Allowed field-of-view range in the GUI.
     pub const FOV_RANGE: std::ops::RangeInclusive<f32> = 10.0..=120.0;
+    /// Default pick radius (logical px; the historical hard-coded 12 px).
+    pub const DEFAULT_PICK_RADIUS_PX: f32 = 12.0;
+    /// Allowed pick-radius range in the GUI (logical px).
+    pub const PICK_RADIUS_RANGE: std::ops::RangeInclusive<f32> = 4.0..=24.0;
+    /// Default live box-count entity limit.
+    pub const DEFAULT_BOX_LIVE_LIMIT: u32 = 20_000;
+    /// Allowed live box-count limit range in the GUI.
+    pub const BOX_LIVE_LIMIT_RANGE: std::ops::RangeInclusive<u32> = 0..=200_000;
 
     /// Clamp out-of-range values from a hand-edited settings file.
     pub fn sanitized(self) -> Self {
         let mut v = self;
         if !(v.fov_degrees.is_finite() && Self::FOV_RANGE.contains(&v.fov_degrees)) {
             v.fov_degrees = Self::DEFAULT_FOV_DEGREES;
+        }
+        if !(v.pick_radius_px.is_finite() && Self::PICK_RADIUS_RANGE.contains(&v.pick_radius_px)) {
+            v.pick_radius_px = Self::DEFAULT_PICK_RADIUS_PX;
+        }
+        if !Self::BOX_LIVE_LIMIT_RANGE.contains(&v.box_live_limit) {
+            v.box_live_limit = Self::DEFAULT_BOX_LIVE_LIMIT;
         }
         v
     }
@@ -909,6 +936,9 @@ impl Default for ViewPrefs {
             crossing_by_direction: Self::DEFAULT_CROSSING,
             hover_values: true,
             stage_slider: true,
+            pick_radius_px: Self::DEFAULT_PICK_RADIUS_PX,
+            hover_info: true,
+            box_live_limit: Self::DEFAULT_BOX_LIVE_LIMIT,
         }
     }
 }
@@ -1134,6 +1164,29 @@ mod quality_tests {
         assert_eq!((p.node_px, p.symbol_scale), (6.0, 1.0));
         // Small default markers.
         assert!(d.node_px <= 6.0 && d.show_nodes);
+    }
+
+    #[test]
+    fn view_prefs_pick_radius_defaults_sanitising_and_old_files() {
+        // G3: default keeps the historical 12 px; tight radius is half.
+        let d = ViewPrefs::default();
+        assert_eq!(d.pick_radius_px, 12.0);
+        assert!(d.hover_info);
+        // Hand-edited out-of-range values fall back to the default.
+        for bad in [0.0, 3.0, 25.0, f32::NAN, f32::INFINITY] {
+            let v = ViewPrefs {
+                pick_radius_px: bad,
+                ..d
+            }
+            .sanitized();
+            assert_eq!(v.pick_radius_px, 12.0, "{bad}");
+        }
+        // Settings written before G3 (no new fields) load with defaults.
+        let old: ViewPrefs =
+            serde_json::from_str(r#"{"corner_triad": false, "hover_values": false}"#).unwrap();
+        assert!(!old.corner_triad && !old.hover_values);
+        assert_eq!(old.pick_radius_px, 12.0);
+        assert!(old.hover_info);
     }
 }
 

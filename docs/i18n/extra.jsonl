@@ -293,3 +293,17 @@
 {"en": "Font size", "zh": "字号"}
 {"en": "Interface font size: scales the whole window (menus, dialogs and viewport labels), saved in the settings file", "zh": "界面字号：整体缩放窗口（菜单、对话框与视口标注），保存在设置文件中"}
 {"en": "verified (secondary)", "zh": "已核实（次级）"}
+{"en": "Hover entity info", "zh": "悬停实体信息"}
+{"en": "Pre-selection highlight and one-line entity tooltip (type / ID / section / material / thickness) while modeling; result hover values take priority", "zh": "建模时预选高亮与一行实体提示（类型/ID/截面/材料/板厚）；结果悬停值优先"}
+{"en": "Pick radius (px)", "zh": "拾取半径 (px)"}
+{"en": "Click / hover pick radius; node > member > plate > solid priority is unchanged", "zh": "点击/悬停拾取半径；节点 > 构件 > 板 > 实体优先不变"}
+{"en": "Live box count limit", "zh": "框选实时计数上限"}
+{"en": "Live box-select count while dragging up to this many entities; above it only the window/crossing label shows", "zh": "拖动框选实时计数至此实体数；超过只显示窗口/交叉标签"}
+{"en": "Selection filter", "zh": "选择过滤"}
+{"en": "Applies to click and box/polygon selection only. Not saved: all types are on again after restart. An indicator shows in the viewport while any type is off.", "zh": "仅作用于点击与框选/多边形选择。不保存：重启后恢复全开。任一类型关闭时视口显示指示。"}
+{"en": "All types", "zh": "全部类型"}
+{"en": "Invert selection", "zh": "反选"}
+{"en": "Zoom to Selection", "zh": "缩放至选择集"}
+{"en": "Crossing", "zh": "交叉"}
+{"en": "Click to edit the selection type filter", "zh": "点击编辑选择类型过滤"}
+{"en": "extra (not a Civil NX command); Shift+F, disabled with no selection", "zh": "额外命令（非 Civil NX 命令）；Shift+F，无选择时禁用"}

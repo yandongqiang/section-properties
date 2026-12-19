@@ -81,10 +81,84 @@ pub fn settings_ui(app: &mut ViewportApp, ui: &mut egui::Ui) -> bool {
         .on_hover_text(tr(
             "Value tooltip under the cursor for the current result display",
         ));
+    // GUI round G3: modeling-mode hover pre-selection + one-line entity
+    // tooltip (result hover values take priority, never both).
+    ui.checkbox(&mut v.hover_info, tr("Hover entity info"))
+        .on_hover_text(tr(
+            "Pre-selection highlight and one-line entity tooltip (type / ID / section / material / thickness) while modeling; result hover values take priority",
+        ));
+    ui.horizontal(|ui| {
+        ui.label(tr("Pick radius (px)")).on_hover_text(tr(
+            "Click / hover pick radius; node > member > plate > solid priority is unchanged",
+        ));
+        ui.add(
+            egui::Slider::new(
+                &mut v.pick_radius_px,
+                viewport_poc::display::ViewPrefs::PICK_RADIUS_RANGE,
+            )
+            .fixed_decimals(0),
+        );
+        if ui
+            .add_enabled(
+                v.pick_radius_px != viewport_poc::display::ViewPrefs::DEFAULT_PICK_RADIUS_PX,
+                egui::Button::new(tr("Reset")).small(),
+            )
+            .clicked()
+        {
+            v.pick_radius_px = viewport_poc::display::ViewPrefs::DEFAULT_PICK_RADIUS_PX;
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(tr("Live box count limit"))
+            .on_hover_text(tr(
+                "Live box-select count while dragging up to this many entities; above it only the window/crossing label shows",
+            ));
+        ui.add(
+            egui::DragValue::new(&mut v.box_live_limit)
+                .range(viewport_poc::display::ViewPrefs::BOX_LIVE_LIMIT_RANGE),
+        );
+    });
     ui.checkbox(&mut v.stage_slider, tr("Stage Slider"))
         .on_hover_text(tr(
             "Construction-stage slider at the viewport bottom (only with construction stages)",
         ));
+    ui.separator();
+    // GUI round G3: selection type filter (session-only, not persisted;
+    // applies to click + box/polygon, not select-all / by-property).
+    ui.label(super::theme::header(tr("Selection filter")));
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut app.sel_filter.nodes, tr("Nodes"));
+        ui.checkbox(&mut app.sel_filter.members, tr("Members"));
+        ui.checkbox(&mut app.sel_filter.plates, tr("Plates"));
+        ui.checkbox(&mut app.sel_filter.solids, tr("Solids"));
+    });
+    ui.label(super::theme::small(tr(
+        "Applies to click and box/polygon selection only. Not saved: all types are on again after restart. An indicator shows in the viewport while any type is off.",
+    )));
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                !app.sel_filter.is_default(),
+                egui::Button::new(tr("All types")),
+            )
+            .clicked()
+        {
+            app.sel_filter = Default::default();
+        }
+        if ui
+            .add_enabled(
+                !app.selected.is_empty(),
+                egui::Button::new(tr("Clear selection")),
+            )
+            .clicked()
+        {
+            app.clear_selection();
+        }
+        if ui.button(tr("Invert selection")).clicked() {
+            app.invert_selection();
+        }
+    });
+    ui.separator();
     if ui
         .add_enabled(!v.is_default(), egui::Button::new(tr("Defaults")))
         .clicked()

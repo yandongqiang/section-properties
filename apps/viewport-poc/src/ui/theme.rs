@@ -78,6 +78,9 @@ pub struct ViewportPalette {
     pub node: egui::Color32,
     /// Selection highlight (members, nodes, end-force arrows, band border).
     pub selected: egui::Color32,
+    /// Hover pre-selection highlight (GUI round G3): same family as
+    /// `selected`, paler — outline only, drawn as a lightweight overlay.
+    pub pre_selected: egui::Color32,
     /// Deformed-shape members / nodes.
     pub def_member: egui::Color32,
     pub def_node: egui::Color32,
@@ -122,6 +125,7 @@ impl ViewportPalette {
             member: MEMBER_C,
             node: NODE_MARKER_C,
             selected: SELECTED_C,
+            pre_selected: egui::Color32::from_rgba_unmultiplied(255, 190, 90, 200),
             def_member: DEF_MEMBER,
             def_node: DEF_NODE,
             support: SUPPORT_C,
@@ -155,6 +159,7 @@ impl ViewportPalette {
             member: egui::Color32::from_rgb(60, 90, 140),
             node: egui::Color32::from_rgb(150, 124, 48),
             selected: egui::Color32::from_rgb(235, 125, 0),
+            pre_selected: egui::Color32::from_rgba_unmultiplied(235, 150, 60, 210),
             def_member: egui::Color32::from_rgb(130, 60, 200),
             def_node: egui::Color32::from_rgb(200, 50, 200),
             support: egui::Color32::from_rgb(0, 135, 105),
@@ -690,7 +695,11 @@ fn escape_pressed(ui: &egui::Ui) -> bool {
 }
 
 /// One footer button; the primary one is accent-filled with on-accent
-/// text.  Returns `true` when clicked.
+/// text.  Returns `true` when clicked — or, for the primary button
+/// only, when Enter is pressed with no text-edit focus (GUI round G3
+/// Enter-confirm closure; viewport Enter keeps its polygon-close
+/// semantics because no footer is drawn then).  IME composition keeps
+/// Enter: egui reports keyboard input as wanted while composing.
 pub fn footer_button(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool) -> bool {
     let dark = ui.visuals().dark_mode;
     let button = if primary {
@@ -698,7 +707,17 @@ pub fn footer_button(ui: &mut egui::Ui, label: &str, primary: bool, enabled: boo
     } else {
         egui::Button::new(trs(label))
     };
-    ui.add_enabled(enabled, button).clicked()
+    let clicked = ui.add_enabled(enabled, button).clicked();
+    clicked || (primary && enabled && enter_confirm(ui))
+}
+
+/// Enter pressed with no widget wanting keyboard input (text edit /
+/// DragValue / IME composition all count as wanting it).
+fn enter_confirm(ui: &egui::Ui) -> bool {
+    !ui.ctx().egui_wants_keyboard_input()
+        && ui
+            .ctx()
+            .input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.any())
 }
 
 /// Left-aligned footer row for dialogs with custom actions (wizard
@@ -1179,9 +1198,10 @@ mod tests {
     }
 
     /// Footer: Escape dismisses (Close / Cancel), no click means no
-    /// outcome, and Enter does nothing (G3 owns Enter).
+    /// outcome, and Enter confirms the primary button (G3 closure;
+    /// no text-edit focus in this harness).
     #[test]
-    fn footer_escape_dismisses_enter_does_not() {
+    fn footer_escape_dismisses_enter_confirms_primary() {
         let run = |key: Option<egui::Key>| {
             let mut outcomes = (FooterOutcome::default(), FooterOutcome::default());
             egui::__run_test_ctx(|ctx| {
@@ -1217,8 +1237,8 @@ mod tests {
         assert!(a.close && !a.apply, "Escape = Close: {a:?}");
         assert!(b.cancel && !b.ok && !b.apply, "Escape = Cancel: {b:?}");
         let (a, b) = run(Some(egui::Key::Enter));
-        assert_eq!(a, FooterOutcome::default(), "Enter is not handled in G2");
-        assert_eq!(b, FooterOutcome::default(), "Enter is not handled in G2");
+        assert!(a.apply && !a.close, "Enter = Apply (primary): {a:?}");
+        assert!(b.ok && !b.apply && !b.cancel, "Enter = OK (primary): {b:?}");
     }
 
     /// Badges, warning rows, reset and numeric helpers paint headlessly

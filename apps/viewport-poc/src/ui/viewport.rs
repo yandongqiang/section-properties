@@ -45,22 +45,12 @@ const CUBE_CORNER_SNAP_PX: f32 = 7.0;
 /// 45° two-axis view (Phase P7-2).
 const CUBE_EDGE_SNAP_PX: f32 = 8.0;
 
-/// On-screen mouse-binding reminder drawn over the viewport.
-///
-/// Kept as a constant (not built from the input handler) so the help text and
-/// the actual bindings — the pure [`drag_action`] table — are edited together.
-const HELP_BINDINGS: &str = "L-click: select | L-drag: box select (right-to-left: crossing) | Shift/Ctrl: add | \
-Ctrl+Shift: remove | M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | \
-Z: zoom window | R: reset | F: fit | 1-7: views | R-click: menu | Esc: clear";
-
-/// Help line while a polygon selection is being drawn.
-const HELP_POLYGON: &str = "Polygon select: L-click: add vertex | click first vertex / double-click / Enter / \
-R-click: close | Backspace: undo vertex | Shift/Ctrl: add | Ctrl+Shift: remove | Esc: cancel";
-
-/// Shorter reminder shown before any model is loaded.
-const HELP_BINDINGS_EMPTY: &str = "L-click: select | L-drag: box select | M-drag: pan | \
-Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | R: reset | F: fit | 1-7: views | \
-R-click: menu | Esc: clear";
+/// On-screen mouse-binding reminder drawn over the viewport, generated
+/// from the G3 shortcut binding table (`ui::shortcuts`) in the current
+/// language — no hand-written constant to drift from the handlers.
+fn help_bindings() -> String {
+    super::shortcuts::help_line()
+}
 
 /// A camera / selection gesture, resolved purely from a pointer button and the
 /// active modifier keys (the viewport's binding table).
@@ -370,6 +360,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if response.drag_stopped_by(egui::PointerButton::Primary)
             && let Some(start) = app.box_select_start.take()
         {
+            app.box_live.set(None);
             let end = response
                 .interact_pointer_pos()
                 .or_else(|| ctx.input(|i| i.pointer.interact_pos()));
@@ -495,8 +486,14 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             && !gizmo_rect.contains(pos)
         {
             let t0 = std::time::Instant::now();
-            let hit = pick_at(app, pos, rect, w, h);
+            let mut hit = pick_at(app, pos, rect, w, h);
             log_select_time("pick", t0);
+            // G3 selection filter: a filtered-out entity click behaves
+            // like clicking empty space (double-click quick-edit and the
+            // context menu below stay unfiltered).
+            if hit != SelectionState::None && !app.filter_allows(hit) {
+                hit = SelectionState::None;
+            }
             match click_select(mods) {
                 ClickSelect::Toggle => app.select_toggle(hit),
                 ClickSelect::Add => app.select_add(hit),
@@ -550,13 +547,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 pal.label,
             );
             if !clean {
-                draw_help_text(
-                    &app.view_prefs,
-                    viewport_poc::i18n::tr(HELP_BINDINGS_EMPTY),
-                    rect,
-                    &painter,
-                    pal,
-                );
+                draw_help_text(&app.view_prefs, &help_bindings(), rect, &painter, pal);
                 let prefs = app.view_prefs;
                 draw_corner_triad(&prefs, &app.camera, rect, &painter, pal);
                 show_view_cube(&prefs, &mut app.camera, ui, rect, &painter, pal);
@@ -1462,12 +1453,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
         // ── Help text ── (lifted above the corner triad when it is on)
         let help = super::nx::snapview::help_text(app).unwrap_or_else(|| {
-            let h = if app.select_ui.polygon.is_some() {
-                HELP_POLYGON
+            if app.select_ui.polygon.is_some() {
+                super::shortcuts::polygon_help_line()
             } else {
-                HELP_BINDINGS
-            };
-            viewport_poc::i18n::tr(h).to_string()
+                help_bindings()
+            }
         });
         let help_rect = if clean {
             egui::Rect::from_min_size(egui::pos2(rect.min.x, rect.max.y), egui::Vec2::ZERO)
@@ -1511,6 +1501,20 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     egui::StrokeKind::Inside,
                 );
             }
+            // G3: live mode label + throttled count (degrades to
+            // label-only above the entity limit; count on release).
+            draw_box_live_label(app, rect, band, crossing, &painter, pal);
+        }
+        // G3 demo band (screenshot hook only).
+        if let Some(band) = app.demo_box_band {
+            painter.rect_filled(band, 0.0, pal.band_fill);
+            painter.rect_stroke(
+                band,
+                0.0,
+                egui::Stroke::new(1.0_f32, pal.band_stroke),
+                egui::StrokeKind::Inside,
+            );
+            draw_box_live_label(app, rect, band, false, &painter, pal);
         }
         // ── Snap marker / zoom-window rectangle (snap & views round) ──
         if !clean {
@@ -1544,6 +1548,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 || app.quick_edit.is_some();
             super::nx::results_view::hover_tooltip(app, &ctx, &response, rect, blocked);
         }
+        if !clean {
+            draw_hover_highlight(app, rect, &painter, pal);
+            draw_filter_indicator(app, ui, rect);
+            set_viewport_cursor(app, &ctx, &response, polygon_mode || sv_block);
+        }
         // Capture title block + animation transport overlay (round H).
         app.draw_capture_title(rect, &painter);
         super::nx::capture::anim_overlay(app, ui, rect);
@@ -1551,6 +1560,225 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────
+
+/// Hover pre-selection highlight (GUI round G3): lightweight painter
+/// overlay in the paler selection-family token — no scene rebuild, works
+/// over both renderers.  The selected entity itself keeps the full
+/// selection colour (hovering it draws nothing extra).
+fn draw_hover_highlight(
+    app: &ViewportApp,
+    rect: egui::Rect,
+    painter: &egui::Painter,
+    pal: ViewportPalette,
+) {
+    let target = app.hover_target;
+    if target == SelectionState::None || app.selected.contains_state(target) {
+        return;
+    }
+    let Some(scene) = &app.scene else { return };
+    let (w, h) = (rect.width() as f64, rect.height() as f64);
+    let proj = |p: [f64; 3]| {
+        app.camera
+            .project(p, w, h)
+            .map(|s| egui::pos2(rect.min.x + s.x as f32, rect.min.y + s.y as f32))
+    };
+    let stroke = egui::Stroke::new(2.5_f32, pal.pre_selected);
+    let outline = |idx: &[usize], painter: &egui::Painter| {
+        let pts: Option<Vec<egui::Pos2>> = idx
+            .iter()
+            .map(|&n| scene.node_positions.get(n).copied().and_then(proj))
+            .collect();
+        if let Some(mut pts) = pts
+            && pts.len() >= 2
+        {
+            pts.push(pts[0]);
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+    };
+    match target {
+        SelectionState::None => {}
+        SelectionState::Node(id) => {
+            if let Some(i) = scene.node_ids.iter().position(|n| *n == id)
+                && let Some(p) = scene.node_positions.get(i).copied().and_then(proj)
+            {
+                painter.circle_stroke(p, 8.0, stroke);
+            }
+        }
+        SelectionState::Member(id) => {
+            if let Some(i) = scene.member_index(id)
+                && let Some(&(ni, nj)) = scene.member_nodes.get(i)
+            {
+                outline(&[ni, nj], painter);
+            }
+        }
+        SelectionState::Plate(id) => {
+            if let Some(k) = app.plate_scene.ids.iter().position(|x| *x == id.0) {
+                outline(&app.plate_scene.plates[k], painter);
+            }
+        }
+        SelectionState::Solid(id) => {
+            for (k, face) in app.solid_scene.faces.iter().enumerate() {
+                if app.solid_scene.face_solid.get(k) == Some(&id.0) {
+                    outline(face, painter);
+                }
+            }
+        }
+    }
+}
+
+/// Selection-type-filter indicator (GUI round G3): shown in the
+/// viewport corner only while any type is off; clicking opens the
+/// View Options dialog where the toggles live.
+fn draw_filter_indicator(app: &mut ViewportApp, ui: &mut egui::Ui, rect: egui::Rect) {
+    let f = app.sel_filter;
+    if f.is_default() {
+        return;
+    }
+    let mut off: Vec<&str> = Vec::new();
+    if !f.nodes {
+        off.push(tr("Nodes"));
+    }
+    if !f.members {
+        off.push(tr("Members"));
+    }
+    if !f.plates {
+        off.push(tr("Plates"));
+    }
+    if !f.solids {
+        off.push(tr("Solids"));
+    }
+    let mut y = rect.min.y + 10.0;
+    if app.capture.anim_active() {
+        y += 44.0;
+    }
+    if app.plate_display.contour.is_some() {
+        y += 76.0;
+    }
+    let label = trf!(
+        "Selection filter: {} off",
+        "选择过滤：{} 已关",
+        off.join(", ")
+    );
+    let mut clicked = false;
+    egui::Area::new(egui::Id::unique("nx_sel_filter_chip"))
+        .fixed_pos(egui::pos2(rect.min.x + 10.0, y))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                clicked = ui
+                    .button(label)
+                    .on_hover_text(tr("Click to edit the selection type filter"))
+                    .clicked();
+            });
+        });
+    if clicked {
+        app.view_options_open = true;
+    }
+}
+
+/// Viewport cursor feedback (GUI round G3): drawing / box drag =
+/// crosshair, pan / orbit drag = grabbing, hover over a pickable
+/// entity = pointing hand, otherwise the default arrow.
+fn set_viewport_cursor(
+    app: &ViewportApp,
+    ctx: &egui::Context,
+    response: &egui::Response,
+    drawing: bool,
+) {
+    if !response.hovered() && !response.dragged() {
+        return;
+    }
+    let icon = if drawing || app.box_select_start.is_some() {
+        egui::CursorIcon::Crosshair
+    } else if response.dragged_by(egui::PointerButton::Middle)
+        || response.dragged_by(egui::PointerButton::Secondary)
+    {
+        egui::CursorIcon::Grabbing
+    } else if app.hover_target != SelectionState::None {
+        egui::CursorIcon::PointingHand
+    } else {
+        egui::CursorIcon::Default
+    };
+    ctx.set_cursor_icon(icon);
+}
+
+/// Live box-select label (GUI round G3): window/crossing mode plus the
+/// would-be-selected count, recomputed at most every ~80 ms; above
+/// `box_live_limit` entities only the mode label shows (the count is
+/// known on release, in the status bar).
+fn draw_box_live_label(
+    app: &ViewportApp,
+    rect: egui::Rect,
+    band: egui::Rect,
+    crossing: bool,
+    painter: &egui::Painter,
+    pal: ViewportPalette,
+) {
+    let total = app
+        .scene
+        .as_ref()
+        .map(|sc| {
+            sc.node_positions.len()
+                + sc.member_nodes.len()
+                + app.plate_scene.ids.len()
+                + app.solid_scene.ids.len()
+        })
+        .unwrap_or(0);
+    let mode = if crossing {
+        tr("Crossing")
+    } else {
+        tr("Window")
+    };
+    let text = if total > app.view_prefs.box_live_limit as usize {
+        mode.to_string()
+    } else {
+        let stale = app
+            .box_live
+            .get()
+            .is_none_or(|(t, _)| t.elapsed() >= std::time::Duration::from_millis(80));
+        if stale {
+            let local = |p: egui::Pos2| {
+                [
+                    p.x as f64 - rect.min.x as f64,
+                    p.y as f64 - rect.min.y as f64,
+                ]
+            };
+            let sr = ScreenRect::from_corners(local(band.min), local(band.max));
+            let rule = if crossing {
+                structural_model::select::RegionRule::Crossing
+            } else {
+                structural_model::select::RegionRule::Window
+            };
+            let n = app
+                .region_hits_rule(
+                    &ScreenRegion::Rect(sr),
+                    [rect.width() as f64, rect.height() as f64],
+                    rule,
+                )
+                .len();
+            app.box_live.set(Some((std::time::Instant::now(), n)));
+        }
+        let n = app.box_live.get().map(|(_, n)| n).unwrap_or(0);
+        trf!("{} \u{b7} {} selected", "{} \u{b7} 将选 {} 个", mode, n)
+    };
+    let pos = egui::pos2(band.min.x, band.min.y - 6.0);
+    let galley = painter.layout_no_wrap(text, egui::FontId::proportional(12.0), pal.label);
+    let mut bg = egui::Rect::from_min_size(
+        egui::pos2(pos.x - 4.0, pos.y - galley.size().y - 4.0),
+        galley.size() + egui::vec2(8.0, 6.0),
+    );
+    if bg.min.y < rect.min.y + 2.0 {
+        // Band touches the viewport top: label inside the band instead.
+        bg = bg.translate(egui::vec2(0.0, band.min.y + 4.0 - bg.min.y));
+    }
+    painter.rect_filled(bg, 3.0, pal.legend_bg);
+    painter.rect_stroke(
+        bg,
+        3.0,
+        egui::Stroke::new(1.0_f32, pal.legend_border),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(bg.min + egui::vec2(4.0, 3.0), galley, pal.label);
+}
 
 /// Box-select rule from the drag direction (snap & views round): with the
 /// option on, a right-to-left drag is a **crossing** box (midas Civil:
@@ -2001,6 +2229,18 @@ fn show_view_tabs(
 
 /// Right-click context menu, with items depending on `target`.
 fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: SelectionState) {
+    // G3: zoom to selection (Shift+F), disabled with no selection.
+    if ui
+        .add_enabled(
+            !app.selected.is_empty(),
+            egui::Button::new(tr("Zoom to Selection")),
+        )
+        .clicked()
+    {
+        app.zoom_to_selection();
+        ui.close();
+    }
+    ui.separator();
     match target {
         SelectionState::Node(id) => {
             ui.label(egui::RichText::new(trf!("Node N{}", "节点 N{}", id.0)).strong());
@@ -3221,9 +3461,15 @@ mod tests {
     /// at 1280 / 1600 px viewports.
     #[test]
     fn help_text_never_reaches_cube_or_tabs() {
+        let _guard = crate::ui::LANG_TEST_LOCK.lock().unwrap();
         let ctx = egui::Context::default();
         crate::ui::fonts::install(&ctx);
-        let zh = viewport_poc::i18n::zh(HELP_BINDINGS).expect("help text translated");
+        // G3: help line generated from the binding table, both languages.
+        viewport_poc::i18n::set_lang(viewport_poc::i18n::Lang::En);
+        let en = help_bindings();
+        viewport_poc::i18n::set_lang(viewport_poc::i18n::Lang::Zh);
+        let zh = help_bindings();
+        assert!(en.contains("Shift+F") && zh.contains("缩放至选择集"));
         for vw in [1280.0f32, 1600.0, 900.0] {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -3248,7 +3494,7 @@ mod tests {
                         let cube = view_cube_rect(rect);
                         let limit = help_right_limit(&prefs, rect, &painter);
                         assert!(limit <= cube.min.x - 12.0 + 1e-3);
-                        for text in [HELP_BINDINGS, zh] {
+                        for text in [&en, &zh] {
                             let r = draw_help_text(&prefs, text, rect, &painter, pal);
                             assert!(
                                 r.right() <= limit + 0.5,
@@ -3662,5 +3908,59 @@ mod geom_cache_tests {
             px(&gs),
             viewport_poc::display::RenderQuality::DEFAULT_NODE_PX
         );
+    }
+}
+
+/// Debug screenshot hook: `NX_GUI3_DEMO=hover|filter|legend` (debug
+/// builds only) — portal frame for hover / filter, solved deformed
+/// with the legend dialog for legend.
+#[cfg(debug_assertions)]
+pub(crate) fn apply_gui3_demo(app: &mut ViewportApp) {
+    let Ok(scenario) = std::env::var("NX_GUI3_DEMO") else {
+        return;
+    };
+    app.project.load_model(
+        "G3 demo portal".into(),
+        viewport_poc::model::PresetModel::Portal.build_edit(),
+    );
+    app.history.clear();
+    app.rebuild_scene();
+    app.display.show_node_labels = false;
+    app.fit_view_tight(1.98);
+    app.left_panel_collapsed = true;
+    app.inspector_collapsed = true;
+    app.bottom_dock_collapsed = true;
+    match scenario.as_str() {
+        "hover" => {
+            // Hover the beam midpoint (modeling mode: pre-highlight +
+            // one-line entity tooltip).
+            if let Some(scene) = &app.scene
+                && scene.member_nodes.len() > 1
+            {
+                let (ni, nj) = scene.member_nodes[1];
+                let (a, b) = (scene.node_positions[ni], scene.node_positions[nj]);
+                app.results_view.demo_hover = Some([
+                    0.5 * (a[0] + b[0]),
+                    0.5 * (a[1] + b[1]),
+                    0.5 * (a[2] + b[2]),
+                ]);
+            }
+        }
+        "filter" => {
+            app.sel_filter.nodes = false;
+            app.select_all_visible();
+            app.view_options_open = true;
+            app.demo_box_band = Some(egui::Rect::from_min_size(
+                egui::pos2(500.0, 190.0),
+                egui::vec2(580.0, 460.0),
+            ));
+        }
+        "legend" => {
+            app.run_solve();
+            app.display.mode = ResultViewMode::Deformed;
+            app.display.deformation_scale = 10.0;
+            app.results_view.legend_dialog = true;
+        }
+        _ => {}
     }
 }
