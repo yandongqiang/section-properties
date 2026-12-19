@@ -2,6 +2,38 @@
 // Review data: docs/i18n/zh/*.jsonl; regenerate instead of editing by hand.
 
 pub(super) static ZH: &[(&str, &str)] = &[
+    (
+        "extra (not a Civil NX command); Shift+F, disabled with no selection",
+        "额外命令（非 Civil NX 命令）；Shift+F，无选择时禁用",
+    ),
+    ("Hover entity info", "悬停实体信息"),
+    (
+        "Pre-selection highlight and one-line entity tooltip (type / ID / section / material / thickness) while modeling; result hover values take priority",
+        "建模时预选高亮与一行实体提示（类型/ID/截面/材料/板厚）；结果悬停值优先",
+    ),
+    ("Pick radius (px)", "拾取半径 (px)"),
+    (
+        "Click / hover pick radius; node > member > plate > solid priority is unchanged",
+        "点击/悬停拾取半径；节点 > 构件 > 板 > 实体优先不变",
+    ),
+    ("Live box count limit", "框选实时计数上限"),
+    (
+        "Live box-select count while dragging up to this many entities; above it only the window/crossing label shows",
+        "拖动框选实时计数至此实体数；超过只显示窗口/交叉标签",
+    ),
+    ("Selection filter", "选择过滤"),
+    (
+        "Applies to click and box/polygon selection only. Not saved: all types are on again after restart. An indicator shows in the viewport while any type is off.",
+        "仅作用于点击与框选/多边形选择。不保存：重启后恢复全开。任一类型关闭时视口显示指示。",
+    ),
+    ("All types", "全部类型"),
+    ("Invert selection", "反选"),
+    ("Zoom to Selection", "缩放至选择集"),
+    ("Crossing", "交叉"),
+    (
+        "Click to edit the selection type filter",
+        "点击编辑选择类型过滤",
+    ),
     ("Interface", "界面"),
     ("Font size", "字号"),
     (

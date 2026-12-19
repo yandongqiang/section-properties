@@ -101,6 +101,8 @@ impl RvCmd {
 struct HoverCache {
     key: HoverKey,
     value: Option<HoverValue>,
+    /// Picked entity (G3 hover highlight + model-info tooltip).
+    target: SelectionState,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -546,10 +548,12 @@ pub fn stage_keys(app: &mut ViewportApp, ctx: &egui::Context, viewport_hovered: 
 
 // ── Viewport: hover values ───────────────────────────────────────────────
 
-/// What a hover would show in the current display mode (`None` = nothing).
-fn hover_kinds(app: &ViewportApp) -> Option<(bool, bool, bool, bool)> {
+/// Result kinds a hover would show in the current display mode; all
+/// `false` when hover values are off or there is no result (the G3
+/// model-info tooltip still shows then).
+fn hover_kinds(app: &ViewportApp) -> (bool, bool, bool, bool) {
     if !app.view_prefs.hover_values || app.analysis_result().is_none() {
-        return None;
+        return (false, false, false, false);
     }
     let d = &app.display;
     let node = matches!(
@@ -559,7 +563,7 @@ fn hover_kinds(app: &ViewportApp) -> Option<(bool, bool, bool, bool)> {
     let member = d.show_diagrams || d.mode == ResultViewMode::MemberEndForces;
     let plate = app.plate_display.contour.is_some();
     let solid = app.solid_display.contour.is_some();
-    (node || member || plate || solid).then_some((node, member, plate, solid))
+    (node, member, plate, solid)
 }
 
 /// Evaluate the hover at `mouse` (viewport-local px).  Uses the selection
@@ -569,11 +573,12 @@ fn evaluate(
     mouse: [f64; 2],
     screen: [f64; 2],
     kinds: (bool, bool, bool, bool),
-) -> Option<HoverValue> {
+    mut hit: SelectionState,
+) -> (SelectionState, Option<HoverValue>) {
     let (k_node, k_member, k_plate, k_solid) = kinds;
-    let r = app.analysis_result()?;
-    let scene = app.scene.as_ref()?;
-    let mut hit = app.pick(mouse, screen);
+    let (Some(r), Some(scene)) = (app.analysis_result(), app.scene.as_ref()) else {
+        return (hit, None);
+    };
     // A node / member within the pick radius that the current display has
     // no value for (e.g. a mesh node over a plate contour) yields to the
     // plate face under the cursor.
@@ -596,86 +601,89 @@ fn evaluate(
                 SelectionState::Solid(viewport_poc::selection::SolidId(id))
             });
     }
-    match hit {
-        SelectionState::Node(id) if k_node => {
-            let ni = scene.node_ids.iter().position(|n| *n == id)?;
-            if app.display.mode == ResultViewMode::Reaction {
-                scene.node_supports.get(ni).copied().flatten()?;
-                Some(HoverValue::NodeReaction {
-                    id: id.0,
-                    r: hover::node_reaction(r, ni)?,
-                })
-            } else {
-                Some(HoverValue::NodeDisplacement {
-                    id: id.0,
-                    u: hover::node_displacement(r, ni)?,
-                })
-            }
-        }
-        SelectionState::Member(id) if k_member => {
-            let mi = scene.member_index(id)?;
-            let (ni, nj) = *scene.member_nodes.get(mi)?;
-            let (o, d) = app
-                .camera
-                .screen_ray(mouse[0], mouse[1], screen[0], screen[1]);
-            let xi = hover::member_xi_from_ray(
-                scene.node_positions[ni],
-                scene.node_positions[nj],
-                o,
-                d,
-            )?;
-            hover::member_value(scene, r, mi, xi)
-        }
-        SelectionState::Plate(pid) if k_plate => {
-            let c = app.plate_display.contour?;
-            let m = app.project.model.as_ref()?;
-            let k = m.plates().plates.iter().position(|p| p.id == pid.0)?;
-            let sr = r.shell_results.get(k)?;
-            let corners: Vec<[f64; 3]> = sr
-                .nodes
-                .iter()
-                .map(|&n| scene.node_positions.get(n).copied())
-                .collect::<Option<_>>()?;
-            let (o, d) = app
-                .camera
-                .screen_ray(mouse[0], mouse[1], screen[0], screen[1]);
-            let t = structural_model::select::ray_plate(o, d, &corners)?;
-            let p = [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
-            let nodal = structural_analysis::nodal_averaged_shell_results(r, c);
-            hover::plate_value(r, k, pid.0, &corners, &nodal, c, p)
-        }
-        SelectionState::Solid(sid) if k_solid => {
-            let c = app.solid_display.contour?;
-            let m = app.project.model.as_ref()?;
-            let k = m.solids().solids.iter().position(|x| x.id == sid.0)?;
-            // Nearest exterior face of this solid under the cursor.
-            let (o, d) = app
-                .camera
-                .screen_ray(mouse[0], mouse[1], screen[0], screen[1]);
-            let ss = &app.solid_scene;
-            let mut best: Option<(f64, Vec<usize>, Vec<[f64; 3]>)> = None;
-            for (fi, face) in ss.faces.iter().enumerate() {
-                if ss.face_solid.get(fi) != Some(&sid.0) {
-                    continue;
+    let value = (|| -> Option<HoverValue> {
+        match hit {
+            SelectionState::Node(id) if k_node => {
+                let ni = scene.node_ids.iter().position(|n| *n == id)?;
+                if app.display.mode == ResultViewMode::Reaction {
+                    scene.node_supports.get(ni).copied().flatten()?;
+                    Some(HoverValue::NodeReaction {
+                        id: id.0,
+                        r: hover::node_reaction(r, ni)?,
+                    })
+                } else {
+                    Some(HoverValue::NodeDisplacement {
+                        id: id.0,
+                        u: hover::node_displacement(r, ni)?,
+                    })
                 }
-                let corners: Option<Vec<[f64; 3]>> = face
+            }
+            SelectionState::Member(id) if k_member => {
+                let mi = scene.member_index(id)?;
+                let (ni, nj) = *scene.member_nodes.get(mi)?;
+                let (o, d) = app
+                    .camera
+                    .screen_ray(mouse[0], mouse[1], screen[0], screen[1]);
+                let xi = hover::member_xi_from_ray(
+                    scene.node_positions[ni],
+                    scene.node_positions[nj],
+                    o,
+                    d,
+                )?;
+                hover::member_value(scene, r, mi, xi)
+            }
+            SelectionState::Plate(pid) if k_plate => {
+                let c = app.plate_display.contour?;
+                let m = app.project.model.as_ref()?;
+                let k = m.plates().plates.iter().position(|p| p.id == pid.0)?;
+                let sr = r.shell_results.get(k)?;
+                let corners: Vec<[f64; 3]> = sr
+                    .nodes
                     .iter()
                     .map(|&n| scene.node_positions.get(n).copied())
-                    .collect();
-                let Some(corners) = corners else { continue };
-                if let Some(t) = structural_model::select::ray_plate(o, d, &corners)
-                    && best.as_ref().is_none_or(|(bt, _, _)| t < *bt)
-                {
-                    best = Some((t, face.clone(), corners));
-                }
+                    .collect::<Option<_>>()?;
+                let (o, d) = app
+                    .camera
+                    .screen_ray(mouse[0], mouse[1], screen[0], screen[1]);
+                let t = structural_model::select::ray_plate(o, d, &corners)?;
+                let p = [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
+                let nodal = structural_analysis::nodal_averaged_shell_results(r, c);
+                hover::plate_value(r, k, pid.0, &corners, &nodal, c, p)
             }
-            let (t, face_nodes, corners) = best?;
-            let p = [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
-            let nodal = hover::nodal_averaged_solid_values(r, c, scene.node_positions.len());
-            hover::solid_value(r, k, sid.0, &corners, &face_nodes, &nodal, c, p)
+            SelectionState::Solid(sid) if k_solid => {
+                let c = app.solid_display.contour?;
+                let m = app.project.model.as_ref()?;
+                let k = m.solids().solids.iter().position(|x| x.id == sid.0)?;
+                // Nearest exterior face of this solid under the cursor.
+                let (o, d) = app
+                    .camera
+                    .screen_ray(mouse[0], mouse[1], screen[0], screen[1]);
+                let ss = &app.solid_scene;
+                let mut best: Option<(f64, Vec<usize>, Vec<[f64; 3]>)> = None;
+                for (fi, face) in ss.faces.iter().enumerate() {
+                    if ss.face_solid.get(fi) != Some(&sid.0) {
+                        continue;
+                    }
+                    let corners: Option<Vec<[f64; 3]>> = face
+                        .iter()
+                        .map(|&n| scene.node_positions.get(n).copied())
+                        .collect();
+                    let Some(corners) = corners else { continue };
+                    if let Some(t) = structural_model::select::ray_plate(o, d, &corners)
+                        && best.as_ref().is_none_or(|(bt, _, _)| t < *bt)
+                    {
+                        best = Some((t, face.clone(), corners));
+                    }
+                }
+                let (t, face_nodes, corners) = best?;
+                let p = [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
+                let nodal = hover::nodal_averaged_solid_values(r, c, scene.node_positions.len());
+                hover::solid_value(r, k, sid.0, &corners, &face_nodes, &nodal, c, p)
+            }
+            _ => None,
         }
-        _ => None,
-    }
+    })();
+    (hit, value)
 }
 
 /// Hover tooltip near the cursor.  `blocked` = a drag, pick mode, or the
@@ -687,10 +695,12 @@ pub fn hover_tooltip(
     rect: egui::Rect,
     blocked: bool,
 ) {
-    let Some(kinds) = hover_kinds(app) else {
+    if !app.view_prefs.hover_info && !app.view_prefs.hover_values {
         app.results_view.hover = None;
+        app.hover_target = SelectionState::None;
         return;
-    };
+    }
+    let kinds = hover_kinds(app);
     let demo = app.results_view.demo_hover.and_then(|p| {
         app.camera
             .project(p, rect.width() as f64, rect.height() as f64)
@@ -701,6 +711,7 @@ pub fn hover_tooltip(
             .hover_pos()
             .filter(|_| !blocked && !ctx.input(|i| i.pointer.any_down()))
     }) else {
+        app.hover_target = SelectionState::None;
         return;
     };
     if demo.is_some() {
@@ -726,8 +737,14 @@ pub fn hover_tooltip(
     let mouse = [(pos.x - rect.min.x) as f64, (pos.y - rect.min.y) as f64];
     let screen = [rect.width() as f64, rect.height() as f64];
     let c = &app.camera;
+    // G3 throttle: quantise the pointer to a 3 px grid in the cache
+    // key, so slow pointer drift does not re-run the full pick scan
+    // every frame (pointer still = no recompute at all).
     let key = HoverKey {
-        pos: [pos.x - rect.min.x, pos.y - rect.min.y],
+        pos: [
+            ((pos.x - rect.min.x) / 3.0).floor() * 3.0,
+            ((pos.y - rect.min.y) / 3.0).floor() * 3.0,
+        ],
         size: [rect.width(), rect.height()],
         camera: [
             c.target[0],
@@ -747,23 +764,41 @@ pub fn hover_tooltip(
             + 4 * kinds.2 as u64
             + 8 * kinds.3 as u64
             + 256 * app.plate_display.contour.map_or(0, |c| c as u64 + 1)
-            + 8192 * app.solid_display.contour.map_or(0, |c| c as u64 + 1),
+            + 8192 * app.solid_display.contour.map_or(0, |c| c as u64 + 1)
+            + 1_000_000 * app.view_prefs.hover_info as u64
+            + 2_000_000 * (app.view_prefs.pick_radius_px * 10.0) as u64,
     };
     if app.results_view.hover.as_ref().is_none_or(|h| h.key != key) {
-        let value = evaluate(app, mouse, screen, kinds);
+        let hit = app.pick(mouse, screen);
+        let (target, value) = evaluate(app, mouse, screen, kinds, hit);
         app.results_view.hover_evals += 1;
-        app.results_view.hover = Some(HoverCache { key, value });
+        app.results_view.hover = Some(HoverCache { key, value, target });
     }
-    let Some(v) = app
+    let (target, value) = app
         .results_view
         .hover
         .as_ref()
-        .and_then(|h| h.value.clone())
-    else {
+        .map(|h| (h.target, h.value.clone()))
+        .unwrap_or((SelectionState::None, None));
+    app.hover_target = target;
+    if target == SelectionState::None {
         return;
-    };
+    }
+    // G3: result hover values take priority; the one-line model-info
+    // tooltip shows only when the display has no value for the target
+    // (modeling mode) — never both.
     let units = app.display_units();
-    let rows = tooltip_rows(&v, units);
+    let mut rows: (String, Vec<(String, String)>) = (String::new(), Vec::new());
+    if let Some(v) = &value {
+        rows = tooltip_rows(v, units);
+    } else if app.view_prefs.hover_info
+        && let Some(line) = info_line(app, target, units)
+    {
+        rows.0 = line;
+    }
+    if rows.0.is_empty() && rows.1.is_empty() {
+        return;
+    }
     egui::Area::new(egui::Id::unique("nx_result_hover"))
         .order(egui::Order::Tooltip)
         .fixed_pos(pos + egui::vec2(16.0, 18.0))
@@ -785,6 +820,94 @@ pub fn hover_tooltip(
                     });
             });
         });
+}
+
+/// One-line model-info tooltip for the hovered entity (GUI round G3):
+/// type + ID + 1–2 key attributes (node coordinates, member section /
+/// material, plate thickness, solid type / material).  Detail lives in
+/// the inspector.  `None` when the entity is not in the model.
+fn info_line(
+    app: &ViewportApp,
+    target: SelectionState,
+    units: viewport_poc::units::UnitSystem,
+) -> Option<String> {
+    let m = app.project.model.as_ref()?;
+    let len = |x: f64| {
+        format!(
+            "{} {}",
+            fmt_num(units.to_display(Quantity::Length, x)),
+            units.label(Quantity::Length)
+        )
+        .trim_end()
+        .to_string()
+    };
+    let mat_name = |id: Option<u32>| -> Option<String> {
+        id.and_then(|i| m.materials().iter().find(|x| x.id.0 == i))
+            .map(|x| x.name.clone())
+    };
+    Some(match target {
+        SelectionState::None => return None,
+        SelectionState::Node(id) => {
+            let n = m.node(id)?;
+            trf!(
+                "Node {} \u{b7} ({}, {}, {})",
+                "节点 {} \u{b7} ({}, {}, {})",
+                id.0,
+                len(n.x),
+                len(n.y),
+                len(n.z)
+            )
+        }
+        SelectionState::Member(id) => {
+            let mb = m.member(id)?;
+            let sec = mb
+                .section_id
+                .and_then(|sid| m.sections().iter().find(|x| x.id == sid))
+                .map(|x| x.name.clone());
+            let attrs: Vec<String> = [sec, mat_name(mb.material.map(|x| x.0))]
+                .into_iter()
+                .flatten()
+                .collect();
+            if attrs.is_empty() {
+                trf!("Element {}", "单元 {}", id.0)
+            } else {
+                trf!(
+                    "Element {} \u{b7} {}",
+                    "单元 {} \u{b7} {}",
+                    id.0,
+                    attrs.join(" / ")
+                )
+            }
+        }
+        SelectionState::Plate(id) => {
+            let pl = m.plates().plates.iter().find(|x| x.id == id.0)?;
+            trf!(
+                "Plate {} \u{b7} {} {}",
+                "板单元 {} \u{b7} {} {}",
+                id.0,
+                tr("thickness"),
+                len(pl.thickness)
+            )
+        }
+        SelectionState::Solid(id) => {
+            let so = m.solids().solids.iter().find(|x| x.id == id.0)?;
+            match mat_name(so.material) {
+                Some(mat) => trf!(
+                    "Solid {} \u{b7} {} / {}",
+                    "实体单元 {} \u{b7} {} / {}",
+                    id.0,
+                    trs(so.kind.label()),
+                    mat
+                ),
+                None => trf!(
+                    "Solid {} \u{b7} {}",
+                    "实体单元 {} \u{b7} {}",
+                    id.0,
+                    trs(so.kind.label())
+                ),
+            }
+        }
+    })
 }
 
 /// Title + (name, value) rows in display units.
@@ -1255,6 +1378,33 @@ mod tests {
         a
     }
 
+    /// G3: one-line model-info tooltip (type / ID / key attributes),
+    /// shown in modeling mode; result values take priority.
+    #[test]
+    fn info_line_one_line_per_type() {
+        let _guard = crate::ui::LANG_TEST_LOCK.lock().unwrap();
+        viewport_poc::i18n::set_lang(viewport_poc::i18n::Lang::En);
+        let mut a = app();
+        a.project.load_model(
+            "portal".into(),
+            viewport_poc::model::PresetModel::Portal.build_edit(),
+        );
+        a.rebuild_scene();
+        let units = a.display_units();
+        let scene = a.scene.as_ref().unwrap();
+        let node = scene.node_ids[0];
+        let line = info_line(&a, SelectionState::Node(node), units).unwrap();
+        assert!(line.starts_with(&format!("Node {}", node.0)), "{line}");
+        assert!(line.contains('('), "{line}");
+        let member = scene.member_ids[0];
+        let line = info_line(&a, SelectionState::Member(member), units).unwrap();
+        assert!(line.starts_with(&format!("Element {}", member.0)), "{line}");
+        assert_eq!(info_line(&a, SelectionState::None, units), None);
+        // No result → no result kinds (info line path), hover on.
+        assert_eq!(hover_kinds(&a), (false, false, false, false));
+        assert!(a.view_prefs.hover_info);
+    }
+
     /// Slider stepping shows the dialog-click result bit for bit, follows
     /// the activation, and never re-solves.
     #[test]
@@ -1369,8 +1519,10 @@ mod tests {
             .camera
             .project(scene.node_positions[ni], screen[0], screen[1])
             .unwrap();
-        let kinds = hover_kinds(&a).unwrap();
-        let v = evaluate(&a, [p.x, p.y], screen, kinds).unwrap();
+        let kinds = hover_kinds(&a);
+        let v = evaluate(&a, [p.x, p.y], screen, kinds, a.pick([p.x, p.y], screen))
+            .1
+            .unwrap();
         let r = a.analysis_result().unwrap().clone();
         match v {
             HoverValue::NodeDisplacement { u, .. } => {
@@ -1379,7 +1531,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         a.display.mode = ResultViewMode::Reaction;
-        let kinds = hover_kinds(&a).unwrap();
+        let kinds = hover_kinds(&a);
         let sup = scene
             .node_supports
             .iter()
@@ -1389,14 +1541,17 @@ mod tests {
             .camera
             .project(scene.node_positions[sup], screen[0], screen[1])
             .unwrap();
-        match evaluate(&a, [p.x, p.y], screen, kinds).unwrap() {
+        match evaluate(&a, [p.x, p.y], screen, kinds, a.pick([p.x, p.y], screen))
+            .1
+            .unwrap()
+        {
             HoverValue::NodeReaction { r: rr, .. } => {
                 assert_eq!(rr.to_vec(), r.reactions[6 * sup..6 * sup + 6].to_vec())
             }
             other => panic!("{other:?}"),
         }
         a.view_prefs.hover_values = false;
-        assert!(hover_kinds(&a).is_none());
+        assert_eq!(hover_kinds(&a), (false, false, false, false));
     }
 
     #[test]

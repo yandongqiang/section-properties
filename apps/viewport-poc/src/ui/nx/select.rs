@@ -1386,6 +1386,70 @@ mod tests {
         assert_eq!(app.pick([2.0, 2.0], SCREEN), SelectionState::None);
     }
 
+    /// G3: type filter applies to box selection (plates only) but not
+    /// to select-all (explicit command).
+    #[test]
+    fn type_filter_applies_to_box_not_select_all() {
+        let mut app = plate_app(2, 6.0);
+        app.sel_filter.nodes = false;
+        app.sel_filter.members = false;
+        app.sel_filter.solids = false;
+        let whole = ScreenRegion::Rect(ScreenRect::from_corners([0.0, 0.0], SCREEN));
+        app.region_select(&whole, SCREEN, CombineMode::Replace);
+        assert_eq!(app.selected.plate_count(), 4);
+        assert_eq!(app.selected.node_count(), 0);
+        // Click path predicate.
+        assert!(!app.filter_allows(SelectionState::Node(
+            app.scene.as_ref().unwrap().node_ids[0]
+        )));
+        assert!(app.filter_allows(SelectionState::Plate(PlateId(app.plate_scene.ids[0]))));
+        // Select-all is not filtered.
+        app.select_all_visible();
+        assert_eq!(app.selected.node_count(), 9);
+        // Default filter allows everything.
+        app.sel_filter = Default::default();
+        assert!(app.sel_filter.is_default());
+        app.region_select(&whole, SCREEN, CombineMode::Replace);
+        assert_eq!(app.selected.node_count(), 9);
+    }
+
+    /// G3: pick radius is GUI-editable; node absolute priority retained
+    /// at the default 12 px, and a smaller radius stops picking a node
+    /// 8 px away (the plate face under the cursor wins then).
+    #[test]
+    fn pick_radius_editable_node_priority_retained() {
+        let mut app = plate_app(2, 6.0);
+        let scene = app.scene.as_ref().unwrap();
+        let n0 = app.plate_scene.plates[0][0];
+        let p = app
+            .camera
+            .project(scene.node_positions[n0], SCREEN[0], SCREEN[1])
+            .unwrap();
+        // 8 px from the corner node toward the plate centre, over the
+        // plate: default 12 px radius → node wins (absolute priority).
+        let c = plate_centre(&app, 0);
+        let d = [c[0] - p.x, c[1] - p.y];
+        let dl = d[0].hypot(d[1]);
+        let at = [p.x + 8.0 * d[0] / dl, p.y + 8.0 * d[1] / dl];
+        assert_eq!(
+            app.pick(at, SCREEN),
+            SelectionState::Node(scene.node_ids[n0])
+        );
+        // Radius 4 px → node out of range, plate face picked.
+        app.view_prefs.pick_radius_px = 4.0;
+        assert!(
+            app.pick(at, SCREEN).is_plate(),
+            "{:?}",
+            app.pick(at, SCREEN)
+        );
+        // Radius 24 px → node again.
+        app.view_prefs.pick_radius_px = 24.0;
+        assert_eq!(
+            app.pick(at, SCREEN),
+            SelectionState::Node(scene.node_ids[n0])
+        );
+    }
+
     #[test]
     fn hidden_plate_is_not_picked_or_selected() {
         let mut app = plate_app(2, 6.0);

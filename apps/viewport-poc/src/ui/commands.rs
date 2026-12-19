@@ -113,6 +113,9 @@ pub enum Command {
     // ── View ──
     /// Fit / zoom extents.
     Fit,
+    /// Zoom to selection (GUI round G3; Shift+F, ribbon + palette +
+    /// viewport context menu, classic menu frozen).
+    ZoomSelection,
     /// Reset the camera to its default orientation.
     ResetView,
     /// Apply a standard preset camera orientation.
@@ -323,7 +326,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 301] = [
+    pub const ALL: [Command; 302] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -349,6 +352,7 @@ impl Command {
         Command::ClearSelection,
         // View
         Command::Fit,
+        Command::ZoomSelection,
         Command::ResetView,
         Command::StandardView(StandardView::Iso),
         Command::StandardView(StandardView::Front),
@@ -654,6 +658,7 @@ impl Command {
             Command::DeleteSelection => "edit.delete".into(),
             Command::ClearSelection => "edit.clear_selection".into(),
             Command::Fit => "view.fit".into(),
+            Command::ZoomSelection => "view.zoom_selection".into(),
             Command::ResetView => "view.reset".into(),
             Command::StandardView(v) => format!("view.standard.{}", slug(v.label())),
             Command::ToggleGrid => "view.grid".into(),
@@ -763,6 +768,7 @@ impl Command {
             Command::DeleteSelection => "Delete Selection".into(),
             Command::ClearSelection => "Clear Selection".into(),
             Command::Fit => "Fit / Zoom Extents".into(),
+            Command::ZoomSelection => "Zoom to Selection".into(),
             Command::ResetView => "Reset View".into(),
             Command::StandardView(v) => trf!(
                 "Standard View: {}",
@@ -879,6 +885,7 @@ impl Command {
                 CommandCategory::Edit
             }
             Command::Fit
+            | Command::ZoomSelection
             | Command::ResetView
             | Command::StandardView(_)
             | Command::ToggleGrid
@@ -978,6 +985,7 @@ impl Command {
             Command::DeleteSelection => Some("Del"),
             Command::ClearSelection => Some("Esc"),
             Command::Fit => Some("F"),
+            Command::ZoomSelection => Some("Shift+F"),
             Command::ResetView => Some("R"),
             Command::StandardView(StandardView::Iso) => Some("1"),
             Command::StandardView(StandardView::Front) => Some("2"),
@@ -1103,7 +1111,7 @@ pub fn search(query: &str) -> Vec<Command> {
 ///   (newest first), then the rest of the registry; with a query,
 ///   favourites and recent commands get a small score bonus.  Unknown
 ///   persisted ids are skipped; every command still appears exactly once
-///   for an empty query (301 reachable).
+///   for an empty query (302 reachable).
 pub fn search_ranked(query: &str, favorites: &[String], recent: &[String]) -> Vec<Command> {
     let query = query.trim();
     if query.is_empty() {
@@ -1215,6 +1223,15 @@ impl ViewportApp {
                 self.project.model.is_none().then_some("No model loaded")
             }
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
+            Command::ZoomSelection => {
+                if self.scene.is_none() {
+                    Some("No model loaded")
+                } else if self.selected.is_empty() {
+                    Some("Nothing selected")
+                } else {
+                    None
+                }
+            }
             Command::SnapView(c) => self.sv_command_enabled(c).err(),
             Command::Results(c) => self.rv_command_enabled(c).err(),
             Command::RunAnalysis => {
@@ -1286,6 +1303,7 @@ impl ViewportApp {
             Command::ClearSelection => self.clear_selection(),
             // ── View ──
             Command::Fit => self.fit_view(),
+            Command::ZoomSelection => self.zoom_to_selection(),
             Command::ResetView => self.camera.reset(),
             Command::StandardView(view) => self.set_standard_view(view),
             Command::ToggleGrid => self.display.show_grid = !self.display.show_grid,
@@ -1583,19 +1601,19 @@ mod tests {
     }
 
     /// GUI round G1: empty query opens with favourites then recent, every
-    /// command exactly once (301 reachable); unknown ids are skipped.
+    /// command exactly once (302 reachable); unknown ids are skipped.
     #[test]
     fn search_ranked_puts_favorites_then_recent_first() {
         let favorites = vec!["tools.palette".to_string(), "no.such.command".into()];
         let recent = vec!["analysis.run".to_string(), "tools.palette".into()];
         let out = search_ranked("", &favorites, &recent);
-        assert_eq!(out.len(), 301);
+        assert_eq!(out.len(), 302);
         assert_eq!(out[0], Command::TogglePalette);
         assert_eq!(out[1], Command::RunAnalysis);
         let mut ids: Vec<String> = out.iter().map(|c| c.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 301, "no duplicates, none dropped");
+        assert_eq!(ids.len(), 302, "no duplicates, none dropped");
         // With a query, a favourite gets a bonus but matching still rules.
         let out = search_ranked("yxfx", &["analysis.run".to_string()], &[]);
         assert_eq!(out[0], Command::RunAnalysis);
@@ -1657,6 +1675,37 @@ mod tests {
         app.camera.distance = 99.0;
         app.execute_command(Command::Fit, &ctx);
         assert_ne!(app.camera.distance, 99.0);
+    }
+
+    /// G3: Zoom to Selection (Shift+F) frames the selection, and is
+    /// disabled with no selection.
+    #[test]
+    fn dispatch_zoom_selection_frames_and_disables() {
+        let (mut app, a, _mid) = beam_app();
+        let ctx = egui::Context::default();
+        // No selection: disabled with a reason.
+        assert!(!app.command_is_enabled(Command::ZoomSelection));
+        assert_eq!(
+            app.command_disabled_reason(Command::ZoomSelection),
+            Some("Nothing selected")
+        );
+        // Select one node, move the camera away, zoom to it.
+        app.select_only(SelectionState::Node(a));
+        assert!(app.command_is_enabled(Command::ZoomSelection));
+        app.camera.distance = 99.0;
+        app.camera.target = [50.0, 50.0, 50.0];
+        app.execute_command(Command::ZoomSelection, &ctx);
+        assert_ne!(app.camera.distance, 99.0);
+        let scene = app.scene.as_ref().unwrap();
+        let i = scene.node_ids.iter().position(|n| *n == a).unwrap();
+        let p = scene.node_positions[i];
+        for k in 0..3 {
+            assert!(
+                (app.camera.target[k] - p[k]).abs() < 1.0,
+                "target {:?} vs node {p:?}",
+                app.camera.target
+            );
+        }
     }
 
     #[test]

@@ -171,6 +171,7 @@ pub const TABS: &[NxTab] = &[
                             part("Capture Option", C::Capture(Cap::Capture), 2, "scale, background, legend/title toggles saved in the project file; export folder remembered in app settings; no print-area / DPI / meta-file options (partial)"),
                             part("View Options for C.S.", C::Results(Rv::CsViewOptions), 2, "inactive elements hidden / grey / wireframe, not-yet-activated groups on / off, active / newly activated highlight, displayed result stage total / increment / final; with the viewport stage slider; saved in the project file; option set and defaults are GUI choices (Civil NX dialog content not verified)"),
                             done("Fit", C::Fit).note("extra (not a Civil NX command)"),
+                            done("Zoom to Selection", C::ZoomSelection).note("extra (not a Civil NX command); Shift+F, disabled with no selection"),
                             done("Front", C::StandardView(StandardView::Front)).note("extra (not a Civil NX command)"),
                             done("Top", C::StandardView(StandardView::Top)).note("extra (not a Civil NX command)"),
                             done("Right", C::StandardView(StandardView::Right)).note("extra (not a Civil NX command)"),

@@ -554,7 +554,7 @@ mod tests {
 
     /// GUI round G1: the workflow display order is a permutation of all
     /// tabs (none removed), grouped 建模→荷载→分析→设计→结果→工具， and every
-    /// one of the 301 palette commands stays reachable (palette lists the
+    /// one of the 302 palette commands stays reachable (palette lists the
     /// whole registry; Ribbon location resolves for the wired majority).
     #[test]
     fn workflow_display_order_keeps_every_tab_and_command() {
@@ -574,13 +574,13 @@ mod tests {
         for stage in WorkflowStage::ALL {
             assert!(stages.contains(&stage), "stage {stage:?} has a tab");
         }
-        // All 301 commands reachable through the palette registry.
-        assert_eq!(Command::ALL.len(), 301);
+        // All 302 commands reachable through the palette registry.
+        assert_eq!(Command::ALL.len(), 302);
         let located = Command::ALL
             .iter()
             .filter(|&&c| command_location(c).is_some())
             .count();
-        println!("commands with a Ribbon location: {located}/301");
+        println!("commands with a Ribbon location: {located}/302");
         assert!(
             located >= 250,
             "most commands carry a Ribbon location hint, got {located}"
