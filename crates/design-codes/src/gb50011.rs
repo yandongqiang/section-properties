@@ -24,8 +24,9 @@
 //! is a GUI-editable coefficient with the default shown, see
 //! [`Coefficients::provenance`].
 //!
-//! Deferred (honest): performance-based design （性能化）, isolation /
-//! damping devices, masonry & timber seismic, foundation seismic and
+//! Deferred (honest): masonry & timber seismic, foundation seismic and
+//! (performance-based summary + isolation/damping devices are in
+//! [`crate::isolation`], F3, partial)
 //! liquefaction, time-history design combinations beyond the existing
 //! analysis round, wall boundary-element design (flag only).
 

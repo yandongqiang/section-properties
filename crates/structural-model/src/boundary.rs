@@ -86,6 +86,107 @@ fn default_ref() -> [f64; 3] {
     [0.0, 0.0, 1.0]
 }
 
+/// F3 seismic isolation / damping device between two nodes (Civil NX
+/// *Seismic Device*, partial): lead-rubber bearing, friction pendulum,
+/// viscous damper or metallic damper.  The linear solver sees the
+/// equivalent stiffness at `design_disp` (see
+/// `design_codes::isolation::device_response`); the bilinear backbone
+/// itself is used by the isolation design check, not yet by the
+/// nonlinear solver (partial, labelled in the UI).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SeismicDevice {
+    pub id: u32,
+    pub node_i: u32,
+    pub node_j: u32,
+    /// Index into `design_codes::isolation::DeviceKind::ALL`.
+    pub kind: usize,
+    /// Initial (elastic) horizontal stiffness k1 (N/m).
+    pub k1: f64,
+    /// Post-yield stiffness k2 / Kd (N/m).
+    pub k2: f64,
+    /// Characteristic strength Qd (N).
+    pub qd: f64,
+    /// Yield displacement (m).
+    pub dy: f64,
+    /// Friction-pendulum radius (m).
+    pub radius: f64,
+    /// Friction coefficient (friction pendulum).
+    pub mu: f64,
+    /// Vertical load carried (N; friction pendulum / checks).
+    pub weight: f64,
+    /// Viscous coefficient C (N/(m/s)^alpha).
+    pub c_damp: f64,
+    /// Viscous velocity exponent alpha.
+    pub alpha_exp: f64,
+    /// Force cap (N; 0 = none).
+    pub f_max: f64,
+    /// Vertical stiffness (N/m) handed to the solver along i→j.
+    pub k_vertical: f64,
+    /// Rotational stiffness factor: solver rotational springs are
+    /// `rot_factor * k_eff` (N·m/rad per N/m, GUI-editable partial).
+    pub rot_factor: f64,
+    /// Design displacement (m) for equivalent linearization.
+    pub design_disp: f64,
+    /// Design velocity (m/s) for viscous devices.
+    pub design_vel: f64,
+}
+
+impl Default for SeismicDevice {
+    fn default() -> Self {
+        SeismicDevice {
+            id: 1,
+            node_i: 0,
+            node_j: 0,
+            kind: 0,
+            k1: 11.0e6,
+            k2: 1.0e6,
+            qd: 100.0e3,
+            dy: 0.01,
+            radius: 2.0,
+            mu: 0.05,
+            weight: 5.0e6,
+            c_damp: 200.0e3,
+            alpha_exp: 0.3,
+            f_max: 0.0,
+            k_vertical: 2.0e9,
+            rot_factor: 1.0,
+            design_disp: 0.20,
+            design_vel: 0.5,
+        }
+    }
+}
+
+impl SeismicDevice {
+    pub fn params(&self) -> design_codes::isolation::DeviceParams {
+        design_codes::isolation::DeviceParams {
+            kind: design_codes::isolation::DeviceKind::from_index(self.kind),
+            k1: self.k1,
+            k2: self.k2,
+            qd: self.qd,
+            dy: self.dy,
+            radius: self.radius,
+            mu: self.mu,
+            weight: self.weight,
+            c_damp: self.c_damp,
+            alpha_exp: self.alpha_exp,
+            f_max: self.f_max,
+        }
+    }
+    /// Equivalent horizontal stiffness at the design displacement.
+    pub fn k_eff(&self) -> f64 {
+        design_codes::isolation::device_response(&self.params(), self.design_disp, self.design_vel)
+            .k_eff
+    }
+    /// Solver spring set `[SDx, SDy, SDz, SRx, SRy, SRz]` in link axes
+    /// (x from i to j, normally vertical for a bearing).
+    pub fn solver_k(&self) -> [f64; 6] {
+        let kh = self.k_eff().max(0.0);
+        let kr = kh * self.rot_factor.max(0.0);
+        [self.k_vertical.max(0.0), kh, kh, kr, kr, kr]
+    }
+}
+
 /// Civil NX *Rigid Link*: slaves follow the master's rigid-body motion in
 /// the selected DOFs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -204,6 +305,9 @@ pub struct BoundaryData {
     pub end_offsets: Vec<EndOffset>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub node_axes: Vec<NodeAxes>,
+    /// F3 seismic isolation / damping devices (partial).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seismic_devices: Vec<SeismicDevice>,
 }
 
 impl BoundaryData {
@@ -228,6 +332,8 @@ impl BoundaryData {
         self.rigid_links
             .retain(|r| r.master != n && !r.slaves.is_empty());
         self.node_axes.retain(|a| a.node != n);
+        self.seismic_devices
+            .retain(|d| d.node_i != n && d.node_j != n);
     }
 
     /// Drop everything that references member `m`.
@@ -324,6 +430,44 @@ impl BoundaryData {
             if o.coord == OffsetCoord::Element && (o.i[0] < 0.0 || o.j[0] < 0.0) {
                 return Err("element-axis end offsets must be ≥ 0".into());
             }
+        }
+        let mut dev_ids = std::collections::HashSet::new();
+        for d in &self.seismic_devices {
+            node(d.node_i)?;
+            node(d.node_j)?;
+            if d.node_i == d.node_j {
+                return Err(trf!(
+                    "seismic device {}: i and j must differ",
+                    "减隔震装置 {}：i 端和 j 端节点必须不同",
+                    d.id
+                ));
+            }
+            if !dev_ids.insert(d.id) {
+                return Err(trf!(
+                    "duplicate seismic device number {}",
+                    "减隔震装置编号 {} 重复",
+                    d.id
+                ));
+            }
+            fin(
+                &[
+                    d.k1,
+                    d.k2,
+                    d.qd,
+                    d.dy,
+                    d.radius,
+                    d.mu,
+                    d.weight,
+                    d.c_damp,
+                    d.alpha_exp,
+                    d.f_max,
+                    d.k_vertical,
+                    d.rot_factor,
+                    d.design_disp,
+                    d.design_vel,
+                ],
+                "seismic device",
+            )?;
         }
         for a in &self.node_axes {
             node(a.node)?;

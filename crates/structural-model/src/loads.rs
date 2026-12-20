@@ -369,6 +369,13 @@ pub struct LoadsData {
         skip_serializing_if = "crate::nonlinear::NonlinearSettings::is_default"
     )]
     pub nonlinear: crate::nonlinear::NonlinearSettings,
+    /// F3 isolation / damping design input (GB 50011 / JGJ 297 style,
+    /// partial coefficients).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::isolation::IsolationData::is_default"
+    )]
+    pub isolation: crate::isolation::IsolationData,
 }
 
 impl LoadsData {
