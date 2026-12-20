@@ -1245,6 +1245,23 @@ pub enum AiCommand {
         name: Option<String>,
         heights_m: Vec<f64>,
     },
+    /// Batch-import a nodes/elements table (MODELING M4b item ⑥):
+    /// CSV/TSV text through the same validation as the table-import
+    /// dialog.  DXF/IFC file import is deliberately NOT exposed to
+    /// the AI (paths and units need a human confirmation).
+    ImportTable {
+        /// `nodes` or `elements`.
+        template: String,
+        /// CSV/TSV text (header row optional, delimiter auto).
+        text: String,
+        /// Length-unit scale to metres (default 1; 0.001 = mm).
+        #[serde(default)]
+        unit_scale: Option<f64>,
+        /// `abort` (default: any error row rejects the batch) or
+        /// `skip` (import valid rows, report the rest).
+        #[serde(default)]
+        on_error: Option<String>,
+    },
     RunAnalysis {
         /// `static` (default, full main analysis) / `nonlinear`
         /// (material/contact nonlinear job).  Construction stages run
@@ -1296,6 +1313,7 @@ impl AiCommand {
             AiCommand::MoveGrid { .. } => "move_grid",
             AiCommand::SetStoreyHeight { .. } => "set_storey_height",
             AiCommand::CopyStoreys { .. } => "copy_storeys",
+            AiCommand::ImportTable { .. } => "import_table",
             AiCommand::RunAnalysis { .. } => "run_analysis",
             AiCommand::QueryResults { .. } => "query_results",
             AiCommand::ModelSummary {} => "model_summary",
@@ -1425,6 +1443,7 @@ fn allowed_fields(op: &str) -> Option<&'static [&'static str]> {
         ],
         "set_storey_height" => &["op", "storey_id", "name", "height_m", "mode"],
         "copy_storeys" => &["op", "storey_id", "name", "heights_m"],
+        "import_table" => &["op", "template", "text", "unit_scale", "on_error"],
         "run_analysis" => &["op", "kind"],
         "query_results" => &["op", "kind", "ids", "top_n"],
         "model_summary" => &["op"],
@@ -1929,6 +1948,37 @@ fn validate_command_shape(cmd: &AiCommand) -> Result<(), String> {
                 return Err(tr("every heights_m entry must be within (0, 1000]").to_string());
             }
             Ok(())
+        }
+        AiCommand::ImportTable {
+            template,
+            text,
+            unit_scale,
+            on_error,
+        } => {
+            match template.as_str() {
+                "nodes" | "elements" => {}
+                other => {
+                    return Err(trf!(
+                        "unknown import_table template \"{other}\" (nodes/elements; sections/materials/loads tables and DXF/IFC files are GUI-only)",
+                        "未知 import_table 模板“{other}”（nodes/elements；截面/材料/荷载表与 DXF/IFC 文件仅 GUI 可导入）"
+                    ));
+                }
+            }
+            if text.trim().is_empty() || text.len() > 200_000 {
+                return Err(tr("import_table text must be 1–200000 characters").to_string());
+            }
+            if let Some(u) = unit_scale
+                && !(u.is_finite() && *u > 0.0 && *u <= 1.0e6)
+            {
+                return Err(tr("unit_scale must be within (0, 1e6]").to_string());
+            }
+            match on_error.as_deref() {
+                None | Some("abort") | Some("skip") => Ok(()),
+                Some(other) => Err(trf!(
+                    "unknown import_table on_error \"{other}\" (abort/skip)",
+                    "未知 import_table on_error“{other}”（abort/skip）"
+                )),
+            }
         }
         AiCommand::RunAnalysis { kind } => match kind.as_deref() {
             None | Some("static") | Some("nonlinear") => Ok(()),
@@ -2758,6 +2808,63 @@ pub fn apply_batch(
                     rep.total_nodes,
                     rep.total_members
                 ));
+            }
+            AiCommand::ImportTable {
+                template,
+                text,
+                unit_scale,
+                on_error,
+            } => {
+                // Same validation/preview path as the table-import
+                // dialog (M4b): apply on the batch clone, so the
+                // preview lines are the real outcome and a rejected
+                // batch changes nothing.
+                let tpl = crate::table_import::TableTemplate::from_key(template)
+                    .ok_or_else(|| step(tr("unknown import_table template").to_string()))?;
+                let options = crate::table_import::TableImportOptions {
+                    unit_scale: unit_scale.unwrap_or(1.0),
+                    on_error: match on_error.as_deref() {
+                        Some("skip") => crate::table_import::OnError::Skip,
+                        _ => crate::table_import::OnError::Abort,
+                    },
+                    ..Default::default()
+                };
+                let report = crate::table_import::apply_table_import(&mut m, tpl, text, &options);
+                if !report.applied {
+                    let first: Vec<String> = report
+                        .errors
+                        .iter()
+                        .take(5)
+                        .map(|e| format!("line {}: {}", e.line, e.reason))
+                        .collect();
+                    return Err(step(trf!(
+                        "import_table rejected ({} error row(s), nothing applied): {}",
+                        "import_table 被拒绝（{} 行错误，未应用任何更改）：{}",
+                        report.errors.len(),
+                        first.join("; ")
+                    )));
+                }
+                lines.push(trf!(
+                    "Import {} table: {}",
+                    "导入{}表：{}",
+                    tr(tpl.label()),
+                    report.summary()
+                ));
+                for e in report.errors.iter().take(10) {
+                    lines.push(trf!(
+                        "  skipped line {}: {}",
+                        "  跳过第 {} 行：{}",
+                        e.line,
+                        e.reason
+                    ));
+                }
+                if report.errors.len() > 10 {
+                    lines.push(trf!(
+                        "  … and {} more skipped row(s)",
+                        "  ……另有 {} 行被跳过",
+                        report.errors.len() - 10
+                    ));
+                }
             }
             AiCommand::RunAnalysis { kind } => {
                 let kind = kind.as_deref().unwrap_or("static");
@@ -3955,6 +4062,7 @@ Commands (\"op\" plus fields; no other fields are allowed):\n\
 - move_grid {{grid_id? or label?, position_m, move_nodes? (default true), tolerance_m? (default 0.001)}} (parametric drive: nodes on the old axis translate; radial grids not driven)\n\
 - set_storey_height {{storey_id? or name?, height_m, mode?: \"this_and_above\" (default) | \"floor_only\"}}\n\
 - copy_storeys {{storey_id? or name?, heights_m: [one height per new storey, chained upward]}}\n\
+- import_table {{template: \"nodes\"|\"elements\", text: CSV/TSV table text, unit_scale? (default 1, 0.001 = mm), on_error?: \"abort\" (default) | \"skip\"}} (nodes columns id?,x,y,z; elements columns id?,i,j,section?,material?,type? beam|column|truss; ids are model numbers, section/material by existing library name; DXF/IFC file import is GUI-only)\n\
 - run_analysis {{kind?: \"static\" (default full analysis incl. modal/buckling/p_delta/stages when configured) | \"nonlinear\"}}\n\
 - query_results {{kind: \"displacements\"|\"reactions\"|\"forces\"|\"design_ratios\"|\"digest\", ids?, top_n?}} (digest = structured summary with NG list)\n\
 - model_summary {{}}\n\
@@ -4536,6 +4644,63 @@ mod tests {
         for needle in ["move_grid", "set_storey_height", "copy_storeys"] {
             assert!(prompt.contains(needle), "{needle}");
         }
+    }
+
+    #[test]
+    fn import_table_nodes_elements_atomic() {
+        // MODELING M4b item ⑥: nodes + elements tables in one batch.
+        let model = EditModel::new();
+        let batch = parse_batch_json(
+            r#"{"commands":[
+                {"op":"import_table","template":"nodes","text":"id,x,y,z\n1,0,0,0\n2,6000,0,0\n3,6000,0,3600\n4,0,0,3600\n","unit_scale":0.001},
+                {"op":"import_table","template":"elements","text":"id,i,j,type\n1,1,2,beam\n2,2,3,column\n3,3,4,beam\n4,4,1,column\n"}
+            ]}"#,
+        )
+        .unwrap();
+        assert!(batch.has_mutations());
+        let (m, out) = apply_batch(&model, &batch).unwrap();
+        assert!(out.changed);
+        assert_eq!(m.n_nodes(), 4);
+        assert_eq!(m.n_members(), 4);
+        assert!((m.node(NodeId(3)).unwrap().z - 3.6).abs() < 1e-12);
+        assert_eq!(out.lines.len(), 2);
+        // Default on_error=abort: an error row rejects the whole
+        // batch atomically (the earlier valid command too).
+        let bad = parse_batch_json(
+            r#"{"commands":[
+                {"op":"create_node","x":0,"y":0,"z":0},
+                {"op":"import_table","template":"nodes","text":"id,x,y,z\n9,abc,0,0\n"}
+            ]}"#,
+        )
+        .unwrap();
+        assert!(apply_batch(&model, &bad).is_err());
+        assert_eq!(model.n_nodes(), 0, "original untouched");
+        // on_error=skip imports the valid rows and reports the rest.
+        let skip = parse_batch_json(
+            r#"{"commands":[
+                {"op":"import_table","template":"nodes","on_error":"skip","text":"id,x,y,z\n1,0,0,0\n2,abc,0,0\n3,6,0,0\n"}
+            ]}"#,
+        )
+        .unwrap();
+        let (m2, out2) = apply_batch(&model, &skip).unwrap();
+        assert_eq!(m2.n_nodes(), 2);
+        assert!(
+            out2.lines.iter().any(|l| l.contains('3')),
+            "{:?}",
+            out2.lines
+        );
+        // Strict schema: GUI-only templates / unknown fields /
+        // bad unit_scale are rejected before application.
+        for bad in [
+            r#"{"commands":[{"op":"import_table","template":"sections","text":"name\nX\n"}]}"#,
+            r#"{"commands":[{"op":"import_table","template":"nodes","text":"1,0,0,0","path":"a.dxf"}]}"#,
+            r#"{"commands":[{"op":"import_table","template":"nodes","text":"1,0,0,0","unit_scale":0}]}"#,
+            r#"{"commands":[{"op":"import_table","template":"nodes","text":""}]}"#,
+            r#"{"commands":[{"op":"import_table","template":"nodes","text":"1,0,0,0","on_error":"ignore"}]}"#,
+        ] {
+            assert!(parse_batch_json(bad).is_err(), "{bad}");
+        }
+        assert!(system_prompt().contains("import_table"));
     }
 
     #[test]

@@ -575,13 +575,13 @@ mod tests {
         for stage in WorkflowStage::ALL {
             assert!(stages.contains(&stage), "stage {stage:?} has a tab");
         }
-        // All 314 commands reachable through the palette registry.
-        assert_eq!(Command::ALL.len(), 314);
+        // All 316 commands reachable through the palette registry.
+        assert_eq!(Command::ALL.len(), 316);
         let located = Command::ALL
             .iter()
             .filter(|&&c| command_location(c).is_some())
             .count();
-        println!("commands with a Ribbon location: {located}/314");
+        println!("commands with a Ribbon location: {located}/316");
         assert!(
             located >= 250,
             "most commands carry a Ribbon location hint, got {located}"
@@ -686,6 +686,9 @@ mod tests {
         // MODELING M4a adds the DXF Underlay entry (partial, extra)
         // and deepens Import (DXF entities/units/layer mapping);
         // -> 136/239/164 (539).
+        // MODELING M4b adds Table Import + IFC Import entries (both
+        // partial, extra) and deepens Import / AI Assistant notes;
+        // -> 136/241/164 (541).
         // Rating's 10 placeholders carry a deferred/not-planned note
         // (yan decision 2026-12-14) but stay Todo: Status has no
         // deferred variant, so the counts above are unaffected.

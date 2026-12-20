@@ -284,6 +284,12 @@ struct ViewportApp {
     /// DXF import preferences (MODELING M4a, persisted in
     /// `AppSettings::dxf`): merge tolerance, arc segments, layer map.
     dxf_prefs: structural_model::dxf_model::DxfPrefs,
+    /// Table-import preferences (MODELING M4b, persisted in
+    /// `AppSettings::table_import`).
+    table_prefs: structural_model::table_import::TableImportPrefs,
+    /// IFC-import preferences (MODELING M4b, persisted in
+    /// `AppSettings::ifc_import`).
+    ifc_prefs: structural_model::ifc_import::IfcImportPrefs,
     /// Direct modeling (M1): modeling/selection mode, draw tool,
     /// in-progress chain / polygon, work plane + defaults (persisted
     /// in `AppSettings::draw`).

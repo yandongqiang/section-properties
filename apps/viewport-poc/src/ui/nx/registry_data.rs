@@ -25,12 +25,16 @@ pub const FILE_MENU: NxTab = tab(
                     done("Save", C::Save),
                     done("Save As", C::SaveAs),
                     todo("Save Current Stage As", 7),
-                    part("Import", C::Io(Io::ImportMgt), 9, "MGT/MCT text command subset (units/nodes/materials/VALUE sections/elements/constraints/loads/combinations) and DXF drawing import (LINE/LWPOLYLINE/POLYLINE bulge/ARC/CIRCLE/INSERT one level, $INSUNITS conversion, preview report with explicit skipped list, layer mapping to beam/column/truss/ignore with section/material names, GUI-editable merge tolerance and arc segments); replace or merge with confirmation, one undo step. Partial: MGT dialect not yet calibrated against a real Civil NX export, DXF import not yet calibrated against a real PKPM/YJK/AutoCAD sample, nested blocks and OCS-extruded entities skipped and reported, DWG not read (save as DXF); MXT and other Civil import formats not supported").sub(&[
+                    part("Import", C::Io(Io::ImportMgt), 9, "MGT/MCT text command subset (units/nodes/materials/VALUE sections/elements/constraints/loads/combinations), DXF drawing import (LINE/LWPOLYLINE/POLYLINE bulge/ARC/CIRCLE/INSERT one level, $INSUNITS conversion, preview report with explicit skipped list, layer mapping to beam/column/truss/ignore with section/material names, GUI-editable merge tolerance and arc segments), CSV/TSV table batch import (nodes/elements/sections/materials/nodal-loads templates, column mapping, error-row report) and IFC import (bounded axis/profile subset, skipped report); replace or merge with confirmation, one undo step. Partial: MGT dialect not yet calibrated against a real Civil NX export, DXF/IFC import not yet calibrated against a real PKPM/YJK/AutoCAD/Revit sample, nested blocks and OCS-extruded entities skipped and reported, DWG/xlsx not read (save as DXF/CSV); MXT and other Civil import formats not supported").sub(&[
                         "MGT/MCT File",
                         "AutoCAD DXF File",
                         "DXF Underlay (Tracing)",
+                        "Table File (CSV/TSV)",
+                        "IFC File",
                     ]),
                     part("DXF Underlay", C::Io(Io::DxfUnderlay), 9, "extra (not a Civil NX command): DXF drawing as a read-only tracing layer (path + offset/scale/rotation/opacity in the project file, not in the model or undo stack, missing file shown invalid); direct modeling snaps to underlay endpoints/mid-points/intersections; partial: linework only (no text/dimensions/hatches), large-drawing frame rate unverified on real hardware"),
+                    part("Table Import (CSV/TSV)", C::Io(Io::ImportTable), 9, "extra (not a Civil NX command): CSV/TSV paste-or-file batch import with nodes/elements/sections/materials/nodal-loads templates (template save/copy), delimiter and header auto-detection, column mapping preview, GUI-editable length-unit scale and coincident-node tolerance, error-row report with skip-or-abort, dry-run preview counts, whole batch one undo step; partial: no xlsx (save as CSV or paste), header aliases not yet calibrated against a real PKPM/YJK/Excel sample"),
+                    part("IFC Import", C::Io(Io::ImportIfc), 9, "extra (not a Civil NX command): bounded IFC STEP import — IfcBeam/IfcColumn/IfcMember axis placement (local-placement chains) with rectangular/circular/I/hollow profiles creating sections, IfcPlate/IfcSlab/IfcWall plates, length unit from IfcSIUnit/conversion unit, material names from associations, skipped/unsupported report, preview before replace/merge, one undo step; own IFC export round-trips; partial: real profile outlines beyond the parametric set, property sets, openings, curved axes and analysis-view entities not imported, material elastic values are defaults by name, not yet calibrated against a real Revit export"),
                     part("Export", C::Io(Io::ExportMgt), 9, "Gen MGT (subset, partial dialect), whole-model wireframe DXF with optional deformed layer, IFC4 STEP (rectangular profiles, no property sets, no external validator). MXT and Frame Section for Solid/Plate not supported").sub(&[
                         "Gen MGT File",
                         "MXT File (for FEA/GTS)",
@@ -1391,7 +1395,7 @@ pub const TABS: &[NxTab] = &[
                         &[
                             done("Command Palette", C::TogglePalette).note("extra (not a Civil NX command)"),
                             done("About", C::About).note("extra (not a Civil NX command): version, embedded git hash and build date, registry counts computed from this registry, log-file path; ribbon + command palette only"),
-                            part("AI Assistant", C::AiAssistant, 9, "extra (not a Civil NX command): OpenAI-compatible chat (OpenAI/DeepSeek/Qwen/Kimi/Ollama presets), model-summary context preview, typed command batches previewed and confirmed before applying atomically as one undo step, queries auto-run, analysis-configuration and load-combination commands, result digest interpretation, multi-step plans approved then confirmed step by step, SSE streaming with fallback; partial: plan steps cannot react to intermediate results, tool-calling best-effort, API key plaintext in local settings only"),
+                            part("AI Assistant", C::AiAssistant, 9, "extra (not a Civil NX command): OpenAI-compatible chat (OpenAI/DeepSeek/Qwen/Kimi/Ollama presets), model-summary context preview, typed command batches previewed and confirmed before applying atomically as one undo step, queries auto-run, analysis-configuration and load-combination commands, result digest interpretation, multi-step plans approved then confirmed step by step, SSE streaming with fallback, import_table nodes/elements table command (DXF/IFC file import stays GUI-only); partial: plan steps cannot react to intermediate results, tool-calling best-effort, API key plaintext in local settings only"),
                             part("AI Settings", C::AiSettings, 9, "extra (not a Civil NX command): provider preset, base URL, masked API key, model, temperature, timeout, streaming toggle, max plan steps and connection test; partial: key stored plaintext in the local settings file (no OS keychain yet)"),
                         ],
                     ),
@@ -1407,6 +1411,8 @@ pub const SUB_COMMANDS: &[(&str, &str, Command)] = &[
     ("Import", "MGT/MCT File", C::Io(Io::ImportMgt)),
     ("Import", "AutoCAD DXF File", C::Io(Io::ImportDxf)),
     ("Import", "DXF Underlay (Tracing)", C::Io(Io::DxfUnderlay)),
+    ("Import", "Table File (CSV/TSV)", C::Io(Io::ImportTable)),
+    ("Import", "IFC File", C::Io(Io::ImportIfc)),
     ("Export", "Gen MGT File", C::Io(Io::ExportMgt)),
     ("Export", "AutoCAD DXF File", C::Io(Io::ExportDxf)),
     ("Export", "IFC File", C::Io(Io::ExportIfc)),

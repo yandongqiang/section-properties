@@ -181,6 +181,36 @@ fn build() -> Sweep {
             }
         }
     }
+    // M4b: the File menu hosts the import/export dialogs (table / IFC
+    // import included); they are not on a ribbon tab, so walk them too.
+    for mode in super::nx::registry::FILE_MENU.modes {
+        for panel in mode.panels {
+            for it in panel.items {
+                let Some(cmd) = it.command else { continue };
+                if !opens_dialog(cmd) {
+                    continue;
+                }
+                let key = format!("{cmd:?}");
+                if seen.contains(&key) {
+                    continue;
+                }
+                let name = format!("{}/{}", super::nx::registry::FILE_MENU.name, it.label);
+                if let Ok(f) = std::env::var("NX_SWEEP_FILTER")
+                    && !f.is_empty()
+                    && !name.contains(&f)
+                {
+                    continue;
+                }
+                seen.push(key);
+                items.push(Item {
+                    tab: 0,
+                    mode: 0,
+                    name,
+                    cmd,
+                });
+            }
+        }
+    }
     eprintln!("SWEEP-START {} dialogs", items.len());
     Sweep {
         items,
