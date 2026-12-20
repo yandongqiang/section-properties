@@ -338,7 +338,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 318] = [
+    pub const ALL: [Command; 319] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -554,6 +554,7 @@ impl Command {
         Command::AnalysisRound(super::nx::analysis::AnalysisTool::Lateral),
         Command::AnalysisRound(super::nx::analysis::AnalysisTool::VehicleLibrary),
         Command::AnalysisRound(super::nx::analysis::AnalysisTool::Nonlinear),
+        Command::AnalysisRound(super::nx::analysis::AnalysisTool::FibreSection),
         Command::Cable(super::nx::p10::CableTool::Elements),
         Command::Cable(super::nx::p10::CableTool::Pretension),
         Command::Cable(super::nx::p10::CableTool::Nonlinear),
@@ -1159,7 +1160,7 @@ pub fn search(query: &str) -> Vec<Command> {
 ///   (newest first), then the rest of the registry; with a query,
 ///   favourites and recent commands get a small score bonus.  Unknown
 ///   persisted ids are skipped; every command still appears exactly once
-///   for an empty query (318 reachable).
+///   for an empty query (319 reachable).
 pub fn search_ranked(query: &str, favorites: &[String], recent: &[String]) -> Vec<Command> {
     let query = query.trim();
     if query.is_empty() {
@@ -1664,19 +1665,19 @@ mod tests {
     }
 
     /// GUI round G1: empty query opens with favourites then recent, every
-    /// command exactly once (318 reachable); unknown ids are skipped.
+    /// command exactly once (319 reachable); unknown ids are skipped.
     #[test]
     fn search_ranked_puts_favorites_then_recent_first() {
         let favorites = vec!["tools.palette".to_string(), "no.such.command".into()];
         let recent = vec!["analysis.run".to_string(), "tools.palette".into()];
         let out = search_ranked("", &favorites, &recent);
-        assert_eq!(out.len(), 318);
+        assert_eq!(out.len(), 319);
         assert_eq!(out[0], Command::TogglePalette);
         assert_eq!(out[1], Command::RunAnalysis);
         let mut ids: Vec<String> = out.iter().map(|c| c.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 318, "no duplicates, none dropped");
+        assert_eq!(ids.len(), 319, "no duplicates, none dropped");
         // With a query, a favourite gets a bonus but matching still rules.
         let out = search_ranked("yxfx", &["analysis.run".to_string()], &[]);
         assert_eq!(out[0], Command::RunAnalysis);

@@ -883,7 +883,9 @@ pub const TABS: &[NxTab] = &[
                             part("Auto Load Combinations", C::AnalysisRound(An::AutoCombo), 9, "analysis round: GB 50068-2018 / ASCE 7 LRFD+ASD from typed cases, editable factors (partial defaults), preview + generate (extra)"),
                             part("Lateral Load Generator", C::AnalysisRound(An::Lateral), 9, "analysis round: GB 50009 wind storey forces / GB 50011 seismic ELF as a static case, editable coefficients (partial) (extra)"),
                             part("Vehicle Library", C::AnalysisRound(An::VehicleLibrary), 9, "analysis round: HL-93 / EN 1991-2 LM1 / AS 5100 SM1600 presets into the moving-load library, editable after insertion (partial) (extra)"),
-                            part("Nonlinear (Hinge/Gap/Arc-Length)", C::AnalysisRound(An::Nonlinear), 9, "material/contact nonlinear: concentrated hinge backbone with softening, compression-/tension-only gap links with simplified friction, load / displacement / arc-length control, stage carry-over, curve + hinge/gap status + CSV/Markdown report (partial: frame only, small displacement, no hysteresis) (extra)"),
+                            part("Nonlinear (Hinge/Gap/Arc-Length)", C::AnalysisRound(An::Nonlinear), 9, "material/contact nonlinear: concentrated hinge backbone with softening, compression-/tension-only gap links with simplified friction, load / displacement / arc-length control, stage carry-over, curve + hinge/gap/fibre status + CSV/Markdown report (partial: frame only, small displacement) (extra)"),
+                            part("Fibre Section (M-φ / P-M)", C::AnalysisRound(An::FibreSection), 9, "F2 fibre section: RC rectangle/circle + steel I/box/tube fibre grids with rebar, concrete Kent-Park + confinement factor, steel bilinear/Menegotto-Pinto, moment-curvature + P-M interaction preview, assignment to members for the nonlinear solver and fibre pushover (partial: displacement-based elements with subdivision, shear/torsion elastic, no bond slip) (extra)"),
+                            part("Hinge Hysteresis (Bilinear/Clough/Takeda)", C::AnalysisRound(An::Nonlinear), 9, "F2 hinge hysteresis laws: bilinear kinematic, Clough stiffness-degrading and Takeda pinching rules with editable alpha/pinching, dissipated-energy reporting, state carried across construction stages (partial: no inner-loop memory or cyclic strength degradation) (extra)"),
                             done("Solver: Dense", C::SolverBackend(SolverBackend::Dense)).note("extra (not a Civil NX command)"),
                             done("Solver: Skyline LDLT", C::SolverBackend(SolverBackend::SkylineLdlt)).note("extra (not a Civil NX command)"),
                             done("Solver: Sparse LU", C::SolverBackend(SolverBackend::SparseLu)).note("extra (not a Civil NX command)"),
@@ -1110,7 +1112,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Properties",
                         &[
-                            part("Define Pushover Hinge Properties", C::AnalysisRound(An::Pushover), 9, "bilinear backbone My/Mu/θy/θu editable, partial defaults, no FEMA 356 table"),
+                            part("Define Pushover Hinge Properties", C::AnalysisRound(An::Pushover), 9, "bilinear backbone My/Mu/θy/θu editable, partial defaults, no FEMA 356 table; F2 fibre-element pushover option (section from Fibre Section dialog)"),
                             part("Assign Pushover Hinge Properties", C::AnalysisRound(An::Nonlinear), 9, "hinge assignment (all member ends, or selected member/end/axis with My override) in the Nonlinear dialog; pushover itself still hinges every end (partial)"),
                         ],
                     ),

@@ -139,6 +139,10 @@ pub struct PushoverSettings {
     /// partial defaults) and effective weight factor α.
     pub demand_ca: f64,
     pub demand_cv: f64,
+    /// F2: run the pushover with fibre elements (section +
+    /// assignment from the Nonlinear dialog settings) instead of
+    /// lumped hinges, via the nonlinear solver.
+    pub use_fibre: bool,
 }
 
 impl Default for PushoverSettings {
@@ -156,6 +160,7 @@ impl Default for PushoverSettings {
             control_node: 0,
             demand_ca: 0.16,
             demand_cv: 0.24,
+            use_fibre: false,
         }
     }
 }
@@ -675,6 +680,96 @@ pub fn run_pushover(model: &EditModel) -> Result<AnalysisRoundOutput, String> {
             Vec::new()
         };
     let control = node_index(model, s.control_node);
+    if s.use_fibre {
+        // F2 fibre pushover: displacement-controlled nonlinear run
+        // with the fibre definition/assignment from the nonlinear
+        // settings; pattern is normalised (sum = 1) so lambda is
+        // the base shear.
+        let nl = model.loads().nonlinear.clone();
+        if nl.fibre.assign_mode == 0 {
+            return Err(trf!(
+                "fibre pushover is on but fibre assignment is off — enable it in the Fibre Section dialog",
+                "已开启纤维推覆，但纤维指定为关闭——请在纤维截面对话框中启用"
+            ));
+        }
+        let section = nl.fibre.build_section()?;
+        let mut fibres = Vec::new();
+        let wanted: Vec<usize> = if nl.fibre.assign_mode == 1 {
+            (0..model.members().len()).collect()
+        } else {
+            nl.fibre
+                .member_ids
+                .iter()
+                .filter_map(|id| model.member_index(crate::edit_model::MemberId(*id)))
+                .collect()
+        };
+        for mi in wanted {
+            if model.members()[mi].releases.iter().any(|r| *r)
+                || fibres
+                    .iter()
+                    .any(|f: &structural_analysis::FibreAssignment| f.member == mi)
+            {
+                continue;
+            }
+            fibres.push(structural_analysis::FibreAssignment {
+                member: mi,
+                section: section.clone(),
+                ip_count: nl.fibre.ip_count.clamp(2, 12) as usize,
+                sub_elements: nl.fibre.sub_elements.clamp(1, 16) as usize,
+            });
+        }
+        if fibres.is_empty() {
+            return Err(trf!(
+                "fibre pushover: no eligible members (all released or not found)",
+                "纤维推覆：没有可用单元（全部释放或未找到）"
+            ));
+        }
+        let opts = structural_analysis::NonlinearOptions {
+            pattern,
+            gravity,
+            control_dof: 6 * control + dir,
+            target_disp: s.target_disp,
+            steps: s.steps.max(1) as usize,
+            control: structural_analysis::ControlMode::Displacement,
+            fibres,
+            hysteresis: nl.hysteresis.params(),
+            ..Default::default()
+        };
+        let r = structural_analysis::nonlinear_frame(&frame, &opts).map_err(|e| format!("{e}"))?;
+        let mut warnings = r.warnings.clone();
+        warnings.push(trf!(
+            "fibre pushover via the nonlinear solver (displacement-based fibre elements, partial); hinge sequence not reported",
+            "纤维推覆经非线性求解器计算（位移型纤维单元，partial）；不报告铰序"
+        ));
+        let result = PushoverResult {
+            curve: r.curve.clone(),
+            displacements: r.displacements.clone(),
+            hinges: Vec::new(),
+            mechanism: r.mechanism,
+            peak_shear: r.curve.iter().map(|p| p[1].abs()).fold(0.0, f64::max),
+            final_disp: r.final_disp,
+            warnings,
+        };
+        let weight: f64 = masses.iter().sum::<f64>() * crate::edit_model::GRAVITY;
+        let capacity = capacity_spectrum(&result.curve, 1.3, 0.8 * weight);
+        let demand: Vec<[f64; 2]> = (0..=40)
+            .map(|i| {
+                let sd = 0.005 + i as f64 * 0.01;
+                let sa = (2.5 * s.demand_ca).min(
+                    s.demand_cv * s.demand_cv / (4.0 * std::f64::consts::PI.powi(2) * sd.max(1e-6))
+                        * 9.80665,
+                );
+                [sd, sa]
+            })
+            .collect();
+        let performance = performance_point(&capacity, &demand);
+        return Ok(AnalysisRoundOutput::Pushover {
+            result: Box::new(result),
+            capacity,
+            demand,
+            performance,
+        });
+    }
     let opts = PushoverOptions {
         pattern,
         gravity,

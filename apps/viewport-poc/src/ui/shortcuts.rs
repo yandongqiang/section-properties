@@ -472,7 +472,7 @@ mod tests {
                 x.scope
             );
         }
-        assert!(manual.contains("318"), "manual command count updated");
+        assert!(manual.contains("319"), "manual command count updated");
     }
 
     #[test]

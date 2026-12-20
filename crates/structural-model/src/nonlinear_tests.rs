@@ -164,3 +164,77 @@ fn zero_pattern_is_an_error() {
     m.set_nodal_load(roof, NodalLoadSpec::default()).unwrap();
     assert!(run_nonlinear(&m).is_err());
 }
+
+// ---- F2: fibre + hysteresis ----
+
+#[test]
+fn fibre_preview_benchmarks() {
+    let s = NonlinearSettings::default();
+    let p = fibre_preview(&s).unwrap();
+    assert!(p.fibre_count > 100);
+    assert!(p.mphi.len() > 50 && p.pm.len() > 50);
+    // Default RC section 300x600, 3x20 top/bottom: My ~ 200 kN·m.
+    let [_, m_y] = p.mphi_yield.expect("yield");
+    assert!(m_y > 150.0 && m_y < 250.0, "M_y {m_y}");
+    assert!(p.pm_n_compression_kn < -5000.0);
+    assert!(p.pm_n_tension_kn > 500.0);
+    assert!(p.pm_balanced.is_some());
+    // Backbone loop dissipates nothing; Clough does.
+    assert_eq!(p.loop_energy_j, 0.0);
+    let mut s2 = s.clone();
+    s2.hysteresis.model = 2;
+    let p2 = fibre_preview(&s2).unwrap();
+    assert!(p2.loop_energy_j > 0.0, "clough energy {}", p2.loop_energy_j);
+}
+
+#[test]
+fn fibre_run_on_demo_frame() {
+    let m = nonlinear_demo();
+    let mut s = m.loads().nonlinear.clone();
+    s.fibre.assign_mode = 1; // all members
+    s.gaps.clear();
+    let out = run_nonlinear_settings(&m, &s).unwrap();
+    assert_eq!(out.fibres.len(), m.members().len());
+    assert!(out.hinges.is_empty(), "hinges dropped on fibre members");
+    assert!(out.peak_lambda > 0.0, "peak λ {}", out.peak_lambda);
+    assert!(
+        out.fibres.iter().any(|f| f.yielded_fibres > 0),
+        "some fibres yield: {:?}",
+        out.fibres
+    );
+    let csv = nonlinear_csv(&out);
+    assert!(csv.contains("fibre,member_id"));
+    let report = nonlinear_report(&s, &out);
+    assert!(report.contains("partial"));
+    assert!(out.summary().contains("fibre") || out.summary().contains("纤维"));
+}
+
+#[test]
+fn hysteresis_run_dissipates() {
+    let m = nonlinear_demo();
+    let mut s = m.loads().nonlinear.clone();
+    s.hysteresis.model = 3; // Takeda
+    s.stage_mode = true;
+    s.stage_cases = vec![s.pattern_case, s.pattern_case];
+    s.target_disp = 0.1;
+    let out = run_nonlinear_settings(&m, &s).unwrap();
+    // Monotonic stages: dissipation may be small but the run works
+    // and reports per-hinge values.
+    assert!(out.hinges.iter().all(|h| h.dissipated_j >= 0.0));
+    assert!(out.peak_lambda > 0.0);
+}
+
+#[test]
+fn fibre_settings_serde_old_file() {
+    // Pre-F2 settings JSON has no fibre/hysteresis fields.
+    let old: NonlinearSettings = serde_json::from_str(r#"{"control":1,"my_knm":50.0}"#).unwrap();
+    assert_eq!(old.fibre, FibreSettings::default());
+    assert_eq!(old.hysteresis, HysteresisSettings::default());
+    let mut s = NonlinearSettings::default();
+    s.fibre.assign_mode = 2;
+    s.fibre.member_ids = vec![1, 2];
+    s.hysteresis.model = 2;
+    let json = serde_json::to_string(&s).unwrap();
+    let back: NonlinearSettings = serde_json::from_str(&json).unwrap();
+    assert_eq!(s, back);
+}

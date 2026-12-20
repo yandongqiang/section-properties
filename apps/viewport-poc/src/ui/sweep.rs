@@ -458,6 +458,16 @@ pub fn step(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                     prepare(app, it.cmd);
                     app.execute_command(it.cmd, ctx);
+                    // F2 screenshot staging: show a dissipating
+                    // Clough loop + fibre assignment in the fibre
+                    // dialog preview.
+                    if it.cmd
+                        == Command::AnalysisRound(super::nx::analysis::AnalysisTool::FibreSection)
+                        && let Some(d) = app.analysis_round.draft.as_mut()
+                    {
+                        d.nl.hysteresis.model = 2;
+                        d.nl.fibre.assign_mode = 1;
+                    }
                     sw.phase = Phase::Wait(10);
                     return;
                 }
