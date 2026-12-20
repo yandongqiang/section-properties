@@ -10,7 +10,9 @@
 use crate::ViewportApp;
 use crate::ui::dock::DockableWindow;
 use egui;
-use structural_model::select::{self as sel, CoordPlane, Matched, Plane, PropertyFilter};
+use structural_model::select::{
+    self as sel, CoordPlane, Matched, MemberOrientation, Plane, PropertyFilter, RuleFilter,
+};
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::edit_model::NodeId;
 use viewport_poc::i18n::{tr, trs};
@@ -42,17 +44,21 @@ pub enum SelectTool {
     ByProperty,
     /// Select everything on a plane.
     ByPlane,
+    /// Select by rule: storey / grid line / orientation / length
+    /// (MODELING M3; feeds Batch Modify and the M2 edit operations).
+    ByRule,
     /// Invert the selection among the visible entities.
     Invert,
 }
 
 impl SelectTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [SelectTool; 5] = [
+    pub const ALL: [SelectTool; 6] = [
         SelectTool::Polygon,
         SelectTool::ById,
         SelectTool::ByProperty,
         SelectTool::ByPlane,
+        SelectTool::ByRule,
         SelectTool::Invert,
     ];
     pub const fn label(self) -> &'static str {
@@ -61,6 +67,7 @@ impl SelectTool {
             SelectTool::ById => "Select by Number",
             SelectTool::ByProperty => "Select by Property",
             SelectTool::ByPlane => "Select Plane",
+            SelectTool::ByRule => "Select by Rule",
             SelectTool::Invert => "Invert Selection",
         }
     }
@@ -163,6 +170,40 @@ pub struct ByPlaneDraft {
     pub error: Option<String>,
 }
 
+/// Rule-selector draft (MODELING M3): each criterion can be switched
+/// on/off; enabled criteria combine with AND.
+#[derive(Debug, Clone)]
+pub struct ByRuleDraft {
+    pub use_storey: bool,
+    pub storey: u32,
+    pub use_grid: bool,
+    pub grid: u32,
+    pub use_orientation: bool,
+    pub orientation: MemberOrientation,
+    pub orientation_tol_deg: f64,
+    pub use_length: bool,
+    pub min_length: f64,
+    pub max_length: f64,
+    pub tol: f64,
+    pub mode: CombineMode,
+    pub report: Option<String>,
+    pub error: Option<String>,
+}
+
+impl ByRuleDraft {
+    fn filter(&self) -> RuleFilter {
+        RuleFilter {
+            storey: self.use_storey.then_some(self.storey),
+            grid: self.use_grid.then_some(self.grid),
+            orientation: self.use_orientation.then_some(self.orientation),
+            min_length: self.use_length.then_some(self.min_length),
+            max_length: self.use_length.then_some(self.max_length),
+            tol: self.tol,
+            orientation_tol_deg: self.orientation_tol_deg,
+        }
+    }
+}
+
 /// Inspector edit buffer for a single selected plate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlateEdit {
@@ -178,17 +219,22 @@ pub struct SelectUi {
     pub by_id: Option<ByIdDraft>,
     pub by_prop: Option<ByPropDraft>,
     pub by_plane: Option<ByPlaneDraft>,
+    pub by_rule: Option<ByRuleDraft>,
     pub plate_edit: Option<PlateEdit>,
 }
 
 impl SelectUi {
     pub fn any_dialog_open(&self) -> bool {
-        self.by_id.is_some() || self.by_prop.is_some() || self.by_plane.is_some()
+        self.by_id.is_some()
+            || self.by_prop.is_some()
+            || self.by_plane.is_some()
+            || self.by_rule.is_some()
     }
     pub fn close_dialogs(&mut self) {
         self.by_id = None;
         self.by_prop = None;
         self.by_plane = None;
+        self.by_rule = None;
     }
 }
 
@@ -256,6 +302,38 @@ impl ViewportApp {
                         want_nodes: true,
                         want_members: true,
                         want_plates: true,
+                        mode: CombineMode::Replace,
+                        report: None,
+                        error: None,
+                    });
+                }
+            }
+            SelectTool::ByRule => {
+                if self.select_ui.by_rule.is_none() {
+                    let (storey, grid) = self
+                        .project
+                        .model
+                        .as_ref()
+                        .map(|m| {
+                            let d = &m.loads().storey;
+                            (
+                                d.storeys.first().map(|s| s.id).unwrap_or(0),
+                                d.grids.first().map(|g| g.id).unwrap_or(0),
+                            )
+                        })
+                        .unwrap_or((0, 0));
+                    self.select_ui.by_rule = Some(ByRuleDraft {
+                        use_storey: storey != 0,
+                        storey,
+                        use_grid: false,
+                        grid,
+                        use_orientation: false,
+                        orientation: MemberOrientation::Column,
+                        orientation_tol_deg: sel::DEFAULT_ORIENTATION_TOL_DEG,
+                        use_length: false,
+                        min_length: 0.0,
+                        max_length: 10.0,
+                        tol: self.param_prefs.drive_tol,
                         mode: CombineMode::Replace,
                         report: None,
                         error: None,
@@ -380,6 +458,18 @@ impl ViewportApp {
         if !d.want_plates {
             r.plates.clear();
         }
+        let msg = summary(&r);
+        self.apply_selection_hits(d.mode, matched_states(r));
+        Ok(msg)
+    }
+
+    fn apply_by_rule(&mut self, d: &ByRuleDraft) -> Result<String, String> {
+        let m = self
+            .project
+            .model
+            .as_ref()
+            .ok_or_else(|| tr("No model loaded").to_string())?;
+        let r = sel::by_rule(m, &d.filter())?;
         let msg = summary(&r);
         self.apply_selection_hits(d.mode, matched_states(r));
         Ok(msg)
@@ -680,6 +770,139 @@ fn by_plane_ui(ui: &mut egui::Ui, d: &mut ByPlaneDraft, app: &ViewportApp, units
     mode_row(ui, &mut d.mode);
 }
 
+fn by_rule_ui(ui: &mut egui::Ui, d: &mut ByRuleDraft, app: &ViewportApp, units: UnitSystem) {
+    let Some(m) = app.project.model.as_ref() else {
+        ui.label(tr("No model loaded"));
+        return;
+    };
+    ui.label(theme::small(tr(
+        "Enabled rules combine with AND. The result is a selection set for Batch Modify and the edit operations.",
+    )));
+    let data = &m.loads().storey;
+    egui::Grid::new("sel_by_rule")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.checkbox(&mut d.use_storey, tr("Storey"));
+            let sname = data
+                .storey(d.storey)
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| tr("(none)").to_string());
+            egui::ComboBox::from_id_salt("sel_rule_storey")
+                .selected_text(sname)
+                .show_ui(ui, |ui| {
+                    for s in &data.storeys {
+                        ui.selectable_value(&mut d.storey, s.id, &s.name);
+                    }
+                });
+            ui.label(theme::small(trf!(
+                "{} storey(s) defined",
+                "已定义 {} 个楼层",
+                data.storeys.len()
+            )));
+            ui.end_row();
+            ui.checkbox(&mut d.use_grid, tr("Grid line"));
+            let gname = data
+                .grids
+                .iter()
+                .find(|g| g.id == d.grid)
+                .map(|g| {
+                    format!(
+                        "{} ({}, {})",
+                        g.label,
+                        trs(g.kind.label()),
+                        fmt_num(g.position)
+                    )
+                })
+                .unwrap_or_else(|| tr("(none)").to_string());
+            egui::ComboBox::from_id_salt("sel_rule_grid")
+                .selected_text(gname)
+                .show_ui(ui, |ui| {
+                    for g in &data.grids {
+                        ui.selectable_value(
+                            &mut d.grid,
+                            g.id,
+                            format!(
+                                "{} ({}, {})",
+                                g.label,
+                                trs(g.kind.label()),
+                                fmt_num(g.position)
+                            ),
+                        );
+                    }
+                });
+            ui.label(theme::small(trf!(
+                "{} grid line(s) defined",
+                "已定义 {} 条轴线",
+                data.grids.len()
+            )));
+            ui.end_row();
+            ui.checkbox(&mut d.use_orientation, tr("Orientation"));
+            egui::ComboBox::from_id_salt("sel_rule_orientation")
+                .selected_text(trs(d.orientation.label()))
+                .show_ui(ui, |ui| {
+                    for o in MemberOrientation::ALL {
+                        ui.selectable_value(&mut d.orientation, o, trs(o.label()));
+                    }
+                });
+            ui.horizontal(|ui| {
+                ui.label(tr("Angle tol. (deg)"));
+                ui.add(
+                    egui::DragValue::new(&mut d.orientation_tol_deg)
+                        .speed(0.5)
+                        .range(0.0..=44.0),
+                );
+                if theme::reset_button(
+                    ui,
+                    d.orientation_tol_deg != sel::DEFAULT_ORIENTATION_TOL_DEG,
+                ) {
+                    d.orientation_tol_deg = sel::DEFAULT_ORIENTATION_TOL_DEG;
+                }
+            });
+            ui.end_row();
+            ui.checkbox(&mut d.use_length, tr("Length range"));
+            ui.horizontal(|ui| {
+                ui.label(tr("Min"));
+                ui.add(
+                    unit_drag(&mut d.min_length, units, Quantity::Length)
+                        .speed(0.05 * units.factor(Quantity::Length))
+                        .range(0.0..=1e5),
+                );
+                ui.label(tr("Max"));
+                ui.add(
+                    unit_drag(&mut d.max_length, units, Quantity::Length)
+                        .speed(0.05 * units.factor(Quantity::Length))
+                        .range(0.0..=1e5),
+                );
+            });
+            ui.label(theme::small(tr("Members only")));
+            ui.end_row();
+            ui.label(tr("Tolerance"));
+            ui.add(
+                unit_drag(&mut d.tol, units, Quantity::Length)
+                    .speed(1e-4 * units.factor(Quantity::Length))
+                    .range(0.0..=1.0),
+            );
+            if theme::reset_button(ui, d.tol != structural_model::storey::DEFAULT_DRIVE_TOL) {
+                d.tol = structural_model::storey::DEFAULT_DRIVE_TOL;
+            }
+            ui.end_row();
+        });
+    // Live preview count (same filter as Apply).
+    match sel::by_rule(m, &d.filter()) {
+        Ok(r) => {
+            ui.label(theme::small(summary(&r)));
+        }
+        Err(e) => {
+            ui.label(theme::small(&e));
+        }
+    }
+    ui.label(theme::small(tr(
+        "Orientation / length rules match members only. Storey assignment includes manual overrides; grid capture uses the tolerance.",
+    )));
+    mode_row(ui, &mut d.mode);
+}
+
 macro_rules! dialog {
     ($app:expr, $ctx:expr, $field:ident, $title:expr, $body:expr, $apply:ident) => {{
         if let Some(mut d) = $app.select_ui.$field.take() {
@@ -737,6 +960,16 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             ui, d, a, u
         ),
         apply_by_prop
+    );
+    dialog!(
+        app,
+        ctx,
+        by_rule,
+        SelectTool::ByRule.label(),
+        |ui: &mut egui::Ui, d: &mut ByRuleDraft, a: &ViewportApp, u: UnitSystem| by_rule_ui(
+            ui, d, a, u
+        ),
+        apply_by_rule
     );
     dialog!(
         app,
@@ -1194,6 +1427,19 @@ pub fn apply_demo(app: &mut ViewportApp) {
                 d.offset = off.parse().unwrap_or(0.0);
                 d.report = app.apply_by_plane(&d).ok();
                 app.select_ui.by_plane = Some(d);
+            }
+        }
+        "rule" => {
+            // MODELING M3 screenshot: storey + orientation rule on the
+            // storey demo (NX_STOREY_DEMO=model), applied for the report.
+            app.open_select_tool(SelectTool::ByRule);
+            if let Some(mut d) = app.select_ui.by_rule.take() {
+                d.use_storey = true;
+                d.storey = 3;
+                d.use_orientation = true;
+                d.orientation = MemberOrientation::Column;
+                d.report = app.apply_by_rule(&d).ok();
+                app.select_ui.by_rule = Some(d);
             }
         }
         "polygon" => app.open_select_tool(SelectTool::Polygon),

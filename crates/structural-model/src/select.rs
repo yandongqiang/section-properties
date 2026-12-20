@@ -628,6 +628,223 @@ pub fn on_plane(model: &EditModel, plane: &Plane, tol: f64) -> Matched {
     m
 }
 
+// ── Rule selector (MODELING M3) ───────────────────────────────────────
+
+/// Default angle (degrees from vertical / horizontal) within which a
+/// member counts as a column / beam.  A GUI default (editable,
+/// resettable), not a code value.
+pub const DEFAULT_ORIENTATION_TOL_DEG: f64 = 10.0;
+
+/// Member orientation class for the rule selector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MemberOrientation {
+    /// Near-vertical (within the angle tolerance of ±Z).
+    #[default]
+    Column,
+    /// Near-horizontal (within the angle tolerance of the XY plane).
+    Beam,
+    /// Neither column nor beam (diagonal / brace).
+    Diagonal,
+}
+
+impl MemberOrientation {
+    pub const ALL: [MemberOrientation; 3] = [
+        MemberOrientation::Column,
+        MemberOrientation::Beam,
+        MemberOrientation::Diagonal,
+    ];
+    pub const fn label(self) -> &'static str {
+        match self {
+            MemberOrientation::Column => "Columns (near-vertical)",
+            MemberOrientation::Beam => "Beams (near-horizontal)",
+            MemberOrientation::Diagonal => "Diagonals (neither)",
+        }
+    }
+    /// Classify a member direction (`dz` = vertical component,
+    /// `len` = length) under an angle tolerance in degrees.
+    pub fn classify(dz: f64, len: f64, tol_deg: f64) -> MemberOrientation {
+        if len <= 0.0 {
+            return MemberOrientation::Diagonal;
+        }
+        let sin_tol = tol_deg.to_radians().sin();
+        let vertical = (dz.abs() / len) >= (1.0 - sin_tol * sin_tol).sqrt();
+        let horizontal = (dz.abs() / len) <= sin_tol;
+        if vertical {
+            MemberOrientation::Column
+        } else if horizontal {
+            MemberOrientation::Beam
+        } else {
+            MemberOrientation::Diagonal
+        }
+    }
+}
+
+/// Rule-selector criteria (MODELING M3): enabled criteria combine
+/// with AND.  Storey / grid criteria match nodes, members and plates;
+/// orientation / length criteria match members only (nodes and plates
+/// drop out when either is enabled).  The result is a plain selection
+/// set feeding Batch Modify and the M2 edit operations.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuleFilter {
+    /// Storey id (assignment incl. manual overrides).
+    pub storey: Option<u32>,
+    /// Grid-line id (entities on the line within `tol`).
+    pub grid: Option<u32>,
+    pub orientation: Option<MemberOrientation>,
+    /// Member length range (m), either end open.
+    pub min_length: Option<f64>,
+    pub max_length: Option<f64>,
+    /// Grid-capture tolerance (m).
+    pub tol: f64,
+    /// Column / beam angle tolerance (degrees, 0 ≤ tol < 45).
+    pub orientation_tol_deg: f64,
+}
+
+impl Default for RuleFilter {
+    fn default() -> Self {
+        RuleFilter {
+            storey: None,
+            grid: None,
+            orientation: None,
+            min_length: None,
+            max_length: None,
+            tol: crate::storey::DEFAULT_DRIVE_TOL,
+            orientation_tol_deg: DEFAULT_ORIENTATION_TOL_DEG,
+        }
+    }
+}
+
+impl RuleFilter {
+    pub fn any_enabled(&self) -> bool {
+        self.storey.is_some()
+            || self.grid.is_some()
+            || self.orientation.is_some()
+            || self.min_length.is_some()
+            || self.max_length.is_some()
+    }
+}
+
+/// Select by rule (storey / grid line / orientation / length range).
+pub fn by_rule(model: &EditModel, f: &RuleFilter) -> Result<Matched, String> {
+    use nx_i18n::trf;
+    if !f.any_enabled() {
+        return Err(trf!(
+            "enable at least one rule (storey / grid / orientation / length)",
+            "请至少启用一条规则（楼层/轴线/朝向/长度）"
+        ));
+    }
+    if !(f.tol.is_finite() && (0.0..=10.0).contains(&f.tol)) {
+        return Err(trf!(
+            "rule tolerance must be within 0–10 m",
+            "规则容差必须在 0–10 m 内"
+        ));
+    }
+    if !(f.orientation_tol_deg.is_finite() && (0.0..45.0).contains(&f.orientation_tol_deg)) {
+        return Err(trf!(
+            "orientation angle tolerance must be within 0–45 degrees",
+            "朝向角度容差必须在 0–45° 内"
+        ));
+    }
+    for (v, name) in [(f.min_length, "min"), (f.max_length, "max")] {
+        if let Some(v) = v
+            && !(v.is_finite() && v >= 0.0)
+        {
+            return Err(trf!(
+                "{name} length must be finite and non-negative",
+                "{name} 长度必须为有限非负值"
+            ));
+        }
+    }
+    if let (Some(lo), Some(hi)) = (f.min_length, f.max_length)
+        && lo > hi
+    {
+        return Err(trf!(
+            "min length must not exceed max length",
+            "最小长度不能大于最大长度"
+        ));
+    }
+    let data = &model.loads().storey;
+    if let Some(sid) = f.storey
+        && data.storey(sid).is_none()
+    {
+        return Err(trf!("storey {sid} does not exist", "楼层 {sid} 不存在"));
+    }
+    let grid_nodes: Option<std::collections::HashSet<u32>> = match f.grid {
+        Some(gid) => {
+            let g = data
+                .grids
+                .iter()
+                .find(|g| g.id == gid)
+                .ok_or_else(|| trf!("grid line {gid} does not exist", "轴线 {gid} 不存在"))?;
+            Some(
+                crate::storey::nodes_on_grid(model, g, f.tol)
+                    .into_iter()
+                    .collect(),
+            )
+        }
+        None => None,
+    };
+    let member_only = f.orientation.is_some() || f.min_length.is_some() || f.max_length.is_some();
+    let mut m = Matched::default();
+    if !member_only {
+        for n in model.nodes() {
+            if let Some(sid) = f.storey
+                && data.node_storey_of(model, n.id.0) != Some(sid)
+            {
+                continue;
+            }
+            if let Some(set) = &grid_nodes
+                && !set.contains(&n.id.0)
+            {
+                continue;
+            }
+            m.nodes.push(n.id);
+        }
+        for p in &model.plates().plates {
+            if let Some(sid) = f.storey
+                && data.plate_storey_of(model, p.id) != Some(sid)
+            {
+                continue;
+            }
+            if let Some(set) = &grid_nodes
+                && !p.nodes.iter().all(|n| set.contains(n))
+            {
+                continue;
+            }
+            m.plates.push(p.id);
+        }
+    }
+    for e in model.members() {
+        if let Some(sid) = f.storey
+            && data.member_storey_of(model, e.id.0) != Some(sid)
+        {
+            continue;
+        }
+        if let Some(set) = &grid_nodes
+            && !(set.contains(&e.node_i.0) && set.contains(&e.node_j.0))
+        {
+            continue;
+        }
+        let (Some(a), Some(b)) = (model.node(e.node_i), model.node(e.node_j)) else {
+            continue;
+        };
+        let len = (b.x - a.x).hypot(b.y - a.y).hypot(b.z - a.z);
+        if let Some(want) = f.orientation
+            && MemberOrientation::classify(b.z - a.z, len, f.orientation_tol_deg) != want
+        {
+            continue;
+        }
+        if f.min_length.is_some_and(|lo| len < lo) || f.max_length.is_some_and(|hi| len > hi) {
+            continue;
+        }
+        m.members.push(e.id);
+    }
+    m.nodes.sort_unstable();
+    m.members.sort_unstable();
+    m.plates.sort_unstable();
+    Ok(m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -907,5 +1124,125 @@ mod tests {
             &tri,
             tin
         ));
+    }
+
+    #[test]
+    fn rule_selector_storey_grid_orientation_length() {
+        // MODELING M3 on the storey demo: 3 storeys, 2x2 bays of 6 m.
+        let m = crate::storey::storey_demo();
+        // By storey F3: 9 columns + 12 beams; nodes of the F3 band
+        // (z = 7.2 level plus the top level) = 18.
+        let f = RuleFilter {
+            storey: Some(3),
+            ..Default::default()
+        };
+        let r = by_rule(&m, &f).unwrap();
+        assert_eq!(r.members.len(), 21);
+        assert_eq!(r.nodes.len(), 18);
+        // By grid X "2" (id 2, x = 6): 12 nodes; members with both
+        // ends on the line: columns 3 cols x 3 storeys = 9, Y-beams
+        // 2 per level x 3 levels = 6.
+        let f = RuleFilter {
+            grid: Some(2),
+            ..Default::default()
+        };
+        let r = by_rule(&m, &f).unwrap();
+        assert_eq!(r.nodes.len(), 12);
+        assert_eq!(r.members.len(), 15);
+        // Orientation: columns 27, beams 36, diagonals 0 (member-only:
+        // nodes/plates drop out).
+        for (o, want) in [
+            (MemberOrientation::Column, 27),
+            (MemberOrientation::Beam, 36),
+            (MemberOrientation::Diagonal, 0),
+        ] {
+            let f = RuleFilter {
+                orientation: Some(o),
+                ..Default::default()
+            };
+            let r = by_rule(&m, &f).unwrap();
+            assert_eq!(r.members.len(), want, "{o:?}");
+            assert!(r.nodes.is_empty() && r.plates.is_empty());
+        }
+        // Length: columns are 3.6 m, beams 6 m.
+        let f = RuleFilter {
+            max_length: Some(4.0),
+            ..Default::default()
+        };
+        assert_eq!(by_rule(&m, &f).unwrap().members.len(), 27);
+        let f = RuleFilter {
+            min_length: Some(5.0),
+            max_length: Some(7.0),
+            ..Default::default()
+        };
+        assert_eq!(by_rule(&m, &f).unwrap().members.len(), 36);
+        // AND combination: columns of F2 and above via storey F2 only
+        // (9) intersected with length <= 4 keeps the 9 columns.
+        let f = RuleFilter {
+            storey: Some(2),
+            orientation: Some(MemberOrientation::Column),
+            ..Default::default()
+        };
+        assert_eq!(by_rule(&m, &f).unwrap().members.len(), 9);
+        // Grid + orientation: columns on axis 2 = 9.
+        let f = RuleFilter {
+            grid: Some(2),
+            orientation: Some(MemberOrientation::Column),
+            ..Default::default()
+        };
+        assert_eq!(by_rule(&m, &f).unwrap().members.len(), 9);
+        // Validation: nothing enabled, unknown ids, bad ranges.
+        assert!(by_rule(&m, &RuleFilter::default()).is_err());
+        let f = RuleFilter {
+            storey: Some(99),
+            ..Default::default()
+        };
+        assert!(by_rule(&m, &f).is_err());
+        let f = RuleFilter {
+            grid: Some(99),
+            ..Default::default()
+        };
+        assert!(by_rule(&m, &f).is_err());
+        let f = RuleFilter {
+            min_length: Some(7.0),
+            max_length: Some(5.0),
+            ..Default::default()
+        };
+        assert!(by_rule(&m, &f).is_err());
+        let f = RuleFilter {
+            orientation: Some(MemberOrientation::Beam),
+            orientation_tol_deg: 45.0,
+            ..Default::default()
+        };
+        assert!(by_rule(&m, &f).is_err());
+    }
+
+    #[test]
+    fn orientation_classification() {
+        // 45-degree brace is diagonal at the default 10-degree tol,
+        // a column when the tol is widened past 45 (capped < 45 in
+        // by_rule; classify itself is pure).
+        assert_eq!(
+            MemberOrientation::classify(1.0, 2.0_f64.sqrt(), 10.0),
+            MemberOrientation::Diagonal
+        );
+        assert_eq!(
+            MemberOrientation::classify(3.6, 3.6, 10.0),
+            MemberOrientation::Column
+        );
+        assert_eq!(
+            MemberOrientation::classify(0.0, 6.0, 10.0),
+            MemberOrientation::Beam
+        );
+        // 5 degrees off vertical: column at tol 10, diagonal at tol 2.
+        let dz = 10.0 * 5.0_f64.to_radians().cos();
+        assert_eq!(
+            MemberOrientation::classify(dz, 10.0, 10.0),
+            MemberOrientation::Column
+        );
+        assert_eq!(
+            MemberOrientation::classify(dz, 10.0, 2.0),
+            MemberOrientation::Diagonal
+        );
     }
 }

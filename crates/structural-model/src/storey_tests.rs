@@ -410,3 +410,267 @@ fn seismic_drift_uses_defined_storeys() {
     assert!(rows.iter().all(|x| x.mass > 0.0 && x.stiffness_est > 0.0));
     assert!(rows.iter().all(|x| x.drift.is_some()));
 }
+
+// ── MODELING M3: parametric drive + batch copy ───────────────────────
+
+#[test]
+fn grid_move_drives_nodes_within_tolerance() {
+    let mut m = storey_demo();
+    // X grid "2" (id 2) at x = 6: 3 (y) × 4 (levels) = 12 nodes.
+    let p = grid_move_preview(&m, 2, 7.5, DEFAULT_DRIVE_TOL).unwrap();
+    assert_eq!(p.label, "2");
+    assert_eq!(p.nodes.len(), 12);
+    assert!((p.delta - 1.5).abs() < 1e-12);
+    let applied = apply_grid_move(&mut m, 2, 7.5, DEFAULT_DRIVE_TOL, true).unwrap();
+    assert_eq!(applied.nodes, p.nodes);
+    assert!(m.nodes().iter().all(|n| (n.x - 6.0).abs() > 0.1));
+    assert_eq!(
+        m.nodes()
+            .iter()
+            .filter(|n| (n.x - 7.5).abs() < 1e-9)
+            .count(),
+        12
+    );
+    assert_eq!(m.loads().storey.grids[1].position, 7.5);
+    // No persistent binding, but the moved nodes sit on the new axis,
+    // so the next move captures them again.
+    let p2 = grid_move_preview(&m, 2, 6.0, DEFAULT_DRIVE_TOL).unwrap();
+    assert_eq!(p2.nodes.len(), 12);
+    // Opting out edits the axis only.
+    apply_grid_move(&mut m, 2, 6.0, DEFAULT_DRIVE_TOL, false).unwrap();
+    assert_eq!(m.loads().storey.grids[1].position, 6.0);
+    assert_eq!(
+        m.nodes()
+            .iter()
+            .filter(|n| (n.x - 7.5).abs() < 1e-9)
+            .count(),
+        12
+    );
+    // A node 2 mm off the axis is outside the default 1 mm tolerance
+    // and inside an edited 5 mm one.
+    let nid = m
+        .nodes()
+        .iter()
+        .find(|n| (n.x - 7.5).abs() < 1e-9)
+        .unwrap()
+        .id;
+    let n = m.node(nid).unwrap().clone();
+    m.update_node(nid, 6.002, n.y, n.z).unwrap();
+    assert_eq!(
+        grid_move_preview(&m, 2, 8.0, DEFAULT_DRIVE_TOL)
+            .unwrap()
+            .nodes
+            .len(),
+        0
+    );
+    assert_eq!(
+        grid_move_preview(&m, 2, 8.0, 0.005).unwrap().nodes,
+        vec![nid.0]
+    );
+    // Errors: unknown grid, bad tolerance, non-finite position.
+    assert!(grid_move_preview(&m, 99, 0.0, DEFAULT_DRIVE_TOL).is_err());
+    assert!(grid_move_preview(&m, 2, 0.0, -1.0).is_err());
+    assert!(grid_move_preview(&m, 2, f64::NAN, DEFAULT_DRIVE_TOL).is_err());
+}
+
+#[test]
+fn radial_grid_move_is_not_driven() {
+    let mut m = storey_demo();
+    m.edit_loads(|l| {
+        l.storey.grids.push(GridLine {
+            id: 99,
+            label: "R1".into(),
+            kind: GridKind::Radial,
+            position: 45.0,
+        });
+    })
+    .unwrap();
+    let before: Vec<(f64, f64)> = m.nodes().iter().map(|n| (n.x, n.y)).collect();
+    let p = apply_grid_move(&mut m, 99, 60.0, 1.0, true).unwrap();
+    assert!(p.nodes.is_empty(), "radial drive is partial: no nodes move");
+    let after: Vec<(f64, f64)> = m.nodes().iter().map(|n| (n.x, n.y)).collect();
+    assert_eq!(before, after);
+    assert_eq!(m.loads().storey.grids.last().unwrap().position, 60.0);
+}
+
+#[test]
+fn storey_height_drive_this_and_above() {
+    let mut m = storey_demo();
+    // F1 height 3.6 -> 4.2 (+0.6): floor-1 and above nodes (27) move,
+    // base nodes (9) stay; F2/F3 elevations shift, panels ride.
+    let p = storey_change_preview(
+        &m,
+        1,
+        0.0,
+        0.6,
+        StoreyDriveMode::ThisAndAbove,
+        DEFAULT_DRIVE_TOL,
+    )
+    .unwrap();
+    assert_eq!(p.nodes.len(), 27);
+    assert_eq!(p.shifted_storeys, vec![1, 2, 3]);
+    apply_storey_height(
+        &mut m,
+        1,
+        4.2,
+        StoreyDriveMode::ThisAndAbove,
+        DEFAULT_DRIVE_TOL,
+    )
+    .unwrap();
+    let d = &m.loads().storey;
+    assert!((d.storey(1).unwrap().height - 4.2).abs() < 1e-12);
+    assert!((d.storey(2).unwrap().elevation - 4.2).abs() < 1e-12);
+    assert!((d.storey(3).unwrap().elevation - 7.8).abs() < 1e-12);
+    let zs: Vec<f64> = {
+        let mut v: Vec<f64> = m.nodes().iter().map(|n| n.z).collect();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        v
+    };
+    assert_eq!(zs.len(), 4);
+    assert!((zs[1] - 4.2).abs() < 1e-9 && (zs[3] - 11.4).abs() < 1e-9);
+    // Assignment caliber preserved: same member counts per storey.
+    assert_eq!(d.members_of_storey(&m, 1).len(), 21);
+    assert_eq!(d.members_of_storey(&m, 3).len(), 21);
+    // Floor panels of every storey rode up by 0.6.
+    assert!(
+        d.floor_loads
+            .iter()
+            .all(|f| ((f.z - 0.6) / 3.6).fract().abs() < 1e-9)
+    );
+    // Still solves.
+    let ll = m.load_cases().iter().find(|c| c.name == "LL").unwrap().id.0;
+    let _ = solve(&m, ll);
+}
+
+#[test]
+fn storey_height_drive_floor_only_and_elevation() {
+    let mut m = storey_demo();
+    // FloorOnly: only the 9 floor-1 nodes move; definitions above stay.
+    let p = apply_storey_height(
+        &mut m,
+        1,
+        4.2,
+        StoreyDriveMode::FloorOnly,
+        DEFAULT_DRIVE_TOL,
+    )
+    .unwrap();
+    assert_eq!(p.nodes.len(), 9);
+    assert_eq!(p.shifted_storeys, vec![1]);
+    let d = &m.loads().storey;
+    assert!((d.storey(2).unwrap().elevation - 3.6).abs() < 1e-12);
+    assert_eq!(
+        m.nodes()
+            .iter()
+            .filter(|n| (n.z - 4.2).abs() < 1e-9)
+            .count(),
+        9
+    );
+    // Panels of F1 rode, F2 panels did not.
+    assert!(
+        d.floor_loads
+            .iter()
+            .filter(|f| f.storey == Some(1))
+            .all(|f| (f.z - 4.2).abs() < 1e-9)
+    );
+    assert!(
+        d.floor_loads
+            .iter()
+            .filter(|f| f.storey == Some(2))
+            .all(|f| (f.z - 7.2).abs() < 1e-9)
+    );
+    // Elevation drive, this-and-above: F2 base 3.6 -> 4.0 moves the
+    // F2 band and everything above (nodes at z >= 3.6: but the floor-1
+    // nodes now sit at 4.2 after the step above, so 27 nodes move).
+    let mut m2 = storey_demo();
+    let p2 = apply_storey_elevation(
+        &mut m2,
+        2,
+        4.0,
+        StoreyDriveMode::ThisAndAbove,
+        DEFAULT_DRIVE_TOL,
+    )
+    .unwrap();
+    assert_eq!(p2.nodes.len(), 27);
+    let d2 = &m2.loads().storey;
+    assert!((d2.storey(2).unwrap().elevation - 4.0).abs() < 1e-12);
+    assert!((d2.storey(2).unwrap().height - 3.6).abs() < 1e-12);
+    assert!((d2.storey(3).unwrap().elevation - 7.6).abs() < 1e-12);
+    assert_eq!(
+        m2.nodes()
+            .iter()
+            .filter(|n| (n.z - 3.6).abs() < 1e-9)
+            .count(),
+        0
+    );
+    // Invalid: height would go non-positive, unknown storey.
+    assert!(apply_storey_height(&mut m2, 1, 0.0, StoreyDriveMode::ThisAndAbove, 0.001).is_err());
+    assert!(apply_storey_height(&mut m2, 99, 4.0, StoreyDriveMode::ThisAndAbove, 0.001).is_err());
+}
+
+#[test]
+fn batch_copy_storeys_with_height_list() {
+    let mut m = storey_demo();
+    let (n0, m0) = (m.nodes().len(), m.members().len());
+    let rep = copy_storeys(&mut m, 3, &[3.6, 3.6, 4.2]).unwrap();
+    assert_eq!(rep.storeys.len(), 3);
+    assert_eq!(rep.total_nodes, 27);
+    assert_eq!(rep.total_members, 63);
+    assert_eq!(m.nodes().len(), n0 + 27);
+    assert_eq!(m.members().len(), m0 + 63);
+    let d = &m.loads().storey;
+    assert_eq!(d.storeys.len(), 6);
+    let names: Vec<&str> = rep.storeys.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["F3 (copy 1)", "F3 (copy 2)", "F3 (copy 3)"]);
+    // Elevations chain: 10.8, 14.4, 18.0; top floor at 22.2.
+    let elevs: Vec<f64> = rep.storeys.iter().map(|s| s.elevation).collect();
+    assert!((elevs[0] - 10.8).abs() < 1e-9);
+    assert!((elevs[1] - 14.4).abs() < 1e-9);
+    assert!((elevs[2] - 18.0).abs() < 1e-9);
+    assert!((rep.storeys[2].height - 4.2).abs() < 1e-12);
+    let top = m.nodes().iter().map(|n| n.z).fold(f64::MIN, f64::max);
+    assert!((top - 22.2).abs() < 1e-9, "top {top}");
+    // Floor panels copied per new storey (4 bays each).
+    for s in &rep.storeys {
+        assert_eq!(
+            d.floor_loads
+                .iter()
+                .filter(|f| f.storey == Some(s.id))
+                .count(),
+            4
+        );
+    }
+    // The 4.2 m storey's columns really are 4.2 m: assignment counts.
+    assert_eq!(d.members_of_storey(&m, rep.storeys[2].id).len(), 21);
+    // Solves; LL grows to 6 floors.
+    let ll = m.load_cases().iter().find(|c| c.name == "LL").unwrap().id.0;
+    let r = solve(&m, ll);
+    let rz: f64 = (0..m.nodes().len())
+        .map(|i| r.reaction(i, Dof3D::Uz).unwrap())
+        .sum();
+    assert!((rz - 2000.0 * 24.0 * 36.0).abs() < 1.0, "{rz}");
+    // Validation.
+    assert!(copy_storeys(&mut m, 3, &[]).is_err());
+    assert!(copy_storeys(&mut m, 3, &[0.0]).is_err());
+    assert!(copy_storeys(&mut m, 3, &vec![3.6; MAX_BATCH_STOREYS + 1]).is_err());
+    assert!(copy_storeys(&mut m, 99, &[3.6]).is_err());
+}
+
+#[test]
+fn param_prefs_defaults_and_sanitize() {
+    let p = ParamPrefs::default();
+    assert_eq!(p.drive_tol, 0.001);
+    assert!(p.move_nodes_with_grid);
+    assert_eq!(p.storey_mode, StoreyDriveMode::ThisAndAbove);
+    assert!(p.is_default());
+    // Older settings JSON without the fields loads as defaults.
+    let q: ParamPrefs = serde_json::from_str("{}").unwrap();
+    assert_eq!(q, p);
+    let bad: ParamPrefs = serde_json::from_str(r#"{"drive_tol": -5}"#).unwrap();
+    assert_eq!(bad.sanitized().drive_tol, DEFAULT_DRIVE_TOL);
+    assert_eq!(
+        StoreyDriveMode::parse("floor_only"),
+        Some(StoreyDriveMode::FloorOnly)
+    );
+    assert_eq!(StoreyDriveMode::parse("nope"), None);
+}

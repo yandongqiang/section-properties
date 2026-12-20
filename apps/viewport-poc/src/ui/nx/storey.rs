@@ -12,10 +12,11 @@ use viewport_poc::app_state::AppMessage;
 use viewport_poc::edit_model::EditModel;
 use viewport_poc::i18n::{tr, trs};
 use viewport_poc::storey::{
-    BomParams, FloorDistribution, FloorLoadAssign, FloorLoadType, FloorPart, GridKind, GridLine,
-    PlaneKind, PlaneLoad, SettlementGroup, StoreyData, StoreyDef, TempGroup, bill_of_material,
-    bom_csv, copy_storey, generate_grids, generate_pattern_cases, plane_load_resultant,
-    storey_table,
+    BomParams, DEFAULT_DRIVE_TOL, FloorDistribution, FloorLoadAssign, FloorLoadType, FloorPart,
+    GridKind, GridLine, ParamPrefs, PlaneKind, PlaneLoad, SettlementGroup, StoreyData, StoreyDef,
+    StoreyDriveMode, TempGroup, apply_grid_move, apply_storey_change, bill_of_material, bom_csv,
+    copy_storey, copy_storeys, generate_grids, generate_pattern_cases, grid_move_preview,
+    plane_load_resultant, storey_change_preview, storey_table,
 };
 use viewport_poc::trf;
 
@@ -112,6 +113,14 @@ pub struct StoreyDraft {
     pub panel_dist: FloorDistribution,
     pub dead_case: u32,
     pub live_case: u32,
+    // Parametric drive (MODELING M3; seeded from the persisted
+    // ParamPrefs, written back on Apply).
+    pub drive_tol: f64,
+    pub move_nodes: bool,
+    pub storey_mode: StoreyDriveMode,
+    // Batch storey copy (MODELING M3).
+    pub batch_source: u32,
+    pub batch_heights: String,
 }
 
 #[derive(Default)]
@@ -143,6 +152,14 @@ impl ViewportApp {
             panel_dist: FloorDistribution::Tributary,
             dead_case: cases.first().copied().unwrap_or(0),
             live_case: cases.get(1).copied().unwrap_or(0),
+            batch_source: data.storeys.last().map(|s| s.id).unwrap_or(0),
+            batch_heights: {
+                let h = data.storeys.last().map(|s| s.height).unwrap_or(3.6);
+                format!("{h} {h} {h}")
+            },
+            drive_tol: self.param_prefs.drive_tol,
+            move_nodes: self.param_prefs.move_nodes_with_grid,
+            storey_mode: self.param_prefs.storey_mode,
             data,
             error: None,
             gen_nx: 3,
@@ -152,18 +169,131 @@ impl ViewportApp {
         });
     }
 
-    /// Commit the draft data as one undo step.
+    /// Commit the draft data as one undo step.  MODELING M3: grid /
+    /// storey definition changes first drive the model (nodes within
+    /// tolerance translate, storeys above shift) on a clone, then the
+    /// draft data is merged over the driven definitions — so Apply is
+    /// still exactly one undo step, and a failed drive changes
+    /// nothing.
     fn commit_storey_draft(&mut self, d: &mut StoreyDraft) -> bool {
-        let data = d.data.clone();
+        let prefs = ParamPrefs {
+            drive_tol: d.drive_tol,
+            move_nodes_with_grid: d.move_nodes,
+            storey_mode: d.storey_mode,
+        }
+        .sanitized();
+        if prefs != self.param_prefs {
+            self.param_prefs = prefs;
+            self.persist_settings();
+        }
+        let Some(base) = self.project.model.clone() else {
+            d.error = Some(tr("No model loaded").to_string());
+            return false;
+        };
+        let committed = base.loads().storey.clone();
+        let mut model = base.clone();
+        let mut moved = 0usize;
+        // Grid drive (axis position edits only; kind changes edit the
+        // axis without driving).
+        for g in &d.data.grids {
+            let Some(old) = committed.grids.iter().find(|x| x.id == g.id) else {
+                continue;
+            };
+            if old.kind != g.kind || old.position == g.position {
+                continue;
+            }
+            match apply_grid_move(&mut model, g.id, g.position, d.drive_tol, d.move_nodes) {
+                Ok(p) => {
+                    if d.move_nodes {
+                        moved += p.nodes.len();
+                    }
+                }
+                Err(e) => {
+                    d.error = Some(e);
+                    return false;
+                }
+            }
+        }
+        // Storey drive, bottom-up, delta-based (a lower storey's
+        // shift must not eat a higher storey's own typed change).
+        let mut changed: Vec<(f64, u32, f64, f64)> = d
+            .data
+            .storeys
+            .iter()
+            .filter_map(|s| {
+                committed.storey(s.id).and_then(|old| {
+                    (s.elevation != old.elevation || s.height != old.height).then_some((
+                        old.elevation,
+                        s.id,
+                        s.elevation - old.elevation,
+                        s.height - old.height,
+                    ))
+                })
+            })
+            .collect();
+        changed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (_, id, d_elev, d_height) in changed {
+            match apply_storey_change(&mut model, id, d_elev, d_height, d.storey_mode, d.drive_tol)
+            {
+                Ok(p) => moved += p.nodes.len(),
+                Err(e) => {
+                    d.error = Some(e);
+                    return false;
+                }
+            }
+        }
+        // Merge the draft over the driven model: definitions that the
+        // drive shifted keep their driven elevation / height / panel
+        // z; everything else (names, types, loads, overrides) is the
+        // draft's.
+        let driven = model.loads().storey.clone();
+        let mut data = d.data.clone();
+        for s in &mut data.storeys {
+            if let Some(ds) = driven.storey(s.id)
+                && committed.storey(s.id).is_some()
+            {
+                s.elevation = ds.elevation;
+                s.height = ds.height;
+            }
+        }
+        for f in &mut data.floor_loads {
+            if let Some(df) = driven.floor_loads.iter().find(|x| x.id == f.id) {
+                f.z = df.z;
+            } else if let Some(sid) = f.storey
+                && let (Some(ds), Some(cs)) = (driven.storey(sid), committed.storey(sid))
+            {
+                // Panel added in this draft on a shifted storey.
+                f.z += ds.floor_z() - cs.floor_z();
+            }
+        }
+        if let Err(e) = model.edit_loads(|l| l.storey = data) {
+            d.error = Some(e.message());
+            return false;
+        }
         let label = trs(d.tool.label()).to_string();
-        let ok = self.commit_prop(label, |m| m.edit_loads(|l| l.storey = data));
-        if ok {
+        if model.revision() == base.revision() {
+            d.error = None;
+            return true;
+        }
+        if self.commit_edit(model, label.clone()) {
+            if moved > 0 {
+                self.messages.push(AppMessage::info(trf!(
+                    "{}: parametric drive moved {} node(s) (one undo step)",
+                    "{}：参数驱动移动了 {} 个节点（一步撤销）",
+                    label,
+                    moved
+                )));
+            } else {
+                self.messages.push(AppMessage::info(label));
+            }
             if let Some(m) = self.project.model.as_ref() {
                 d.data = m.loads().storey.clone();
             }
             d.error = None;
+            true
+        } else {
+            false
         }
-        ok
     }
 }
 
@@ -204,11 +334,115 @@ struct Actions {
     apply: bool,
     close: bool,
     copy_storey: Option<u32>,
+    batch_copy: bool,
     select_storey: Option<u32>,
     pattern: bool,
     export_bom: bool,
     open_table: Option<super::panes::TableKind>,
     solve: bool,
+}
+
+/// Drive preview lines for the draft vs the committed model
+/// (MODELING M3): what Apply would move, before it moves.
+fn grid_drive_lines(d: &StoreyDraft, model: Option<&EditModel>) -> Vec<String> {
+    let Some(m) = model else {
+        return Vec::new();
+    };
+    let committed = &m.loads().storey;
+    let mut out = Vec::new();
+    for g in &d.data.grids {
+        let Some(old) = committed.grids.iter().find(|x| x.id == g.id) else {
+            continue;
+        };
+        if old.kind != g.kind || old.position == g.position {
+            continue;
+        }
+        if g.kind == GridKind::Radial {
+            out.push(trf!(
+                "Grid {} (radial): angle {} to {} degrees — nodes do not move (partial)",
+                "轴线 {}（放射）：角度 {} → {}°——节点不移动（partial）",
+                g.label,
+                fmt_num(old.position),
+                fmt_num(g.position)
+            ));
+        } else if let Ok(p) = grid_move_preview(m, g.id, g.position, d.drive_tol) {
+            out.push(if d.move_nodes {
+                trf!(
+                    "Grid {}: {} to {} m — {} node(s) within tolerance will translate (delta {} m)",
+                    "轴线 {}：{} → {} m——容差内 {} 个节点将平移（Δ {} m）",
+                    g.label,
+                    fmt_num(p.old_position),
+                    fmt_num(p.new_position),
+                    p.nodes.len(),
+                    fmt_num(p.delta)
+                )
+            } else {
+                trf!(
+                    "Grid {}: {} to {} m — node drive off, axis only ({} node(s) on the axis stay)",
+                    "轴线 {}：{} → {} m——节点驱动已关，仅改轴线（轴线上 {} 个节点不动）",
+                    g.label,
+                    fmt_num(p.old_position),
+                    fmt_num(p.new_position),
+                    p.nodes.len()
+                )
+            });
+        }
+    }
+    out
+}
+
+fn storey_drive_lines(d: &StoreyDraft, model: Option<&EditModel>) -> Vec<String> {
+    let Some(m) = model else {
+        return Vec::new();
+    };
+    let committed = &m.loads().storey;
+    let mut out = Vec::new();
+    for s in &d.data.storeys {
+        let Some(old) = committed.storey(s.id) else {
+            continue;
+        };
+        let (d_elev, d_height) = (s.elevation - old.elevation, s.height - old.height);
+        if d_elev == 0.0 && d_height == 0.0 {
+            continue;
+        }
+        match storey_change_preview(m, s.id, d_elev, d_height, d.storey_mode, d.drive_tol) {
+            Ok(p) => out.push(trf!(
+                "Storey {}: elevation delta {} m, height delta {} m — {} node(s) will move, {} storey definition(s) shift",
+                "楼层 {}：标高 Δ {} m，层高 Δ {} m——{} 个节点将移动，{} 个楼层定义随之调整",
+                s.name,
+                fmt_num(d_elev),
+                fmt_num(d_height),
+                p.nodes.len(),
+                p.shifted_storeys.len()
+            )),
+            Err(e) => out.push(e),
+        }
+    }
+    out
+}
+
+/// Tolerance row shared by the grid / storey drive sections.
+fn drive_tol_row(ui: &mut egui::Ui, d: &mut StoreyDraft) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("Drive tolerance (m)"));
+        ui.add(
+            egui::DragValue::new(&mut d.drive_tol)
+                .speed(0.0005)
+                .range(0.0..=1.0),
+        );
+        if ui
+            .add_enabled(
+                d.drive_tol != DEFAULT_DRIVE_TOL,
+                egui::Button::new(tr("Reset")).small(),
+            )
+            .clicked()
+        {
+            d.drive_tol = DEFAULT_DRIVE_TOL;
+        }
+        ui.label(theme::small(tr(
+            "Nodes within this distance of the old axis / floor level are captured.",
+        )));
+    });
 }
 
 fn storeys_ui(
@@ -300,6 +534,66 @@ fn storeys_ui(
             act.open_table = Some(super::panes::TableKind::Storey);
         }
     });
+    // Parametric drive + batch copy (MODELING M3).
+    ui.separator();
+    ui.label(theme::header(tr("Parametric drive (height / elevation)")));
+    ui.horizontal_wrapped(|ui| {
+        for mode in StoreyDriveMode::ALL {
+            ui.radio_value(&mut d.storey_mode, mode, trs(mode.label()));
+        }
+    });
+    drive_tol_row(ui, d);
+    for line in storey_drive_lines(d, model) {
+        ui.label(theme::small(&line));
+    }
+    ui.label(theme::small(tr(
+        "Changing a height / elevation above moves the model with it on Apply (one undo step). This-storey-only can leave a gap or overlap and change band assignment.",
+    )));
+    ui.separator();
+    ui.label(theme::header(tr("Batch copy storeys")));
+    ui.label(theme::small(tr(
+        "Heights list (m), e.g. 3.6 3.6 4.2 — one new storey per height, chained upward from the source; the whole batch is one undo step.",
+    )));
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("Source storey"));
+        let sname = d
+            .data
+            .storey(d.batch_source)
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| tr("(none)").to_string());
+        egui::ComboBox::from_id_salt("batch_source")
+            .selected_text(sname)
+            .show_ui(ui, |ui| {
+                for s in &d.data.storeys {
+                    ui.selectable_value(&mut d.batch_source, s.id, &s.name);
+                }
+            });
+        ui.label(tr("Heights (m)"));
+        ui.add(
+            egui::TextEdit::singleline(&mut d.batch_heights)
+                .desired_width(180.0)
+                .hint_text("3.6 3.6 4.2"),
+        );
+        match viewport_poc::wizards::parse_lengths(&d.batch_heights) {
+            Ok(v) => {
+                ui.label(theme::small(trf!(
+                    "{} storey(s), total {} m",
+                    "共 {} 层，总高 {} m",
+                    v.len(),
+                    fmt_num(v.iter().sum::<f64>())
+                )));
+                if ui.button(tr("Copy storeys (batch)")).clicked() {
+                    act.batch_copy = true;
+                }
+            }
+            Err(e) => {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    trf!("Invalid heights list ({})", "层高列表无效（{}）", e),
+                );
+            }
+        }
+    });
     // Storey table preview (mass / stiffness estimate; drift/shear
     // need results — shown in the Table window).
     if let Some(m) = model
@@ -341,10 +635,23 @@ fn storeys_ui(
     }
 }
 
-fn grids_ui(ui: &mut egui::Ui, d: &mut StoreyDraft) {
+fn grids_ui(ui: &mut egui::Ui, d: &mut StoreyDraft, model: Option<&EditModel>) {
     ui.label(theme::small(tr(
         "X grids are lines x = const, Y grids y = const, radial grids are rays from the origin (snap only, partial). Point picking snaps to grid lines within half the point-grid spacing.",
     )));
+    // Parametric drive (MODELING M3).
+    ui.checkbox(
+        &mut d.move_nodes,
+        tr("Move nodes with grid lines (parametric drive)"),
+    );
+    drive_tol_row(ui, d);
+    for line in grid_drive_lines(d, model) {
+        ui.label(theme::small(&line));
+    }
+    ui.label(theme::small(tr(
+        "No persistent node-axis binding: nodes on the old axis translate to the new one on Apply (one undo step). Radial grids are not driven (partial).",
+    )));
+    ui.separator();
     let mut delete: Option<u32> = None;
     egui::Grid::new("grid_defs")
         .num_columns(5)
@@ -1040,7 +1347,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             }
             match d.tab {
                 0 => storeys_ui(ui, &mut d, model_snapshot.as_ref(), &mut act),
-                1 => grids_ui(ui, &mut d),
+                1 => grids_ui(ui, &mut d, model_snapshot.as_ref()),
                 2 => floor_ui(ui, &mut d, model_snapshot.as_ref(), &mut act),
                 3 => plane_ui(ui, &mut d, model_snapshot.as_ref(), &selected_plates),
                 4 => temp_settle_ui(
@@ -1080,13 +1387,42 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         app.selected.clear();
         app.selected.extend_states(states);
     }
-    if act.copy_storey.is_some() || act.pattern {
+    if act.copy_storey.is_some() || act.pattern || act.batch_copy {
         // Apply the draft first so copy/pattern see current data, then
-        // run as a second undo step on the committed model.
+        // run as a second undo step on the committed model.  The batch
+        // copy itself is one undo step for the whole height list.
         if app.commit_storey_draft(&mut d)
             && let Some(mut model) = app.project.model.clone()
         {
-            let r = if let Some(sid) = act.copy_storey {
+            let r = if act.batch_copy {
+                match viewport_poc::wizards::parse_lengths(&d.batch_heights) {
+                    Ok(heights) => copy_storeys(&mut model, d.batch_source, &heights).map(|rep| {
+                        let rows: Vec<String> = rep
+                            .storeys
+                            .iter()
+                            .map(|c| {
+                                trf!(
+                                    "{} ({} m): {} nodes, {} elements",
+                                    "{}（{} m）：{} 个节点，{} 个单元",
+                                    c.name,
+                                    fmt_num(c.height),
+                                    c.nodes,
+                                    c.members
+                                )
+                            })
+                            .collect();
+                        trf!(
+                            "Batch copy: {} storey(s), {} nodes, {} elements — {}",
+                            "批量复制：{} 层，{} 个节点，{} 个单元——{}",
+                            rep.storeys.len(),
+                            rep.total_nodes,
+                            rep.total_members,
+                            rows.join("; ")
+                        )
+                    }),
+                    Err(e) => Err(trf!("Invalid heights list ({})", "层高列表无效（{}）", e)),
+                }
+            } else if let Some(sid) = act.copy_storey {
                 copy_storey(&mut model, sid).map(|(id, n, mm)| {
                     trf!(
                         "Storey copied: new storey {}, {} nodes, {} elements",
@@ -1138,7 +1474,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
 }
 
-/// Debug demo scenes: `NX_STOREY_DEMO=storeys|grids|floor|plane|temp|bom|model`.
+/// Debug demo scenes: `NX_STOREY_DEMO=storeys|grids|floor|plane|temp|bom|model|gridmove|storeyheight|batchcopy` (last three: MODELING M3).
 #[cfg(debug_assertions)]
 pub(crate) fn apply_demo(app: &mut ViewportApp) {
     let Ok(scene) = std::env::var("NX_STOREY_DEMO") else {
@@ -1152,7 +1488,7 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
     app.run_solve();
     app.fit_view();
     let tool = match scene.as_str() {
-        "grids" => StoreyTool::DefineGrid,
+        "grids" | "gridmove" => StoreyTool::DefineGrid,
         "floor" => StoreyTool::AssignFloorLoads,
         "plane" => StoreyTool::Hydrostatic,
         "temp" => StoreyTool::TempGroup,
@@ -1162,6 +1498,27 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
     };
     app.open_storey_tool(tool);
     app.storey.pin_right = true;
+    // MODELING M3 screenshot scenes: preset the draft edit so the
+    // drive preview / batch fields are visible.
+    if let Some(d) = app.storey.draft.as_mut() {
+        match scene.as_str() {
+            "gridmove" => {
+                if let Some(g) = d.data.grids.iter_mut().find(|g| g.id == 2) {
+                    g.position = 7.5;
+                }
+            }
+            "storeyheight" => {
+                if let Some(s) = d.data.storeys.iter_mut().find(|s| s.id == 1) {
+                    s.height = 4.2;
+                }
+            }
+            "batchcopy" => {
+                d.batch_source = 3;
+                d.batch_heights = "3.6 3.6 4.2".into();
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Table rows for the new TableKinds (storey / floor load / BOM).

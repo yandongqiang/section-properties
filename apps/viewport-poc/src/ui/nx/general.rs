@@ -147,7 +147,9 @@ impl Default for ToolDraft {
     }
 }
 
-/// Dialog draft (in-memory only; the wizard inputs are not project data).
+/// Dialog draft.  MODELING M3: the seven wizard inputs + placement
+/// persist in the project file (`GeneralWizardData`); reopening a
+/// wizard refills them, generating saves them (one undo step).
 #[derive(Debug, Clone)]
 pub struct GenDraft {
     pub tool: GenTool,
@@ -202,6 +204,52 @@ impl GenDraft {
         }
     }
 
+    /// Refill from the persisted wizard data (MODELING M3).
+    fn from_data(tool: GenTool, units: UnitSystem, data: &wz::GeneralWizardData) -> Self {
+        let l = units.factor(Quantity::Length);
+        Self {
+            tool,
+            spans_text: wz::format_lengths(&data.beam.spans, l),
+            heights_text: wz::format_lengths(&data.column.heights, l),
+            x_text: wz::format_lengths(&data.frame.x_bays, l),
+            y_text: wz::format_lengths(&data.frame.stories, l),
+            z_text: if data.frame.z_bays.is_empty() {
+                "2@6".to_string()
+            } else {
+                wz::format_lengths(&data.frame.z_bays, l)
+            },
+            beam: data.beam.clone(),
+            column: data.column.clone(),
+            arch: data.arch.clone(),
+            frame: data.frame.clone(),
+            truss: data.truss.clone(),
+            plate: data.plate.clone(),
+            shell: data.shell.clone(),
+            space_frame: !data.frame.z_bays.is_empty(),
+            place: data.place.clone(),
+            tool_data: ToolDraft::default(),
+            error: None,
+        }
+    }
+
+    /// Snapshot for the project file.  Material / section picks are
+    /// not persisted (their ids can dangle across models).
+    fn to_data(&self) -> wz::GeneralWizardData {
+        let mut place = self.place.clone();
+        place.material.clear();
+        place.section.clear();
+        wz::GeneralWizardData {
+            beam: self.beam.clone(),
+            column: self.column.clone(),
+            arch: self.arch.clone(),
+            frame: self.frame.clone(),
+            truss: self.truss.clone(),
+            plate: self.plate.clone(),
+            shell: self.shell.clone(),
+            place,
+        }
+    }
+
     /// Parse the typed lists and run the generator.
     pub fn generate(&mut self, units: UnitSystem) -> Result<Generated, String> {
         let l = units.factor(Quantity::Length);
@@ -242,10 +290,19 @@ impl GenDraft {
 impl ViewportApp {
     pub(crate) fn open_general_tool(&mut self, tool: GenTool) {
         let units = self.display_units();
-        // Keep the previous inputs when switching between wizards.
+        // Keep the previous inputs when switching between wizards;
+        // a fresh draft refills from the project file (MODELING M3).
         match self.general.draft.as_mut() {
             Some(d) => d.tool = tool,
-            None => self.general.draft = Some(GenDraft::new(tool, units)),
+            None => {
+                let data = self
+                    .project
+                    .model
+                    .as_ref()
+                    .map(|m| m.loads().wizards.clone())
+                    .unwrap_or_default();
+                self.general.draft = Some(GenDraft::from_data(tool, units, &data));
+            }
         }
     }
 
@@ -263,6 +320,13 @@ impl ViewportApp {
         let ucs = base.settings().active_ucs();
         match wz::place(&base, &g, &d.place, ucs) {
             Ok((mut m, rep)) => {
+                // Persist the wizard parameters with the generated
+                // model (same undo step; MODELING M3).
+                let data = d.to_data();
+                if let Err(e) = m.edit_loads(|l| l.wizards = data) {
+                    d.error = Some(e.message());
+                    return false;
+                }
                 if let Some(old) = self.project.model.as_ref() {
                     m.ensure_revision_at_least(old.revision() + 1);
                 }
@@ -1036,6 +1100,12 @@ fn place_ui(
         });
     ui.add_space(4.0);
     ui.label(egui::RichText::new(tr("Insertion")).strong());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(theme::small(tr(
+            "Wizard parameters are saved in the project file and refilled on reopen. Regenerating merges into or replaces the whole model as chosen below; previously generated entities are not tracked.",
+        )));
+        theme::partial_badge(ui);
+    });
     let def = PlaceOptions::default();
     egui::Grid::new(("gen_place", d.tool.label()))
         .num_columns(3)

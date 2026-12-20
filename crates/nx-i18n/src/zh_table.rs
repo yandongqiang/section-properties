@@ -3,6 +3,132 @@
 
 pub(super) static ZH: &[(&str, &str)] = &[
     (
+        "continuous beam wizard: span list, divisions, supports; inputs persisted in the project file, reopen refills (M3; regeneration merge/replace explicit, generated entities not tracked, partial)",
+        "连续梁向导：跨径列表、划分、支承；输入存项目文件、重开回填（M3；重生成合并/替换明示，生成实体不追踪，partial）",
+    ),
+    (
+        "column wizard: segment heights, divisions, base support; inputs persisted in the project file, reopen refills (M3; regeneration merge/replace explicit, generated entities not tracked, partial)",
+        "柱向导：分段高度、划分、柱底支承；输入存项目文件、重开回填（M3；重生成合并/替换明示，生成实体不追踪，partial）",
+    ),
+    (
+        "parabolic / circular arch wizard: span, rise, divisions, fixed / pinned springings; inputs persisted in the project file, reopen refills (M3; regeneration merge/replace explicit, generated entities not tracked, partial)",
+        "抛物线/圆弧拱向导：跨径、矢高、划分、拱脚固结/铰接；输入存项目文件、重开回填（M3；重生成合并/替换明示，生成实体不追踪，partial）",
+    ),
+    (
+        "plane / space frame wizard: bay and storey spacing lists, Z bays; inputs persisted in the project file, reopen refills (M3; regeneration merge/replace explicit, generated entities not tracked, partial)",
+        "平面/空间框架向导：跨度与层高列表、Z 向跨度；输入存项目文件、重开回填（M3；重生成合并/替换明示，生成实体不追踪，partial）",
+    ),
+    (
+        "Pratt / Howe / Warren / K truss wizard: panels, height, pin-jointed webs; inputs persisted in the project file, reopen refills (M3; regeneration merge/replace explicit, generated entities not tracked, partial)",
+        "Pratt/Howe/Warren/K 桁架向导：节间、高度、腹杆铰接；输入存项目文件、重开回填（M3；重生成合并/替换明示，生成实体不追踪，partial）",
+    ),
+    (
+        "rectangular plate mesh wizard (X–Y plane): size, divisions, thickness, thin / thick, quads or triangles, edge supports; inputs persisted in the project file, reopen refills (M3; regeneration merge/replace explicit, generated entities not tracked, partial)",
+        "矩形板网格向导（X–Y 平面）：尺寸、划分、厚度、薄/厚板、四边形或三角形、边缘支承；输入存项目文件、重开回填（M3；重生成合并/替换明示，生成实体不追踪，partial）",
+    ),
+    (
+        "cylindrical shell wizard: radius, length, opening angle (up to a closed tube), divisions, thickness, end diaphragms / side supports; inputs persisted in the project file, reopen refills (M3; regeneration merge/replace explicit, generated entities not tracked, partial)",
+        "圆柱壳向导：半径、长度、开口角（至闭合管）、划分、厚度、端部隔板/侧边支承；输入存项目文件、重开回填（M3；重生成合并/替换明示，生成实体不追踪，partial）",
+    ),
+    (
+        "extra (not a Civil NX command): storey / grid line (tolerance capture) / orientation (column / beam / diagonal, angle tolerance editable) / length range, AND-combined with live count; feeds Batch Modify and the edit operations",
+        "额外功能（非 Civil NX 命令）：楼层/轴线（容差捕获）/朝向（柱/梁/斜杆，角度容差可调）/长度范围 AND 组合、实时计数；供批量修改与编辑操作使用",
+    ),
+    (
+        "extra (not a Civil NX command): storey definitions (base elevation, height, rigid diaphragm), auto assignment by elevation band + manual override, storey table (mass, stiffness estimate, drift/shear), copy storey + batch copy by height list (M3, one undo step), height / elevation parametric drive (M3: this-and-above default or this-storey-only, preview counts), storey selection; seismic drift levels use defined storeys",
+        "额外功能（非 Civil NX 命令）：楼层定义（基底标高、层高、刚性楼板）、按标高带自动归层+手动覆盖、楼层表（质量、刚度估计、层间位移/剪力）、复制楼层+按层高列表批量复制（M3，一步撤销）、层高/标高参数驱动（M3：默认本层及以上或仅本层，预览计数）、楼层选择；地震层间位移采用已定义楼层",
+    ),
+    (
+        "named X/Y grid lines with labels + spacing generator, radial rays (snap only, partial); point picking snaps to grid lines; parametric drive (M3): changing an axis position previews and translates nodes within the editable tolerance (default 0.001 m, can be switched off, one undo step; radial axes not driven, partial)",
+        "带标签的 X/Y 轴线+等距生成器、放射射线（仅捕捉，partial）；拾点捕捉轴线；参数驱动（M3）：改轴线位置预览并平移可调容差（默认 0.001 m，可关闭，一步撤销）内的节点；放射轴线不驱动（partial）",
+    ),
+    ("Select by Rule", "按规则选择"),
+    (
+        "This storey and above translate together",
+        "本层及以上整体平移",
+    ),
+    (
+        "This storey only (floor / band nodes)",
+        "仅本层（楼面/层带节点）",
+    ),
+    ("Columns (near-vertical)", "柱（近竖直）"),
+    ("Beams (near-horizontal)", "梁（近水平）"),
+    ("Diagonals (neither)", "斜杆（两者皆非）"),
+    ("Grid line", "轴线"),
+    ("Orientation", "朝向"),
+    ("Angle tol. (deg)", "角度容差 (°)"),
+    ("Length range", "长度范围"),
+    ("Members only", "仅构件"),
+    ("Drive tolerance (m)", "驱动容差 (m)"),
+    (
+        "Parametric drive (height / elevation)",
+        "参数驱动（层高/标高）",
+    ),
+    ("Batch copy storeys", "批量复制楼层"),
+    ("Source storey", "源楼层"),
+    ("Heights (m)", "层高列表 (m)"),
+    ("Copy storeys (batch)", "批量复制"),
+    (
+        "Move nodes with grid lines (parametric drive)",
+        "改轴距时带动节点（参数驱动）",
+    ),
+    (
+        "Enabled rules combine with AND. The result is a selection set for Batch Modify and the edit operations.",
+        "启用的规则按 AND 组合。结果为选择集，供批量修改与编辑操作使用。",
+    ),
+    (
+        "Orientation / length rules match members only. Storey assignment includes manual overrides; grid capture uses the tolerance.",
+        "朝向/长度规则仅匹配构件。楼层归属含手动覆盖；轴线捕获使用容差。",
+    ),
+    (
+        "Nodes within this distance of the old axis / floor level are captured.",
+        "距旧轴线/楼面标高在此距离内的节点会被捕获。",
+    ),
+    (
+        "Changing a height / elevation above moves the model with it on Apply (one undo step). This-storey-only can leave a gap or overlap and change band assignment.",
+        "修改上方层高/标高后，点“应用”时模型随之移动（一步撤销）。“仅本层”可能留下间隙或重叠，并改变按标高带的归层。",
+    ),
+    (
+        "Heights list (m), e.g. 3.6 3.6 4.2 — one new storey per height, chained upward from the source; the whole batch is one undo step.",
+        "层高列表 (m)，如 3.6 3.6 4.2——每个层高新建一层，自源层逐层向上链式复制；整批一步撤销。",
+    ),
+    (
+        "No persistent node-axis binding: nodes on the old axis translate to the new one on Apply (one undo step). Radial grids are not driven (partial).",
+        "无持久节点-轴线绑定：点“应用”时旧轴线上的节点平移到新轴线（一步撤销）。放射轴线不驱动（partial）。",
+    ),
+    (
+        "Wizard parameters are saved in the project file and refilled on reopen. Regenerating merges into or replaces the whole model as chosen below; previously generated entities are not tracked.",
+        "向导参数保存在项目文件中，重开时自动回填。重新生成按下方选择合并入现有模型或替换整个模型；此前生成的实体不做追踪。",
+    ),
+    (
+        "move_grid needs grid_id or label",
+        "move_grid 需要 grid_id 或 label",
+    ),
+    (
+        "tolerance_m must be within 0–1 m",
+        "tolerance_m 必须在 0–1 m 内",
+    ),
+    (
+        "set_storey_height needs storey_id or name",
+        "set_storey_height 需要 storey_id 或 name",
+    ),
+    (
+        "height_m must be within (0, 1000]",
+        "height_m 必须在 (0, 1000] 内",
+    ),
+    (
+        "copy_storeys needs storey_id or name",
+        "copy_storeys 需要 storey_id 或 name",
+    ),
+    (
+        "heights_m must list 1–200 storey heights",
+        "heights_m 须列出 1–200 个层高",
+    ),
+    (
+        "every heights_m entry must be within (0, 1000]",
+        "heights_m 每项必须在 (0, 1000] 内",
+    ),
+    (
         "linear_array spacing must be non-zero",
         "linear_array 间距不能为零",
     ),

@@ -278,6 +278,9 @@ struct ViewportApp {
     results_view: ui::nx::results_view::ResultsViewUi,
     /// Persisted snap settings (`AppSettings::snap`).
     snap_prefs: structural_model::snap::SnapPrefs,
+    /// Parametric-drive preferences (MODELING M3, persisted in
+    /// `AppSettings::param`).
+    param_prefs: structural_model::storey::ParamPrefs,
     /// Direct modeling (M1): modeling/selection mode, draw tool,
     /// in-progress chain / polygon, work plane + defaults (persisted
     /// in `AppSettings::draw`).

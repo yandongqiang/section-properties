@@ -266,7 +266,7 @@ pub enum Command {
     // ── Selection ──
     /// Select every visible node, member and plate.
     SelectAll,
-    /// Polygon / by number / by property / by plane / invert.
+    /// Polygon / by number / by property / by plane / by rule / invert.
     Select(super::nx::select::SelectTool),
     /// Snap, Zoom Window, Previous / Named View, Select Previous, crossing
     /// option (snap & views round).
@@ -333,7 +333,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 312] = [
+    pub const ALL: [Command; 313] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -608,6 +608,7 @@ impl Command {
         Command::Select(super::nx::select::SelectTool::ById),
         Command::Select(super::nx::select::SelectTool::ByProperty),
         Command::Select(super::nx::select::SelectTool::ByPlane),
+        Command::Select(super::nx::select::SelectTool::ByRule),
         Command::Select(super::nx::select::SelectTool::Invert),
         Command::SnapView(super::nx::snapview::SvCmd::ToggleSnap),
         Command::SnapView(super::nx::snapview::SvCmd::SnapSettings),
@@ -1142,7 +1143,7 @@ pub fn search(query: &str) -> Vec<Command> {
 ///   (newest first), then the rest of the registry; with a query,
 ///   favourites and recent commands get a small score bonus.  Unknown
 ///   persisted ids are skipped; every command still appears exactly once
-///   for an empty query (312 reachable).
+///   for an empty query (313 reachable).
 pub fn search_ranked(query: &str, favorites: &[String], recent: &[String]) -> Vec<Command> {
     let query = query.trim();
     if query.is_empty() {
@@ -1645,19 +1646,19 @@ mod tests {
     }
 
     /// GUI round G1: empty query opens with favourites then recent, every
-    /// command exactly once (312 reachable); unknown ids are skipped.
+    /// command exactly once (313 reachable); unknown ids are skipped.
     #[test]
     fn search_ranked_puts_favorites_then_recent_first() {
         let favorites = vec!["tools.palette".to_string(), "no.such.command".into()];
         let recent = vec!["analysis.run".to_string(), "tools.palette".into()];
         let out = search_ranked("", &favorites, &recent);
-        assert_eq!(out.len(), 312);
+        assert_eq!(out.len(), 313);
         assert_eq!(out[0], Command::TogglePalette);
         assert_eq!(out[1], Command::RunAnalysis);
         let mut ids: Vec<String> = out.iter().map(|c| c.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 312, "no duplicates, none dropped");
+        assert_eq!(ids.len(), 313, "no duplicates, none dropped");
         // With a query, a favourite gets a bonus but matching still rules.
         let out = search_ranked("yxfx", &["analysis.run".to_string()], &[]);
         assert_eq!(out[0], Command::RunAnalysis);

@@ -322,6 +322,14 @@ pub struct AppSettings {
         skip_serializing_if = "structural_model::modeling::DrawPrefs::is_default"
     )]
     pub draw: structural_model::modeling::DrawPrefs,
+    /// Parametric-drive preferences (MODELING M3: grid / storey drive
+    /// tolerance, move-nodes checkbox, storey drive mode).  Additive:
+    /// absent → defaults; written only when they differ.
+    #[serde(
+        default,
+        skip_serializing_if = "structural_model::storey::ParamPrefs::is_default"
+    )]
+    pub param: structural_model::storey::ParamPrefs,
     /// Last capture / animation export directory (tail round H).
     /// Additive, optional field: skipped when `None`, so older settings
     /// files stay byte-for-byte unchanged.
@@ -364,6 +372,7 @@ impl AppSettings {
         self.view = self.view.sanitized();
         self.snap = self.snap.sanitized();
         self.draw = self.draw.sanitized();
+        self.param = self.param.sanitized();
         self.ai = self.ai.sanitized();
         self.nav = self.nav.sanitized();
         self
@@ -401,6 +410,7 @@ impl Default for AppSettings {
             view: Default::default(),
             snap: Default::default(),
             draw: Default::default(),
+            param: Default::default(),
             capture_dir: None,
             update: Default::default(),
             ai: Default::default(),
@@ -718,6 +728,7 @@ mod tests {
             view: Default::default(),
             snap: Default::default(),
             draw: Default::default(),
+            param: Default::default(),
             capture_dir: None,
             update: Default::default(),
             ai: Default::default(),
@@ -790,6 +801,7 @@ mod tests {
             view: Default::default(),
             snap: Default::default(),
             draw: Default::default(),
+            param: Default::default(),
             capture_dir: None,
             update: Default::default(),
             ai: Default::default(),
@@ -950,6 +962,7 @@ mod tests {
                 view: Default::default(),
                 snap: Default::default(),
                 draw: Default::default(),
+                param: Default::default(),
                 capture_dir: None,
                 update: Default::default(),
                 ai: Default::default(),
@@ -1118,6 +1131,7 @@ mod tests {
                 view: Default::default(),
                 snap: Default::default(),
                 draw: Default::default(),
+                param: Default::default(),
                 capture_dir: None,
                 update: Default::default(),
                 ai: Default::default(),
