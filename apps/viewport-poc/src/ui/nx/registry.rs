@@ -575,13 +575,13 @@ mod tests {
         for stage in WorkflowStage::ALL {
             assert!(stages.contains(&stage), "stage {stage:?} has a tab");
         }
-        // All 316 commands reachable through the palette registry.
-        assert_eq!(Command::ALL.len(), 316);
+        // All 318 commands reachable through the palette registry.
+        assert_eq!(Command::ALL.len(), 318);
         let located = Command::ALL
             .iter()
             .filter(|&&c| command_location(c).is_some())
             .count();
-        println!("commands with a Ribbon location: {located}/316");
+        println!("commands with a Ribbon location: {located}/318");
         assert!(
             located >= 250,
             "most commands carry a Ribbon location hint, got {located}"
@@ -689,6 +689,11 @@ mod tests {
         // MODELING M4b adds Table Import + IFC Import entries (both
         // partial, extra) and deepens Import / AI Assistant notes;
         // -> 136/241/164 (541).
+        // AI round 3 adds AI Template Library + AI Screenshot
+        // Attachment entries (both partial, extra) and deepens the
+        // AI Assistant / AI Settings notes (feedback loop, stage /
+        // mesh / design commands);
+        // -> 136/243/164 (543).
         // Rating's 10 placeholders carry a deferred/not-planned note
         // (yan decision 2026-12-14) but stay Todo: Status has no
         // deferred variant, so the counts above are unaffected.

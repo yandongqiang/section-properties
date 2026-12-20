@@ -53,6 +53,30 @@ pub fn take_pending() -> Vec<std::sync::Arc<egui::ColorImage>> {
         .unwrap_or_default()
 }
 
+/// AI-attachment screenshot replies (AI round 3), kept apart from
+/// the save-to-disk queue so attaching never writes a file.
+static PENDING_AI: std::sync::Mutex<Vec<std::sync::Arc<egui::ColorImage>>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Ask egui/eframe to capture the window for AI attachment.
+pub fn request_ai(ctx: &egui::Context) {
+    let repaint = ctx.clone();
+    ctx.request_screenshot(move |image| {
+        if let Ok(mut q) = PENDING_AI.lock() {
+            q.push(image);
+        }
+        repaint.request_repaint();
+    });
+}
+
+/// Take every AI-attachment screenshot reply since the last call.
+pub fn take_pending_ai() -> Vec<std::sync::Arc<egui::ColorImage>> {
+    PENDING_AI
+        .lock()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default()
+}
+
 /// Encode an [`egui::ColorImage`] as an uncompressed 24-bit BMP.
 ///
 /// `ColorImage` pixels are RGBA, row by row, **top to bottom**; BMP stores
