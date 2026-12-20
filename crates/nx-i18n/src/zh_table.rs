@@ -11855,4 +11855,216 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Layer mapping changed — preview again to update the counts.",
         "图层映射已更改 — 重新预览以更新计数。",
     ),
+    ("Bent template", "排架模板"),
+    ("Continuous-beam bridge template", "连续梁桥模板"),
+    ("Frame template", "框架模板"),
+    ("Query design results: all checks", "查询设计结果：全部验算"),
+    ("Truss template", "桁架模板"),
+    (
+        "adaptive_fraction must be within 0–1",
+        "adaptive_fraction 必须在 0–1 内",
+    ),
+    (
+        "age_days must be within (0, 36500]",
+        "age_days 必须在 (0, 36500] 内",
+    ),
+    (
+        "coefficients must list 1–100 entries",
+        "coefficients 须列 1–100 项",
+    ),
+    (
+        "coefficients reset to code defaults",
+        "系数已重置为规范默认值",
+    ),
+    ("combination id list too long", "组合 id 列表过长"),
+    (
+        "divisions entries must be within 1–200",
+        "divisions 每项必须在 1–200 内",
+    ),
+    (
+        "divisions_per_span must be within 1–100",
+        "divisions_per_span 必须在 1–100 内",
+    ),
+    (
+        "duration_days must be within 0–36500",
+        "duration_days 必须在 0–36500 内",
+    ),
+    (
+        "extra_steps_days must lie within (0, duration_days]",
+        "extra_steps_days 必须落在 (0, duration_days] 内",
+    ),
+    ("frames must be within 1–100", "frames 必须在 1–100 内"),
+    (
+        "generate_mesh area is capped at 100000 cells",
+        "generate_mesh area 上限 100000 个单元",
+    ),
+    (
+        "generate_mesh area needs corners [4 node ids/refs]",
+        "generate_mesh area 需要 corners [4 个节点 id/引用]",
+    ),
+    (
+        "generate_mesh area needs exactly 4 corners",
+        "generate_mesh area 需要恰好 4 个角点",
+    ),
+    (
+        "generate_mesh box is capped at 100000 solids",
+        "generate_mesh box 上限 100000 个实体",
+    ),
+    (
+        "generate_mesh box needs size_m [dx,dy,dz]",
+        "generate_mesh box 需要 size_m [dx,dy,dz]",
+    ),
+    (
+        "generate_mesh free is capped at 50 holes",
+        "generate_mesh free 上限 50 个洞口",
+    ),
+    (
+        "generate_mesh free needs polygon [[x,y],…]",
+        "generate_mesh free 需要 polygon [[x,y],…]",
+    ),
+    (
+        "group / stage name must be 1–100 characters",
+        "组/阶段名须为 1–100 个字符",
+    ),
+    (
+        "max_nodes must be within 10–500000",
+        "max_nodes 必须在 10–500000 内",
+    ),
+    (
+        "mesh polygon rings need 3–1000 points",
+        "网格多边形环须有 3–1000 个点",
+    ),
+    (
+        "min_angle_deg must be within 0–35",
+        "min_angle_deg 必须在 0–35 内",
+    ),
+    ("panels must be within 2–200", "panels 必须在 2–200 内"),
+    (
+        "pier_height_m must be within 0–500",
+        "pier_height_m 必须在 0–500 内",
+    ),
+    (
+        "pratt/howe/k truss panels must be even",
+        "pratt/howe/k 桁架节间数须为偶数",
+    ),
+    ("screenshot capture was empty", "截图捕获为空"),
+    (
+        "set_design needs combos, coefficients and/or reset_coefficients",
+        "set_design 需要 combos、coefficients 和/或 reset_coefficients",
+    ),
+    (
+        "set_mesh needs at least one setting (or reset)",
+        "set_mesh 至少需要一项设置（或 reset）",
+    ),
+    (
+        "size_m entries must be within (0, 1000]",
+        "size_m 每项必须在 (0, 1000] 内",
+    ),
+    (
+        "smooth_iterations must be within 0–200",
+        "smooth_iterations 必须在 0–200 内",
+    ),
+    (
+        "stage group lists are capped at 200 entries",
+        "阶段组列表上限 200 项",
+    ),
+    (
+        "target_size_m must be within (0, 1000]",
+        "target_size_m 必须在 (0, 1000] 内",
+    ),
+    ("Approve revised steps and continue", "批准修订步骤并继续"),
+    ("Attach viewport screenshot", "附加视口截图"),
+    (
+        "Describe this viewport screenshot and comment on the model.",
+        "描述这张视口截图并点评模型。",
+    ),
+    (
+        "Feedback cancelled by user; original steps kept.",
+        "反馈已被用户取消；保留原步骤。",
+    ),
+    ("Frame spacing (m)", "榀距 (m)"),
+    ("Frames", "榀数"),
+    ("Keep original steps", "保留原步骤"),
+    ("Max feedback rounds (0 = off)", "最大反馈轮数（0 = 关闭）"),
+    ("Pier height (m)", "墩高 (m)"),
+    ("Plan revision log", "计划修订日志"),
+    ("Preview template", "预览模板"),
+    ("Remove screenshot", "移除截图"),
+    ("Replace existing geometry", "替换现有几何"),
+    ("Reset AI numeric settings", "重置 AI 数值设置"),
+    ("Reset template parameters", "重置模板参数"),
+    (
+        "Revised remaining steps (not approved yet)",
+        "修订后的剩余步骤（尚未批准）",
+    ),
+    (
+        "Revision discarded; original remaining steps kept.",
+        "已丢弃修订；保留原剩余步骤。",
+    ),
+    ("Screenshot max side (px)", "截图最大边长 (px)"),
+    ("Screenshot max size (KiB)", "截图最大大小 (KiB)"),
+    ("Span (m)", "跨度 (m)"),
+    ("Spans (m, comma list)", "跨径 (m，逗号列表)"),
+    ("Storeys (m, comma list)", "层高 (m，逗号列表)"),
+    ("Template demo", "模板演示"),
+    ("Template library", "模板库"),
+    ("Waiting for plan feedback…", "等待计划反馈…"),
+    ("X bays (m, comma list)", "X 跨 (m，逗号列表)"),
+    ("Y bays (m, empty = plane frame)", "Y 跨 (m，空 = 平面框架)"),
+    (
+        "[DEMO] Synthetic screenshot attached (mock gradient, no capture).",
+        "[演示] 已附加合成截图（mock 渐变，非真实捕获）。",
+    ),
+    ("[screenshot attached]", "[已附截图]"),
+    ("AI Template Library", "AI 模板库"),
+    ("AI Screenshot Attachment", "AI 截图附件"),
+    (
+        "extra (not a Civil NX command): OpenAI-compatible chat (OpenAI/DeepSeek/Qwen/Kimi/Ollama presets), model-summary context preview, typed command batches previewed and confirmed before applying atomically as one undo step, queries auto-run, analysis-configuration and load-combination commands, result digest interpretation, multi-step plans approved then confirmed step by step with a feedback loop (step digest back to the model, revised remaining steps re-validated and re-approved, GUI-editable round cap), SSE streaming with fallback, import_table nodes/elements, construction-stage/group creation, mesh config/generation, design-check config/run/query commands, viewport-screenshot input for multimodal models (PNG preview + disclosure, size caps GUI-editable); partial: feedback digest may precede a still-running analysis job, screenshot is the whole window not a cropped viewport, set_mesh stored with project views not in undo stack, tool-calling best-effort, API key plaintext in local settings only",
+        "额外功能（非 Civil NX 命令）：OpenAI 兼容聊天（OpenAI/DeepSeek/通义/Kimi/Ollama 预设）、模型摘要上下文预览、类型化命令批预览确认后原子应用为一步撤销、查询自动运行、分析配置与荷载组合命令、结果摘要解读、多步计划批准后逐步确认并带反馈闭环（步骤摘要回传模型、修订剩余步骤再校验再批准、轮数上限 GUI 可编辑）、SSE 流式带回退、import_table 节点/单元表、施工阶段/组创建、网格配置/生成、设计验算配置/运行/查询命令、多模态模型视口截图输入（PNG 预览+披露、大小上限 GUI 可编辑）；partial：反馈摘要可能早于仍在运行的分析任务、截图为整窗而非裁剪视口、set_mesh 存项目视图不进撤销栈、tool-calling 尽力而为、API key 仅明文存本机设置",
+    ),
+    (
+        "extra (not a Civil NX command): parametric templates frame / continuous-beam bridge / truss / bent as AI create_template command and GUI picker, parameters GUI-editable with reset and persisted, range-validated, preview-confirm, one undo step; partial: bridge is a single girder line with pier columns (no deck width/bearings/prestress), bent roof beam hinged simplification",
+        "额外功能（非 Civil NX 命令）：参数化模板框架/连续梁桥/桁架/排架，同时作为 AI create_template 命令与 GUI 选择器，参数 GUI 可编辑带重置并持久化、范围校验、预览确认、一步撤销；partial：桥为单梁线加墩柱（无桥面宽度/支座/预应力），排架屋面梁铰接简化",
+    ),
+    (
+        "extra (not a Civil NX command): capture the composited window as PNG, downscale to GUI-editable size caps, thumbnail preview and disclosure before sending to the configured endpoint only; partial: needs a multimodal model, whole window including panels",
+        "额外功能（非 Civil NX 命令）：捕获合成整窗为 PNG、按 GUI 可编辑上限缩小、缩略图预览与披露后仅发往配置端点；partial：需要多模态模型，整窗含面板",
+    ),
+    (
+        "extra (not a Civil NX command): provider preset, base URL, masked API key, model, temperature, timeout, streaming toggle, max plan steps, max feedback rounds, screenshot size caps, template parameters, resets and connection test; partial: key stored plaintext in the local settings file (no OS keychain yet)",
+        "额外功能（非 Civil NX 命令）：服务商预设、Base URL、掩码 API key、模型、温度、超时、流式开关、最大计划步数、最大反馈轮数、截图大小上限、模板参数、重置与连接测试；partial：key 明文存本机设置文件（尚无系统钥匙串）",
+    ),
+    (
+        "feedback reply carried commands instead of a revised plan; ignored",
+        "反馈回复携带的是命令而非修订计划；已忽略",
+    ),
+    (
+        "no construction stages are defined yet — create groups and stages first (create_structure_group / create_stage) or define them in the GUI",
+        "尚未定义施工阶段 — 请先创建组与阶段（create_structure_group / create_stage），或在 GUI 中定义",
+    ),
+    (
+        "Fixed-base columns, hinged roof beam, longitudinal eave beams (partial).",
+        "柱底固结、屋面梁铰接、纵向檐梁（partial）。",
+    ),
+    (
+        "Model changes are previewed for your confirmation; queries run automatically. Multi-step plans are approved first, then confirmed step by step; after each step the result digest goes back to the model, which may revise the remaining steps for your re-approval (feedback rounds in AI settings, 0 = off).",
+        "模型修改先预览、经您确认后应用；查询自动运行。多步计划先批准、再逐步确认；每步后结果摘要回传模型，模型可修订剩余步骤供您重新批准（反馈轮数在 AI 设置中，0 = 关闭）。",
+    ),
+    (
+        "Plan feedback: after each step the result digest goes back to the model, which may revise the remaining steps; revisions need your re-approval. Screenshot: the whole window is captured as PNG, downscaled to the caps above, previewed in the panel, and sent only to the configured endpoint when you press Send (needs a multimodal model).",
+        "计划反馈：每步后结果摘要回传模型，模型可修订剩余步骤，修订须经您重新批准。截图：整窗捕获为 PNG、按上述上限缩小、面板预览，仅当您点击发送时发往配置端点（需要多模态模型）。",
+    ),
+    (
+        "Single girder line with pier columns (partial: no deck width, bearings or prestress).",
+        "单梁线加墩柱（partial：无桥面宽度、支座或预应力）。",
+    ),
+    (
+        "Templates are previewed for confirmation and applied as one undo step, exactly like AI-proposed commands. Parameters persist in AI settings.",
+        "模板先预览确认、整批一步撤销，与 AI 提议命令完全相同。参数保存在 AI 设置中。",
+    ),
+    ("no revision proposed", "模型未提议修订"),
+    ("feedback round limit reached", "已达反馈轮数上限"),
+    ("stopped by user", "用户停止"),
+    ("step failed", "步骤失败"),
+    ("plan finished", "计划已完成"),
 ];

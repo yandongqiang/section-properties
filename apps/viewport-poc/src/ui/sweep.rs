@@ -121,6 +121,8 @@ fn opens_dialog(cmd: Command) -> bool {
             | Command::AddMemberLoad
             | Command::AiAssistant
             | Command::AiSettings
+            | Command::AiTemplates
+            | Command::AiScreenshot
     )
 }
 

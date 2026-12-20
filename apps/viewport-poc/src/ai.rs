@@ -1,4 +1,4 @@
-//! AI assistant (AI rounds 1–2): OpenAI-compatible chat client, typed
+//! AI assistant (AI rounds 1–3): OpenAI-compatible chat client, typed
 //! command schema and atomic application to the editable model.
 //!
 //! Round 2 adds: analysis-configuration commands (`set_analysis`,
@@ -7,9 +7,20 @@
 //! with locations), multi-step plans (the model proposes steps, the
 //! user approves the plan, then each step is preview-confirmed /
 //! auto-run exactly like a round-1 batch), and SSE streaming output
-//! with a non-streaming fallback.  Round-1 safety rules are unchanged:
-//! key local-only, preview-confirm model changes, queries auto-run,
-//! context previewable before sending.
+//! with a non-streaming fallback.  Round 3 adds: a multi-step
+//! feedback loop (after each plan step the step result digest goes
+//! back to the model, which may revise the remaining steps; a
+//! revision is re-validated strictly and re-approved by the user
+//! before anything continues), construction-stage / group creation,
+//! mesh configuration + generation, design-check configuration /
+//! run / query, viewport-screenshot input for multimodal models
+//! (PNG `image_url`, previewed before sending, size-capped), and a
+//! parametric template library (frame / continuous-beam bridge /
+//! truss / bent) exposed as AI commands and a GUI picker.
+//! Round-1 safety rules are unchanged: key local-only,
+//! preview-confirm model changes, queries auto-run, context (and
+//! screenshot) previewable before sending, data only to the
+//! user-configured endpoint.
 //!
 //! Design decisions (yan-approved plan, 2026-12-18):
 //!
@@ -38,19 +49,24 @@
 //! `structural_model::units`), so loads are scaled by 1000 on the way in
 //! and results are scaled back on the way out.
 //!
-//! Honest partials (round 2): streaming is best-effort (SSE when the
-//! provider honours `stream: true`, otherwise the whole reply arrives
-//! at once; streamed `tool_calls` fragments are accumulated but some
-//! providers only stream text — the JSON-block format always works),
-//! multi-step plans are proposed in one reply and executed step by
-//! step under user control (the model is not re-asked between steps,
-//! so a plan cannot react to intermediate results — partial),
-//! tool-calling is best-effort (a `tools` definition is sent and
-//! `tool_calls` are parsed when the provider returns them, with a
-//! no-tools retry on HTTP 400), and cancelling a non-streaming request
-//! stops the UI from waiting but cannot abort it at the provider (a
-//! streaming request is aborted by dropping the response body; the
-//! configured timeout bounds both).
+//! Honest partials (round 3): streaming and tool-calling stay
+//! best-effort (SSE / `tool_calls` when the provider honours them,
+//! otherwise the whole reply / JSON-block format); the feedback loop
+//! re-asks the model after each step, but the step digest is taken
+//! when the step finishes — an analysis job the step started may
+//! still be running, so its results can be absent from that digest
+//! (partial); screenshot input needs a multimodal model (a text-only
+//! model rejects the image and the panel says so; the screenshot is
+//! the whole composited window, panels included, not a cropped
+//! viewport render — partial); mesh configuration (`set_mesh`) is
+//! stored with the project views like the GUI dialog does, so it is
+//! preview-confirmed but not part of the undo stack (partial);
+//! template generation reuses the wizard generators (frame / truss)
+//! and bounded in-module generators (continuous-beam bridge / bent)
+//! with default sections/materials unless ids are given; cancelling
+//! a non-streaming request stops the UI from waiting but cannot
+//! abort it at the provider (a streaming request is aborted by
+//! dropping the response body; the configured timeout bounds both).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -180,6 +196,110 @@ pub struct AiPrefs {
     /// approve (1–20; round 2).  Longer plans are rejected whole.
     #[serde(default = "default_max_plan_steps")]
     pub max_plan_steps: u32,
+    /// Maximum plan-feedback rounds (round 3): after each plan step
+    /// the step digest is sent back to the model, which may revise
+    /// the remaining steps.  0 disables the feedback loop (round-2
+    /// behaviour); 1–10 caps how many revisions may be requested.
+    #[serde(default = "default_max_feedback_rounds")]
+    pub max_feedback_rounds: u32,
+    /// Screenshot attachment size cap in KiB (round 3; the PNG is
+    /// downscaled until it fits or the minimum size is reached).
+    #[serde(default = "default_screenshot_max_kb")]
+    pub screenshot_max_kb: u32,
+    /// Screenshot attachment longest-side cap in pixels (round 3).
+    #[serde(default = "default_screenshot_max_dim")]
+    pub screenshot_max_dim: u32,
+    /// Parametric-template picker parameters (round 3; GUI-editable
+    /// with reset, persisted here, validated like the AI command).
+    #[serde(default)]
+    pub templates: TemplatePrefs,
+}
+
+/// Template-picker parameters (round 3).  Lengths in metres; the
+/// same ranges as the `create_template` AI command apply and are
+/// checked before preview, so a bad value never reaches the model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TemplatePrefs {
+    pub frame_x_bays_m: Vec<f64>,
+    pub frame_storeys_m: Vec<f64>,
+    pub frame_y_bays_m: Vec<f64>,
+    pub bridge_spans_m: Vec<f64>,
+    pub bridge_pier_height_m: f64,
+    pub bridge_divisions: u32,
+    pub truss_span_m: f64,
+    pub truss_height_m: f64,
+    pub truss_panels: u32,
+    pub truss_kind: String,
+    pub bent_span_m: f64,
+    pub bent_height_m: f64,
+    pub bent_spacing_m: f64,
+    pub bent_frames: u32,
+}
+
+impl Default for TemplatePrefs {
+    fn default() -> Self {
+        Self {
+            frame_x_bays_m: vec![6.0, 6.0, 6.0],
+            frame_storeys_m: vec![4.5, 3.6, 3.6],
+            frame_y_bays_m: Vec::new(),
+            bridge_spans_m: vec![30.0, 45.0, 30.0],
+            bridge_pier_height_m: 8.0,
+            bridge_divisions: 10,
+            truss_span_m: 24.0,
+            truss_height_m: 3.0,
+            truss_panels: 8,
+            truss_kind: "pratt".into(),
+            bent_span_m: 18.0,
+            bent_height_m: 9.0,
+            bent_spacing_m: 6.0,
+            bent_frames: 5,
+        }
+    }
+}
+
+impl TemplatePrefs {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    /// Clamp nonsense from a hand-edited settings file.
+    pub fn sanitized(mut self) -> Self {
+        let d = Self::default();
+        let clean = |v: &mut Vec<f64>, fallback: &[f64], allow_empty: bool| {
+            v.retain(|x| x.is_finite() && *x > 0.0 && *x <= 1000.0);
+            v.truncate(50);
+            if v.is_empty() && !allow_empty {
+                *v = fallback.to_vec();
+            }
+        };
+        clean(&mut self.frame_x_bays_m, &d.frame_x_bays_m, false);
+        clean(&mut self.frame_storeys_m, &d.frame_storeys_m, false);
+        clean(&mut self.frame_y_bays_m, &[], true);
+        clean(&mut self.bridge_spans_m, &d.bridge_spans_m, false);
+        if !(self.bridge_pier_height_m.is_finite()
+            && (0.0..=500.0).contains(&self.bridge_pier_height_m))
+        {
+            self.bridge_pier_height_m = d.bridge_pier_height_m;
+        }
+        self.bridge_divisions = self.bridge_divisions.clamp(1, 100);
+        for (v, dv) in [
+            (&mut self.truss_span_m, d.truss_span_m),
+            (&mut self.truss_height_m, d.truss_height_m),
+            (&mut self.bent_span_m, d.bent_span_m),
+            (&mut self.bent_height_m, d.bent_height_m),
+            (&mut self.bent_spacing_m, d.bent_spacing_m),
+        ] {
+            if !(v.is_finite() && *v > 0.0 && *v <= 1000.0) {
+                *v = dv;
+            }
+        }
+        self.truss_panels = self.truss_panels.clamp(2, 200);
+        if !matches!(self.truss_kind.as_str(), "pratt" | "howe" | "warren" | "k") {
+            self.truss_kind = d.truss_kind;
+        }
+        self.bent_frames = self.bent_frames.clamp(1, 100);
+        self
+    }
 }
 
 fn default_preset() -> String {
@@ -203,6 +323,15 @@ fn default_streaming() -> bool {
 fn default_max_plan_steps() -> u32 {
     8
 }
+fn default_max_feedback_rounds() -> u32 {
+    3
+}
+fn default_screenshot_max_kb() -> u32 {
+    1024
+}
+fn default_screenshot_max_dim() -> u32 {
+    1600
+}
 
 /// Manual `Debug`: the key must never reach a log line.
 impl std::fmt::Debug for AiPrefs {
@@ -223,6 +352,10 @@ impl std::fmt::Debug for AiPrefs {
             .field("timeout_secs", &self.timeout_secs)
             .field("streaming", &self.streaming)
             .field("max_plan_steps", &self.max_plan_steps)
+            .field("max_feedback_rounds", &self.max_feedback_rounds)
+            .field("screenshot_max_kb", &self.screenshot_max_kb)
+            .field("screenshot_max_dim", &self.screenshot_max_dim)
+            .field("templates", &self.templates)
             .finish()
     }
 }
@@ -238,6 +371,10 @@ impl Default for AiPrefs {
             timeout_secs: default_timeout_secs(),
             streaming: default_streaming(),
             max_plan_steps: default_max_plan_steps(),
+            max_feedback_rounds: default_max_feedback_rounds(),
+            screenshot_max_kb: default_screenshot_max_kb(),
+            screenshot_max_dim: default_screenshot_max_dim(),
+            templates: TemplatePrefs::default(),
         }
     }
 }
@@ -255,6 +392,10 @@ impl AiPrefs {
         self.temperature = self.temperature.clamp(0.0, 2.0);
         self.timeout_secs = self.timeout_secs.clamp(5, 600);
         self.max_plan_steps = self.max_plan_steps.clamp(1, MAX_PLAN_STEPS as u32);
+        self.max_feedback_rounds = self.max_feedback_rounds.min(10);
+        self.screenshot_max_kb = self.screenshot_max_kb.clamp(64, 8192);
+        self.screenshot_max_dim = self.screenshot_max_dim.clamp(320, 4096);
+        self.templates = self.templates.sanitized();
         self.base_url = self.base_url.trim().to_string();
         self.model = self.model.trim().to_string();
         self
@@ -334,6 +475,9 @@ pub enum AiError {
     Parse(String),
     /// The user cancelled (the request itself may still complete).
     Cancelled,
+    /// The provider rejected the attached image (round 3): the model
+    /// is probably text-only.  Carries the provider detail.
+    ImageRejected(String),
 }
 
 impl AiError {
@@ -377,6 +521,10 @@ impl AiError {
                 "无法解析服务商回复：{detail}"
             ),
             AiError::Cancelled => tr("Cancelled.").to_string(),
+            AiError::ImageRejected(detail) => trf!(
+                "The provider rejected the attached screenshot — this model may not accept images (multimodal input). Remove the screenshot or pick a vision model. Provider said: {detail}",
+                "服务商拒绝了所附截图——该模型可能不支持图片（多模态）输入。请移除截图或改用支持视觉的模型。服务商回复：{detail}"
+            ),
         }
     }
 }
@@ -417,6 +565,36 @@ pub fn map_http_status(status: u16, body: &str) -> AiError {
     }
 }
 
+/// [`map_http_status`] for a request that carried an image: a 400
+/// whose body mentions images / vision is mapped to the dedicated
+/// graceful message instead of a raw HTTP error (round 3).
+pub fn map_http_status_image(status: u16, body: &str, had_image: bool) -> AiError {
+    if had_image && status == 400 {
+        let lower = body.to_ascii_lowercase();
+        if ["image", "vision", "multimodal", "image_url", "media"]
+            .iter()
+            .any(|k| lower.contains(k))
+        {
+            let detail = serde_json::from_str::<serde_json::Value>(body)
+                .ok()
+                .and_then(|v| {
+                    v.pointer("/error/message")
+                        .and_then(|m| m.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| {
+                    body.chars()
+                        .take(200)
+                        .collect::<String>()
+                        .trim()
+                        .to_string()
+                });
+            return AiError::ImageRejected(detail);
+        }
+    }
+    map_http_status(status, body)
+}
+
 fn map_ureq_error(e: ureq::Error) -> AiError {
     match e {
         ureq::Error::StatusCode(code) => map_http_status(code, ""),
@@ -428,11 +606,61 @@ fn map_ureq_error(e: ureq::Error) -> AiError {
 
 // ── Chat client ────────────────────────────────────────────────────────
 
-/// One chat message (`system` / `user` / `assistant`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// One attached image (round 3): PNG bytes as base64, sent as an
+/// OpenAI-style `image_url` data URL.  Never persisted; the panel
+/// previews the thumbnail and discloses that the image leaves this
+/// machine to the configured endpoint before sending.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatImage {
+    /// e.g. `image/png`.
+    pub media_type: String,
+    pub base64: String,
+    pub width: u32,
+    pub height: u32,
+    /// Encoded byte size (before base64).
+    pub bytes: usize,
+}
+
+impl ChatImage {
+    pub fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.media_type, self.base64)
+    }
+}
+
+/// One chat message (`system` / `user` / `assistant`), optionally
+/// with attached images (round 3, user messages only in practice).
+/// Serialises as plain `content` text when no image is attached
+/// (byte-identical to rounds 1–2), else as the OpenAI content-part
+/// array `[{type:text}, {type:image_url}]`.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChatMessage {
     pub role: String,
     pub content: String,
+    pub images: Vec<ChatImage>,
+}
+
+impl Serialize for ChatMessage {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = ser.serialize_map(Some(2))?;
+        map.serialize_entry("role", &self.role)?;
+        if self.images.is_empty() {
+            map.serialize_entry("content", &self.content)?;
+        } else {
+            let mut parts = vec![serde_json::json!({
+                "type": "text",
+                "text": self.content,
+            })];
+            for img in &self.images {
+                parts.push(serde_json::json!({
+                    "type": "image_url",
+                    "image_url": { "url": img.data_url() },
+                }));
+            }
+            map.serialize_entry("content", &parts)?;
+        }
+        map.end()
+    }
 }
 
 impl ChatMessage {
@@ -440,19 +668,32 @@ impl ChatMessage {
         Self {
             role: "system".into(),
             content: content.into(),
+            images: Vec::new(),
         }
     }
     pub fn user(content: impl Into<String>) -> Self {
         Self {
             role: "user".into(),
             content: content.into(),
+            images: Vec::new(),
+        }
+    }
+    pub fn user_with_image(content: impl Into<String>, image: ChatImage) -> Self {
+        Self {
+            role: "user".into(),
+            content: content.into(),
+            images: vec![image],
         }
     }
     pub fn assistant(content: impl Into<String>) -> Self {
         Self {
             role: "assistant".into(),
             content: content.into(),
+            images: Vec::new(),
         }
+    }
+    pub fn has_image(&self) -> bool {
+        !self.images.is_empty()
     }
 }
 
@@ -540,6 +781,7 @@ pub fn chat(
     // `tools` field outright (HTTP 400) — retry once without it, the
     // documented JSON-block format still works.
     match chat_once(prefs, messages, true) {
+        // An image rejection must not be retried as a tools problem.
         Err(AiError::Http(400, _)) => chat_once(prefs, messages, false),
         other => other,
     }
@@ -576,7 +818,8 @@ fn chat_once(
         .read_to_string()
         .map_err(map_ureq_error)?;
     if !(200..300).contains(&status) {
-        return Err(map_http_status(status, &text));
+        let had_image = messages.iter().any(|m| m.has_image());
+        return Err(map_http_status_image(status, &text, had_image));
     }
     parse_chat_response(&text)
 }
@@ -700,7 +943,8 @@ fn chat_stream_once(
             .body_mut()
             .read_to_string()
             .map_err(map_ureq_error)?;
-        return Err(map_http_status(status, &text));
+        let had_image = messages.iter().any(|m| m.has_image());
+        return Err(map_http_status_image(status, &text, had_image));
     }
     let is_sse = response
         .headers()
@@ -939,6 +1183,433 @@ fn strip_json_block(content: &str) -> String {
     content.trim().to_string()
 }
 
+// ── Screenshot input (round 3) ─────────────────────────────────────────
+//
+// No image crate is in the tree, so the PNG encoder is in-module:
+// RGB rows with per-row None/Sub/Up filter choice, zlib stream with
+// a fixed-Huffman DEFLATE compressor (greedy LZ77, 32 KiB window)
+// and a stored-block fallback when compression does not pay.  The
+// output is a standard PNG any multimodal endpoint accepts.
+
+/// Base64 (standard alphabet, padded) — in-module, no dependency.
+pub fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0] as u32,
+            *chunk.get(1).unwrap_or(&0) as u32,
+            *chunk.get(2).unwrap_or(&0) as u32,
+        ];
+        let n = (b[0] << 16) | (b[1] << 8) | b[2];
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in data {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for chunk in data.chunks(5552) {
+        for &byte in chunk {
+            a += byte as u32;
+            b += a;
+        }
+        a %= 65521;
+        b %= 65521;
+    }
+    (b << 16) | a
+}
+
+/// LSB-first bit writer for DEFLATE.
+struct BitWriter {
+    out: Vec<u8>,
+    acc: u32,
+    nbits: u32,
+}
+
+impl BitWriter {
+    fn new() -> Self {
+        Self {
+            out: Vec::new(),
+            acc: 0,
+            nbits: 0,
+        }
+    }
+    fn bits(&mut self, value: u32, count: u32) {
+        self.acc |= value << self.nbits;
+        self.nbits += count;
+        while self.nbits >= 8 {
+            self.out.push(self.acc as u8);
+            self.acc >>= 8;
+            self.nbits -= 8;
+        }
+    }
+    /// Huffman codes are written most-significant bit first.
+    fn code(&mut self, code: u32, count: u32) {
+        let reversed = code.reverse_bits() >> (32 - count);
+        self.bits(reversed, count);
+    }
+    fn finish(mut self) -> Vec<u8> {
+        if self.nbits > 0 {
+            self.out.push(self.acc as u8);
+        }
+        self.out
+    }
+}
+
+/// Canonical Huffman codes for the given code lengths.
+fn canonical_codes(lengths: &[u32]) -> Vec<u32> {
+    let max = *lengths.iter().max().unwrap_or(&0);
+    let mut bl_count = vec![0u32; (max + 1) as usize];
+    for &l in lengths {
+        if l > 0 {
+            bl_count[l as usize] += 1;
+        }
+    }
+    let mut next = vec![0u32; (max + 1) as usize];
+    let mut code = 0u32;
+    for bits in 1..=max {
+        code = (code + bl_count[(bits - 1) as usize]) << 1;
+        next[bits as usize] = code;
+    }
+    lengths
+        .iter()
+        .map(|&l| {
+            if l == 0 {
+                0
+            } else {
+                let c = next[l as usize];
+                next[l as usize] += 1;
+                c
+            }
+        })
+        .collect()
+}
+
+const LENGTH_BASE: [usize; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258,
+];
+const LENGTH_EXTRA: [u32; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+const DIST_BASE: [usize; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+const DIST_EXTRA: [u32; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+    13,
+];
+
+/// Fixed-Huffman DEFLATE stream (one block) for `data`.
+fn deflate_fixed(data: &[u8]) -> Vec<u8> {
+    let mut lit_lengths = [0u32; 288];
+    for (i, l) in lit_lengths.iter_mut().enumerate() {
+        *l = match i {
+            0..=143 => 8,
+            144..=255 => 9,
+            256..=279 => 7,
+            _ => 8,
+        };
+    }
+    let lit_codes = canonical_codes(&lit_lengths);
+    let dist_lengths = [5u32; 30];
+    let dist_codes = canonical_codes(&dist_lengths);
+    let mut w = BitWriter::new();
+    w.bits(1, 1); // BFINAL
+    w.bits(0b01, 2); // BTYPE = fixed Huffman
+    // Greedy LZ77 with hash chains over 3-byte sequences.
+    const HASH_BITS: u32 = 15;
+    let hash = |d: &[u8], i: usize| -> usize {
+        let v = (d[i] as u32) << 16 | (d[i + 1] as u32) << 8 | d[i + 2] as u32;
+        ((v.wrapping_mul(0x9E37_79B1)) >> (32 - HASH_BITS)) as usize
+    };
+    let mut head = vec![usize::MAX; 1 << HASH_BITS];
+    let mut prev = vec![usize::MAX; data.len()];
+    let mut i = 0usize;
+    while i < data.len() {
+        let (mut best_len, mut best_dist) = (0usize, 0usize);
+        if i + 3 <= data.len() {
+            let h = hash(data, i);
+            let mut cand = head[h];
+            let mut chain = 0;
+            while cand != usize::MAX && i - cand <= 32768 && chain < 64 {
+                let max_len = (data.len() - i).min(258);
+                let mut len = 0;
+                while len < max_len && data[cand + len] == data[i + len] {
+                    len += 1;
+                }
+                if len >= 3 && len > best_len {
+                    best_len = len;
+                    best_dist = i - cand;
+                    if len >= 258 {
+                        break;
+                    }
+                }
+                cand = prev[cand];
+                chain += 1;
+            }
+            prev[i] = head[h];
+            head[h] = i;
+        }
+        if best_len >= 3 {
+            let sym = LENGTH_BASE
+                .iter()
+                .rposition(|&b| b <= best_len)
+                .unwrap_or(0);
+            let code = 257 + sym;
+            w.code(lit_codes[code], lit_lengths[code]);
+            if LENGTH_EXTRA[sym] > 0 {
+                w.bits((best_len - LENGTH_BASE[sym]) as u32, LENGTH_EXTRA[sym]);
+            }
+            let dsym = DIST_BASE.iter().rposition(|&b| b <= best_dist).unwrap_or(0);
+            w.code(dist_codes[dsym], dist_lengths[dsym]);
+            if DIST_EXTRA[dsym] > 0 {
+                w.bits((best_dist - DIST_BASE[dsym]) as u32, DIST_EXTRA[dsym]);
+            }
+            // Index the covered positions too (bounded work).
+            let end = (i + best_len).min(data.len().saturating_sub(2));
+            let mut j = i + 1;
+            while j < end {
+                let h = hash(data, j);
+                prev[j] = head[h];
+                head[h] = j;
+                j += 1;
+            }
+            i += best_len;
+        } else {
+            let b = data[i] as usize;
+            w.code(lit_codes[b], lit_lengths[b]);
+            i += 1;
+        }
+    }
+    w.code(lit_codes[256], lit_lengths[256]); // end of block
+    w.finish()
+}
+
+/// Stored (uncompressed) DEFLATE blocks — the fallback.
+fn deflate_stored(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + data.len() / 65535 * 5 + 5);
+    let mut chunks = data.chunks(65535).peekable();
+    if data.is_empty() {
+        out.extend_from_slice(&[1, 0, 0, 0xFF, 0xFF]);
+        return out;
+    }
+    while let Some(chunk) = chunks.next() {
+        out.push(if chunks.peek().is_none() { 1 } else { 0 });
+        let len = chunk.len() as u16;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(chunk);
+    }
+    out
+}
+
+/// zlib stream (header + DEFLATE + Adler-32) for PNG IDAT.
+fn zlib_compress(data: &[u8]) -> Vec<u8> {
+    let compressed = deflate_fixed(data);
+    let stored_len = data.len() + data.len() / 65535 * 5 + 5;
+    let body = if compressed.len() < stored_len {
+        compressed
+    } else {
+        deflate_stored(data)
+    };
+    let mut out = Vec::with_capacity(body.len() + 6);
+    out.extend_from_slice(&[0x78, 0x9C]);
+    out.extend_from_slice(&body);
+    out.extend_from_slice(&adler32(data).to_be_bytes());
+    out
+}
+
+/// Encode RGBA pixels (`width*height*4`, top row first, alpha
+/// dropped — the captured window is opaque) as a PNG.
+pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    let (w, h) = (width as usize, height as usize);
+    // Filtered scanlines: per row pick None/Sub/Up by the sum of
+    // absolute signed filtered bytes (a cheap, effective heuristic
+    // for UI screenshots).
+    let mut raw = Vec::with_capacity(h * (1 + w * 3));
+    let mut prev_row = vec![0u8; w * 3];
+    for y in 0..h {
+        let mut row = vec![0u8; w * 3];
+        for x in 0..w {
+            let src = (y * w + x) * 4;
+            if src + 2 < rgba.len() {
+                row[x * 3] = rgba[src];
+                row[x * 3 + 1] = rgba[src + 1];
+                row[x * 3 + 2] = rgba[src + 2];
+            }
+        }
+        let score =
+            |bytes: &[u8]| -> u64 { bytes.iter().map(|&b| (b as i8).unsigned_abs() as u64).sum() };
+        let sub: Vec<u8> = row
+            .iter()
+            .enumerate()
+            .map(|(i, &b)| b.wrapping_sub(if i >= 3 { row[i - 3] } else { 0 }))
+            .collect();
+        let up: Vec<u8> = row
+            .iter()
+            .zip(&prev_row)
+            .map(|(&b, &p)| b.wrapping_sub(p))
+            .collect();
+        let (filter, bytes) = [(0u8, &row), (1, &sub), (2, &up)]
+            .into_iter()
+            .min_by_key(|(_, b)| score(b))
+            .unwrap();
+        raw.push(filter);
+        raw.extend_from_slice(bytes);
+        prev_row = row;
+    }
+    let mut png = Vec::new();
+    png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    let chunk = |png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]| {
+        png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        png.extend_from_slice(kind);
+        png.extend_from_slice(data);
+        let mut crc_data = Vec::with_capacity(4 + data.len());
+        crc_data.extend_from_slice(kind);
+        crc_data.extend_from_slice(data);
+        png.extend_from_slice(&crc32(&crc_data).to_be_bytes());
+    };
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit RGB
+    chunk(&mut png, b"IHDR", &ihdr);
+    chunk(&mut png, b"IDAT", &zlib_compress(&raw));
+    chunk(&mut png, b"IEND", &[]);
+    png
+}
+
+/// Box-average downscale of RGBA pixels to at most `max_dim` on the
+/// longest side (no-op when already small enough).  Returns
+/// `(width, height, pixels)`.
+pub fn downscale_rgba(width: u32, height: u32, rgba: &[u8], max_dim: u32) -> (u32, u32, Vec<u8>) {
+    let longest = width.max(height);
+    if longest <= max_dim || longest == 0 {
+        return (width, height, rgba.to_vec());
+    }
+    let scale = max_dim as f64 / longest as f64;
+    let nw = ((width as f64 * scale).round() as u32).max(1);
+    let nh = ((height as f64 * scale).round() as u32).max(1);
+    let mut out = vec![0u8; (nw * nh * 4) as usize];
+    for y in 0..nh {
+        let y0 = (y as f64 / scale) as u32;
+        let y1 = (((y + 1) as f64 / scale).ceil() as u32)
+            .min(height)
+            .max(y0 + 1);
+        for x in 0..nw {
+            let x0 = (x as f64 / scale) as u32;
+            let x1 = (((x + 1) as f64 / scale).ceil() as u32)
+                .min(width)
+                .max(x0 + 1);
+            let mut sum = [0u64; 4];
+            let mut count = 0u64;
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let src = ((sy * width + sx) * 4) as usize;
+                    if src + 3 < rgba.len() {
+                        for c in 0..4 {
+                            sum[c] += rgba[src + c] as u64;
+                        }
+                        count += 1;
+                    }
+                }
+            }
+            let dst = ((y * nw + x) * 4) as usize;
+            if count > 0 {
+                for c in 0..4 {
+                    out[dst + c] = (sum[c] / count) as u8;
+                }
+            }
+        }
+    }
+    (nw, nh, out)
+}
+
+/// A screenshot prepared for attachment: PNG within the size cap,
+/// plus the downscaled RGBA for the panel thumbnail.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedScreenshot {
+    pub image: ChatImage,
+    pub thumb_width: u32,
+    pub thumb_height: u32,
+    pub thumb_rgba: Vec<u8>,
+}
+
+/// Downscale + PNG-encode a captured window so it fits
+/// `max_dim` / `max_kb` (both GUI-editable, round 3).  Shrinks by
+/// 25% steps until the cap fits; errors (naming both sizes) when
+/// even the minimum legible size exceeds the cap.
+pub fn prepare_screenshot(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    max_dim: u32,
+    max_kb: u32,
+) -> Result<PreparedScreenshot, String> {
+    if width == 0 || height == 0 || rgba.len() < (width * height * 4) as usize {
+        return Err(tr("screenshot capture was empty").to_string());
+    }
+    let cap = (max_kb as usize).saturating_mul(1024);
+    let mut dim = max_dim.clamp(160, 8192);
+    loop {
+        let (w, h, px) = downscale_rgba(width, height, rgba, dim);
+        let png = encode_png_rgba(w, h, &px);
+        if png.len() <= cap {
+            return Ok(PreparedScreenshot {
+                image: ChatImage {
+                    media_type: "image/png".into(),
+                    base64: base64_encode(&png),
+                    width: w,
+                    height: h,
+                    bytes: png.len(),
+                },
+                thumb_width: w,
+                thumb_height: h,
+                thumb_rgba: px,
+            });
+        }
+        if dim <= 160 {
+            return Err(trf!(
+                "screenshot at {} px is still {} KiB, over your {} KiB cap — raise the cap in AI settings",
+                "截图即使缩到 {} px 仍有 {} KiB，超过您设置的 {} KiB 上限——请在 AI 设置中调高上限",
+                dim,
+                png.len().div_ceil(1024),
+                max_kb
+            ));
+        }
+        dim = (dim * 3 / 4).max(160);
+    }
+}
+
 // ── Command schema v1 ──────────────────────────────────────────────────
 
 /// A node reference: an existing node id, or a `ref` name given to a
@@ -974,7 +1645,35 @@ pub struct ComboTermIn {
     pub constant: bool,
 }
 
-/// One typed AI command (schema v1).  Unknown fields are rejected by
+/// One element-group activation at the AI boundary (round 3):
+/// structure-group name plus concrete age in days (default 7).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StageActivationIn {
+    pub group: String,
+    #[serde(default)]
+    pub age_days: Option<f64>,
+}
+
+/// Design-check kinds the AI may configure / run / query (round 3).
+pub const DESIGN_KINDS: [&str; 10] = [
+    "steel",
+    "concrete",
+    "steel_intl",
+    "timber",
+    "seismic",
+    "composite",
+    "building",
+    "bridge",
+    "connections",
+    "psc",
+];
+
+/// Template kinds (round 3).
+pub const TEMPLATE_KINDS: [&str; 4] = ["frame", "continuous_bridge", "truss", "bent"];
+
+/// One typed AI command (schema v1, extended in rounds 2–3).
+/// Unknown fields are rejected by
 /// [`parse_batch_value`] before deserialisation, so a hallucinated
 /// field can never be silently ignored.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -1262,6 +1961,186 @@ pub enum AiCommand {
         #[serde(default)]
         on_error: Option<String>,
     },
+    /// Create a structure group (round 3; construction stages
+    /// activate groups by name).  Elements by id or batch `ref`.
+    CreateStructureGroup {
+        name: String,
+        elements: Vec<ElemRef>,
+    },
+    /// Create a boundary group (round 3): nodes by id or `ref`.
+    CreateBoundaryGroup {
+        name: String,
+        nodes: Vec<NodeRef>,
+    },
+    /// Create a load group (round 3) from load-case ids.
+    CreateLoadGroup {
+        name: String,
+        case_ids: Vec<u32>,
+    },
+    /// Create a construction stage (round 3; previously GUI-only).
+    /// Groups are referenced by name and must already exist (create
+    /// them earlier in the batch); the whole construction data is
+    /// validated before anything applies.
+    CreateStage {
+        name: String,
+        duration_days: f64,
+        #[serde(default)]
+        elements_on: Vec<StageActivationIn>,
+        #[serde(default)]
+        elements_off: Vec<String>,
+        #[serde(default)]
+        boundaries_on: Vec<String>,
+        #[serde(default)]
+        boundaries_off: Vec<String>,
+        #[serde(default)]
+        loads_on: Vec<String>,
+        #[serde(default)]
+        loads_off: Vec<String>,
+        #[serde(default)]
+        extra_steps_days: Vec<f64>,
+    },
+    /// Delete a construction stage by exact name (round 3).
+    DeleteStage {
+        name: String,
+    },
+    /// Configure free-mesh / adaptive settings (round 3).  Stored
+    /// with the project views exactly like the Auto-Mesh dialog
+    /// (preview-confirmed; not in the undo stack — partial).
+    /// Omitted fields keep the current values; the batch preview
+    /// shows the resulting settings.  `reset` restores defaults
+    /// first.
+    SetMesh {
+        #[serde(default)]
+        target_size_m: Option<f64>,
+        #[serde(default)]
+        min_angle_deg: Option<f64>,
+        #[serde(default)]
+        max_nodes: Option<u32>,
+        #[serde(default)]
+        smooth_iterations: Option<u32>,
+        #[serde(default)]
+        adaptive_fraction: Option<f64>,
+        #[serde(default)]
+        reset: Option<bool>,
+    },
+    /// Generate a mesh (round 3): `area` = structured quad/triangle
+    /// mesh between 4 corner nodes; `free` = free triangular mesh
+    /// of a planar polygon (working plane `xy`/`xz`/`yz` at
+    /// `offset_m`); `box` = structured hex mesh of a box volume.
+    /// Fields irrelevant to the kind are rejected.  Generation runs
+    /// on the batch clone, so the preview counts are the real
+    /// outcome and the whole batch stays atomic / one undo step.
+    GenerateMesh {
+        kind: String,
+        #[serde(default)]
+        corners: Option<Vec<NodeRef>>,
+        #[serde(default)]
+        nx: Option<u32>,
+        #[serde(default)]
+        ny: Option<u32>,
+        #[serde(default)]
+        polygon: Option<Vec<[f64; 2]>>,
+        #[serde(default)]
+        holes: Option<Vec<Vec<[f64; 2]>>>,
+        #[serde(default)]
+        plane: Option<String>,
+        #[serde(default)]
+        offset_m: Option<f64>,
+        #[serde(default)]
+        target_size_m: Option<f64>,
+        #[serde(default)]
+        min_angle_deg: Option<f64>,
+        #[serde(default)]
+        max_nodes: Option<u32>,
+        #[serde(default)]
+        origin: Option<[f64; 3]>,
+        #[serde(default)]
+        size_m: Option<[f64; 3]>,
+        #[serde(default)]
+        divisions: Option<[u32; 3]>,
+        #[serde(default)]
+        thickness_m: Option<f64>,
+        #[serde(default)]
+        triangles: Option<bool>,
+        #[serde(default)]
+        material_id: Option<u32>,
+    },
+    /// Configure a design check (round 3): combination selection
+    /// per role and coefficient overrides by key (the same keys as
+    /// the GUI coefficient grid; unknown keys are rejected, never
+    /// ignored).  `reset_coefficients` restores code defaults
+    /// first.  The design data is validated before applying.
+    SetDesign {
+        kind: String,
+        #[serde(default)]
+        combos_uls: Option<Vec<u32>>,
+        #[serde(default)]
+        combos_sls: Option<Vec<u32>>,
+        #[serde(default)]
+        combos_quasi: Option<Vec<u32>>,
+        #[serde(default)]
+        coefficients: Option<std::collections::BTreeMap<String, f64>>,
+        #[serde(default)]
+        reset_coefficients: Option<bool>,
+    },
+    /// Run a design check (round 3, auto-run like `run_analysis`):
+    /// starts the same background job as the design dialog.
+    RunDesign {
+        kind: String,
+    },
+    /// Query design results (round 3, auto-run): ratios for one
+    /// check kind (or all), highest first, NG marked.
+    QueryDesign {
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        ids: Option<Vec<u32>>,
+        #[serde(default)]
+        top_n: Option<usize>,
+    },
+    /// Instantiate a parametric template (round 3): `frame`
+    /// （框架）, `continuous_bridge` （连续梁桥）, `truss` （桁架） or
+    /// `bent` （排架）.  Fields irrelevant to the template are
+    /// rejected; parameters are range-validated; preview-confirm,
+    /// one undo step.  `replace` clears existing geometry first
+    /// (the preview says so in plain words).
+    CreateTemplate {
+        template: String,
+        #[serde(default)]
+        origin: Option<[f64; 3]>,
+        #[serde(default)]
+        replace: Option<bool>,
+        #[serde(default)]
+        section_id: Option<u32>,
+        #[serde(default)]
+        material_id: Option<u32>,
+        #[serde(default)]
+        x_bays_m: Option<Vec<f64>>,
+        #[serde(default)]
+        storeys_m: Option<Vec<f64>>,
+        #[serde(default)]
+        y_bays_m: Option<Vec<f64>>,
+        #[serde(default)]
+        spans_m: Option<Vec<f64>>,
+        #[serde(default)]
+        pier_height_m: Option<f64>,
+        #[serde(default)]
+        divisions_per_span: Option<u32>,
+        #[serde(default)]
+        span_m: Option<f64>,
+        #[serde(default)]
+        height_m: Option<f64>,
+        #[serde(default)]
+        panels: Option<u32>,
+        #[serde(default)]
+        truss_kind: Option<String>,
+        #[serde(default)]
+        spacing_m: Option<f64>,
+        #[serde(default)]
+        frames: Option<u32>,
+        #[serde(default)]
+        base: Option<String>,
+    },
     RunAnalysis {
         /// `static` (default, full main analysis) / `nonlinear`
         /// (material/contact nonlinear job).  Construction stages run
@@ -1288,6 +2167,8 @@ impl AiCommand {
             AiCommand::RunAnalysis { .. }
                 | AiCommand::QueryResults { .. }
                 | AiCommand::ModelSummary {}
+                | AiCommand::RunDesign { .. }
+                | AiCommand::QueryDesign { .. }
         )
     }
     pub fn op_name(&self) -> &'static str {
@@ -1314,6 +2195,17 @@ impl AiCommand {
             AiCommand::SetStoreyHeight { .. } => "set_storey_height",
             AiCommand::CopyStoreys { .. } => "copy_storeys",
             AiCommand::ImportTable { .. } => "import_table",
+            AiCommand::CreateStructureGroup { .. } => "create_structure_group",
+            AiCommand::CreateBoundaryGroup { .. } => "create_boundary_group",
+            AiCommand::CreateLoadGroup { .. } => "create_load_group",
+            AiCommand::CreateStage { .. } => "create_stage",
+            AiCommand::DeleteStage { .. } => "delete_stage",
+            AiCommand::SetMesh { .. } => "set_mesh",
+            AiCommand::GenerateMesh { .. } => "generate_mesh",
+            AiCommand::SetDesign { .. } => "set_design",
+            AiCommand::RunDesign { .. } => "run_design",
+            AiCommand::QueryDesign { .. } => "query_design",
+            AiCommand::CreateTemplate { .. } => "create_template",
             AiCommand::RunAnalysis { .. } => "run_analysis",
             AiCommand::QueryResults { .. } => "query_results",
             AiCommand::ModelSummary {} => "model_summary",
@@ -1334,11 +2226,11 @@ impl AiPlanStep {
     }
 }
 
-/// A multi-step plan proposed in one reply (round 2).  The user
-/// approves the plan first; each step then goes through the same
-/// preview-confirm / auto-query path as a round-1 batch.  The model
-/// is not re-asked between steps (partial: no reaction to
-/// intermediate results).
+/// A multi-step plan proposed in one reply (round 2; feedback loop
+/// round 3).  The user approves the plan first; each step then goes
+/// through the same preview-confirm / auto-query path as a round-1
+/// batch, and after each step the model may revise the remaining
+/// steps (re-validated + re-approved; see [`FeedbackState`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AiPlan {
     pub title: String,
@@ -1444,6 +2336,83 @@ fn allowed_fields(op: &str) -> Option<&'static [&'static str]> {
         "set_storey_height" => &["op", "storey_id", "name", "height_m", "mode"],
         "copy_storeys" => &["op", "storey_id", "name", "heights_m"],
         "import_table" => &["op", "template", "text", "unit_scale", "on_error"],
+        "create_structure_group" => &["op", "name", "elements"],
+        "create_boundary_group" => &["op", "name", "nodes"],
+        "create_load_group" => &["op", "name", "case_ids"],
+        "create_stage" => &[
+            "op",
+            "name",
+            "duration_days",
+            "elements_on",
+            "elements_off",
+            "boundaries_on",
+            "boundaries_off",
+            "loads_on",
+            "loads_off",
+            "extra_steps_days",
+        ],
+        "delete_stage" => &["op", "name"],
+        "set_mesh" => &[
+            "op",
+            "target_size_m",
+            "min_angle_deg",
+            "max_nodes",
+            "smooth_iterations",
+            "adaptive_fraction",
+            "reset",
+        ],
+        "generate_mesh" => &[
+            "op",
+            "kind",
+            "corners",
+            "nx",
+            "ny",
+            "polygon",
+            "holes",
+            "plane",
+            "offset_m",
+            "target_size_m",
+            "min_angle_deg",
+            "max_nodes",
+            "origin",
+            "size_m",
+            "divisions",
+            "thickness_m",
+            "triangles",
+            "material_id",
+        ],
+        "set_design" => &[
+            "op",
+            "kind",
+            "combos_uls",
+            "combos_sls",
+            "combos_quasi",
+            "coefficients",
+            "reset_coefficients",
+        ],
+        "run_design" => &["op", "kind"],
+        "query_design" => &["op", "kind", "ids", "top_n"],
+        "create_template" => &[
+            "op",
+            "template",
+            "origin",
+            "replace",
+            "section_id",
+            "material_id",
+            "x_bays_m",
+            "storeys_m",
+            "y_bays_m",
+            "spans_m",
+            "pier_height_m",
+            "divisions_per_span",
+            "span_m",
+            "height_m",
+            "panels",
+            "truss_kind",
+            "spacing_m",
+            "frames",
+            "base",
+        ],
         "run_analysis" => &["op", "kind"],
         "query_results" => &["op", "kind", "ids", "top_n"],
         "model_summary" => &["op"],
@@ -1980,6 +2949,84 @@ fn validate_command_shape(cmd: &AiCommand) -> Result<(), String> {
                 )),
             }
         }
+        AiCommand::CreateStructureGroup { name, elements } => {
+            check_group_name(name)?;
+            check_id_list(elements.len())
+        }
+        AiCommand::CreateBoundaryGroup { name, nodes } => {
+            check_group_name(name)?;
+            check_id_list(nodes.len())
+        }
+        AiCommand::CreateLoadGroup { name, case_ids } => {
+            check_group_name(name)?;
+            check_id_list(case_ids.len())
+        }
+        AiCommand::CreateStage {
+            name,
+            duration_days,
+            elements_on,
+            elements_off,
+            boundaries_on,
+            boundaries_off,
+            loads_on,
+            loads_off,
+            extra_steps_days,
+        } => {
+            check_group_name(name)?;
+            if !(duration_days.is_finite() && (0.0..=36500.0).contains(duration_days)) {
+                return Err(tr("duration_days must be within 0–36500").to_string());
+            }
+            for a in elements_on {
+                check_group_name(&a.group)?;
+                if let Some(age) = a.age_days
+                    && !(age.is_finite() && age > 0.0 && age <= 36500.0)
+                {
+                    return Err(tr("age_days must be within (0, 36500]").to_string());
+                }
+            }
+            for list in [
+                elements_off,
+                boundaries_on,
+                boundaries_off,
+                loads_on,
+                loads_off,
+            ] {
+                if list.len() > 200 {
+                    return Err(tr("stage group lists are capped at 200 entries").to_string());
+                }
+                for n in list {
+                    check_group_name(n)?;
+                }
+            }
+            if extra_steps_days.len() > 200
+                || extra_steps_days
+                    .iter()
+                    .any(|t| !(t.is_finite() && *t > 0.0 && *t <= *duration_days))
+            {
+                return Err(tr("extra_steps_days must lie within (0, duration_days]").to_string());
+            }
+            Ok(())
+        }
+        AiCommand::DeleteStage { name } => check_group_name(name),
+        AiCommand::SetMesh { .. } => validate_set_mesh(cmd),
+        AiCommand::GenerateMesh { .. } => validate_generate_mesh(cmd),
+        AiCommand::SetDesign { .. } => validate_set_design(cmd),
+        AiCommand::RunDesign { kind } => check_design_kind(kind),
+        AiCommand::QueryDesign { kind, ids, top_n } => {
+            if let Some(k) = kind {
+                check_design_kind(k)?;
+            }
+            if let Some(ids) = ids {
+                check_id_list(ids.len())?;
+            }
+            if let Some(n) = top_n
+                && (*n == 0 || *n > 200)
+            {
+                return Err(tr("top_n must be within 1–200").to_string());
+            }
+            Ok(())
+        }
+        AiCommand::CreateTemplate { .. } => validate_create_template(cmd),
         AiCommand::RunAnalysis { kind } => match kind.as_deref() {
             None | Some("static") | Some("nonlinear") => Ok(()),
             Some(other) => Err(trf!(
@@ -1989,6 +3036,471 @@ fn validate_command_shape(cmd: &AiCommand) -> Result<(), String> {
         },
         AiCommand::ModelSummary {} => Ok(()),
     }
+}
+
+fn check_group_name(name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(tr("group / stage name must be 1–100 characters").to_string());
+    }
+    Ok(())
+}
+
+fn check_design_kind(kind: &str) -> Result<(), String> {
+    if DESIGN_KINDS.contains(&kind) {
+        Ok(())
+    } else {
+        Err(trf!(
+            "unknown design kind \"{kind}\" (steel/concrete/steel_intl/timber/seismic/composite/building/bridge/connections/psc)",
+            "未知设计类型“{kind}”（steel/concrete/steel_intl/timber/seismic/composite/building/bridge/connections/psc）"
+        ))
+    }
+}
+
+fn check_mesh_values(
+    target_size_m: Option<f64>,
+    min_angle_deg: Option<f64>,
+    max_nodes: Option<u32>,
+) -> Result<(), String> {
+    if let Some(v) = target_size_m
+        && !(v.is_finite() && v > 0.0 && v <= 1000.0)
+    {
+        return Err(tr("target_size_m must be within (0, 1000]").to_string());
+    }
+    if let Some(v) = min_angle_deg
+        && !(v.is_finite() && (0.0..=35.0).contains(&v))
+    {
+        return Err(tr("min_angle_deg must be within 0–35").to_string());
+    }
+    if let Some(n) = max_nodes
+        && !(10..=500_000).contains(&n)
+    {
+        return Err(tr("max_nodes must be within 10–500000").to_string());
+    }
+    Ok(())
+}
+
+fn validate_set_mesh(cmd: &AiCommand) -> Result<(), String> {
+    let AiCommand::SetMesh {
+        target_size_m,
+        min_angle_deg,
+        max_nodes,
+        smooth_iterations,
+        adaptive_fraction,
+        reset,
+    } = cmd
+    else {
+        unreachable!()
+    };
+    if target_size_m.is_none()
+        && min_angle_deg.is_none()
+        && max_nodes.is_none()
+        && smooth_iterations.is_none()
+        && adaptive_fraction.is_none()
+        && *reset != Some(true)
+    {
+        return Err(tr("set_mesh needs at least one setting (or reset)").to_string());
+    }
+    check_mesh_values(*target_size_m, *min_angle_deg, *max_nodes)?;
+    if let Some(n) = smooth_iterations
+        && *n > 200
+    {
+        return Err(tr("smooth_iterations must be within 0–200").to_string());
+    }
+    if let Some(v) = adaptive_fraction
+        && !(v.is_finite() && (0.0..=1.0).contains(v))
+    {
+        return Err(tr("adaptive_fraction must be within 0–1").to_string());
+    }
+    Ok(())
+}
+
+fn validate_generate_mesh(cmd: &AiCommand) -> Result<(), String> {
+    let AiCommand::GenerateMesh {
+        kind,
+        corners,
+        nx,
+        ny,
+        polygon,
+        holes,
+        plane,
+        offset_m,
+        target_size_m,
+        min_angle_deg,
+        max_nodes,
+        origin,
+        size_m,
+        divisions,
+        thickness_m,
+        triangles,
+        material_id: _,
+    } = cmd
+    else {
+        unreachable!()
+    };
+    let relevant: &[&str] = match kind.as_str() {
+        "area" => &["corners", "nx", "ny", "thickness_m", "triangles"],
+        "free" => &[
+            "polygon",
+            "holes",
+            "plane",
+            "offset_m",
+            "target_size_m",
+            "min_angle_deg",
+            "max_nodes",
+            "thickness_m",
+        ],
+        "box" => &["origin", "size_m", "divisions"],
+        other => {
+            return Err(trf!(
+                "unknown generate_mesh kind \"{other}\" (area/free/box)",
+                "未知 generate_mesh 类型“{other}”（area/free/box）"
+            ));
+        }
+    };
+    let present: [(&str, bool); 15] = [
+        ("corners", corners.is_some()),
+        ("nx", nx.is_some()),
+        ("ny", ny.is_some()),
+        ("polygon", polygon.is_some()),
+        ("holes", holes.is_some()),
+        ("plane", plane.is_some()),
+        ("offset_m", offset_m.is_some()),
+        ("target_size_m", target_size_m.is_some()),
+        ("min_angle_deg", min_angle_deg.is_some()),
+        ("max_nodes", max_nodes.is_some()),
+        ("origin", origin.is_some()),
+        ("size_m", size_m.is_some()),
+        ("divisions", divisions.is_some()),
+        ("thickness_m", thickness_m.is_some()),
+        ("triangles", triangles.is_some()),
+    ];
+    for (field, is_present) in present {
+        if is_present && !relevant.contains(&field) {
+            return Err(trf!(
+                "field \"{field}\" does not apply to generate_mesh kind \"{kind}\"",
+                "字段“{field}”不适用于 generate_mesh 类型“{kind}”"
+            ));
+        }
+    }
+    if let Some(t) = thickness_m
+        && !(t.is_finite() && *t > 0.0 && *t <= 10.0)
+    {
+        return Err(tr("thickness_m must be within (0, 10]").to_string());
+    }
+    match kind.as_str() {
+        "area" => {
+            let corners = corners.as_ref().ok_or_else(|| {
+                tr("generate_mesh area needs corners [4 node ids/refs]").to_string()
+            })?;
+            if corners.len() != 4 {
+                return Err(tr("generate_mesh area needs exactly 4 corners").to_string());
+            }
+            for (v, n) in [(nx, "nx"), (ny, "ny")] {
+                if let Some(v) = v
+                    && !(1..=500).contains(v)
+                {
+                    return Err(trf!("{n} must be within 1–500", "{n} 必须在 1–500 内"));
+                }
+            }
+            let cells = nx.unwrap_or(4) as u64 * ny.unwrap_or(4) as u64;
+            if cells > 100_000 {
+                return Err(tr("generate_mesh area is capped at 100000 cells").to_string());
+            }
+        }
+        "free" => {
+            let polygon = polygon
+                .as_ref()
+                .ok_or_else(|| tr("generate_mesh free needs polygon [[x,y],…]").to_string())?;
+            let check_ring = |ring: &[[f64; 2]]| -> Result<(), String> {
+                if !(3..=1000).contains(&ring.len()) {
+                    return Err(tr("mesh polygon rings need 3–1000 points").to_string());
+                }
+                for pt in ring {
+                    finite(pt[0], "polygon x", MAX_COORD)?;
+                    finite(pt[1], "polygon y", MAX_COORD)?;
+                }
+                Ok(())
+            };
+            check_ring(polygon)?;
+            if let Some(holes) = holes {
+                if holes.len() > 50 {
+                    return Err(tr("generate_mesh free is capped at 50 holes").to_string());
+                }
+                for hole in holes {
+                    check_ring(hole)?;
+                }
+            }
+            match plane.as_deref() {
+                None | Some("xy") | Some("xz") | Some("yz") => {}
+                Some(other) => {
+                    return Err(trf!(
+                        "unknown mesh plane \"{other}\" (xy/xz/yz)",
+                        "未知网格平面“{other}”（xy/xz/yz）"
+                    ));
+                }
+            }
+            if let Some(o) = offset_m {
+                finite(*o, "offset_m", MAX_COORD)?;
+            }
+            check_mesh_values(*target_size_m, *min_angle_deg, *max_nodes)?;
+        }
+        _ => {
+            // box
+            let size = size_m
+                .ok_or_else(|| tr("generate_mesh box needs size_m [dx,dy,dz]").to_string())?;
+            if size
+                .iter()
+                .any(|v| !(v.is_finite() && *v > 0.0 && *v <= 1000.0))
+            {
+                return Err(tr("size_m entries must be within (0, 1000]").to_string());
+            }
+            if let Some(o) = origin {
+                for v in o {
+                    finite(*v, "origin", MAX_COORD)?;
+                }
+            }
+            let div = divisions.unwrap_or([2, 2, 2]);
+            if div.iter().any(|d| !(1..=200).contains(d)) {
+                return Err(tr("divisions entries must be within 1–200").to_string());
+            }
+            if div.iter().map(|d| *d as u64).product::<u64>() > 100_000 {
+                return Err(tr("generate_mesh box is capped at 100000 solids").to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_set_design(cmd: &AiCommand) -> Result<(), String> {
+    let AiCommand::SetDesign {
+        kind,
+        combos_uls,
+        combos_sls,
+        combos_quasi,
+        coefficients,
+        reset_coefficients,
+    } = cmd
+    else {
+        unreachable!()
+    };
+    check_design_kind(kind)?;
+    // Combination roles per kind (mirrors the design dialogs).
+    let sls_ok = matches!(kind.as_str(), "steel" | "steel_intl" | "timber");
+    let quasi_ok = matches!(kind.as_str(), "concrete" | "building");
+    if combos_sls.is_some() && !sls_ok {
+        return Err(trf!(
+            "combos_sls does not apply to design kind \"{kind}\"",
+            "combos_sls 不适用于设计类型“{kind}”"
+        ));
+    }
+    if combos_quasi.is_some() && !quasi_ok {
+        return Err(trf!(
+            "combos_quasi does not apply to design kind \"{kind}\"",
+            "combos_quasi 不适用于设计类型“{kind}”"
+        ));
+    }
+    for list in [combos_uls, combos_sls, combos_quasi].into_iter().flatten() {
+        if list.len() > MAX_IDS {
+            return Err(tr("combination id list too long").to_string());
+        }
+    }
+    if let Some(coeffs) = coefficients {
+        if coeffs.is_empty() || coeffs.len() > 100 {
+            return Err(tr("coefficients must list 1–100 entries").to_string());
+        }
+        for (k, v) in coeffs {
+            if k.is_empty() || k.len() > 64 || !v.is_finite() || v.abs() > 1.0e6 {
+                return Err(trf!(
+                    "coefficient \"{k}\" must be a finite number within ±1e6",
+                    "系数“{k}”必须是 ±1e6 内的有限数"
+                ));
+            }
+        }
+    }
+    if combos_uls.is_none()
+        && combos_sls.is_none()
+        && combos_quasi.is_none()
+        && coefficients.is_none()
+        && *reset_coefficients != Some(true)
+    {
+        return Err(
+            tr("set_design needs combos, coefficients and/or reset_coefficients").to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn check_lengths_m(list: &[f64], what: &str) -> Result<(), String> {
+    if list.is_empty() || list.len() > 50 {
+        return Err(trf!(
+            "{what} must list 1–50 lengths",
+            "{what} 必须列出 1–50 个长度"
+        ));
+    }
+    if list
+        .iter()
+        .any(|v| !(v.is_finite() && *v > 0.0 && *v <= 1000.0))
+    {
+        return Err(trf!(
+            "every {what} entry must be within (0, 1000] m",
+            "{what} 的每一项必须在 (0, 1000] m 内"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_create_template(cmd: &AiCommand) -> Result<(), String> {
+    let AiCommand::CreateTemplate {
+        template,
+        origin,
+        x_bays_m,
+        storeys_m,
+        y_bays_m,
+        spans_m,
+        pier_height_m,
+        divisions_per_span,
+        span_m,
+        height_m,
+        panels,
+        truss_kind,
+        spacing_m,
+        frames,
+        base,
+        ..
+    } = cmd
+    else {
+        unreachable!()
+    };
+    let relevant: &[&str] = match template.as_str() {
+        "frame" => &["x_bays_m", "storeys_m", "y_bays_m", "base"],
+        "continuous_bridge" => &["spans_m", "pier_height_m", "divisions_per_span", "base"],
+        "truss" => &["span_m", "height_m", "panels", "truss_kind"],
+        "bent" => &["span_m", "height_m", "spacing_m", "frames", "base"],
+        other => {
+            return Err(trf!(
+                "unknown template \"{other}\" (frame/continuous_bridge/truss/bent)",
+                "未知模板“{other}”（frame/continuous_bridge/truss/bent）"
+            ));
+        }
+    };
+    let present: [(&str, bool); 13] = [
+        ("x_bays_m", x_bays_m.is_some()),
+        ("storeys_m", storeys_m.is_some()),
+        ("y_bays_m", y_bays_m.is_some()),
+        ("spans_m", spans_m.is_some()),
+        ("pier_height_m", pier_height_m.is_some()),
+        ("divisions_per_span", divisions_per_span.is_some()),
+        ("span_m", span_m.is_some()),
+        ("height_m", height_m.is_some()),
+        ("panels", panels.is_some()),
+        ("truss_kind", truss_kind.is_some()),
+        ("spacing_m", spacing_m.is_some()),
+        ("frames", frames.is_some()),
+        ("base", base.is_some()),
+    ];
+    for (field, is_present) in present {
+        if is_present && !relevant.contains(&field) {
+            return Err(trf!(
+                "field \"{field}\" does not apply to template \"{template}\"",
+                "字段“{field}”不适用于模板“{template}”"
+            ));
+        }
+    }
+    if let Some(o) = origin {
+        for v in o {
+            finite(*v, "origin", MAX_COORD)?;
+        }
+    }
+    match base.as_deref() {
+        None | Some("fixed") | Some("pinned") | Some("free") => {}
+        Some(other) => {
+            return Err(trf!(
+                "unknown base \"{other}\" (fixed/pinned/free)",
+                "未知 base“{other}”（fixed/pinned/free）"
+            ));
+        }
+    }
+    match template.as_str() {
+        "frame" => {
+            check_lengths_m(x_bays_m.as_deref().unwrap_or(&[6.0, 6.0, 6.0]), "x_bays_m")?;
+            check_lengths_m(
+                storeys_m.as_deref().unwrap_or(&[4.5, 3.6, 3.6]),
+                "storeys_m",
+            )?;
+            if let Some(y) = y_bays_m
+                && !y.is_empty()
+            {
+                check_lengths_m(y, "y_bays_m")?;
+            }
+        }
+        "continuous_bridge" => {
+            check_lengths_m(spans_m.as_deref().unwrap_or(&[30.0, 45.0, 30.0]), "spans_m")?;
+            if let Some(h) = pier_height_m
+                && !(h.is_finite() && (0.0..=500.0).contains(h))
+            {
+                return Err(tr("pier_height_m must be within 0–500").to_string());
+            }
+            if let Some(d) = divisions_per_span
+                && !(1..=100).contains(d)
+            {
+                return Err(tr("divisions_per_span must be within 1–100").to_string());
+            }
+        }
+        "truss" => {
+            for (v, n, dv) in [(span_m, "span_m", 24.0), (height_m, "height_m", 3.0)] {
+                let v = v.unwrap_or(dv);
+                if !(v.is_finite() && v > 0.0 && v <= 1000.0) {
+                    return Err(trf!(
+                        "{n} must be within (0, 1000]",
+                        "{n} 必须在 (0, 1000] 内"
+                    ));
+                }
+            }
+            let panels = panels.unwrap_or(8);
+            if !(2..=200).contains(&panels) {
+                return Err(tr("panels must be within 2–200").to_string());
+            }
+            match truss_kind.as_deref() {
+                None | Some("pratt") | Some("howe") | Some("warren") | Some("k") => {}
+                Some(other) => {
+                    return Err(trf!(
+                        "unknown truss_kind \"{other}\" (pratt/howe/warren/k)",
+                        "未知 truss_kind“{other}”（pratt/howe/warren/k）"
+                    ));
+                }
+            }
+            if matches!(
+                truss_kind.as_deref(),
+                None | Some("pratt") | Some("howe") | Some("k")
+            ) && !panels.is_multiple_of(2)
+            {
+                return Err(tr("pratt/howe/k truss panels must be even").to_string());
+            }
+        }
+        _ => {
+            // bent
+            for (v, n, dv) in [
+                (span_m, "span_m", 18.0),
+                (height_m, "height_m", 9.0),
+                (spacing_m, "spacing_m", 6.0),
+            ] {
+                let v = v.unwrap_or(dv);
+                if !(v.is_finite() && v > 0.0 && v <= 1000.0) {
+                    return Err(trf!(
+                        "{n} must be within (0, 1000]",
+                        "{n} 必须在 (0, 1000] 内"
+                    ));
+                }
+            }
+            if let Some(f) = frames
+                && !(1..=100).contains(f)
+            {
+                return Err(tr("frames must be within 1–100").to_string());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn check_array_selection(elements: usize, plates: usize, nodes: usize) -> Result<(), String> {
@@ -2187,6 +3699,11 @@ pub struct ApplyOutcome {
     pub lines: Vec<String>,
     /// The batch asked to run an analysis: `static` / `nonlinear`.
     pub run_analysis: Option<String>,
+    /// The batch asked to run a design check (round 3): design kind.
+    pub run_design: Option<String>,
+    /// New free-mesh settings from `set_mesh` (round 3), to store
+    /// with the project views on confirm (not in the undo stack).
+    pub mesh_settings: Option<structural_model::free_mesh::FreeMeshSettings>,
     /// Query commands to execute after application (auto-run path).
     pub queries: Vec<AiCommand>,
     /// Whether the model actually changed.
@@ -2204,6 +3721,20 @@ pub fn apply_batch(
     model: &EditModel,
     batch: &AiBatch,
 ) -> Result<(EditModel, ApplyOutcome), String> {
+    apply_batch_with_mesh(
+        model,
+        batch,
+        structural_model::free_mesh::FreeMeshSettings::default(),
+    )
+}
+
+/// [`apply_batch`] with the project's current free-mesh settings, so
+/// a `set_mesh` preview merges over the real values (round 3).
+pub fn apply_batch_with_mesh(
+    model: &EditModel,
+    batch: &AiBatch,
+    current_mesh: structural_model::free_mesh::FreeMeshSettings,
+) -> Result<(EditModel, ApplyOutcome), String> {
     let mut m = model.clone();
     let before = m.fingerprint();
     let mut node_refs: HashMap<String, NodeId> = HashMap::new();
@@ -2212,6 +3743,8 @@ pub fn apply_batch(
     let mut combo_refs: HashMap<String, LoadCaseId> = HashMap::new();
     let mut lines = Vec::new();
     let mut run_analysis: Option<String> = None;
+    let mut run_design: Option<String> = None;
+    let mut mesh_settings: Option<structural_model::free_mesh::FreeMeshSettings> = None;
     let mut queries = Vec::new();
 
     let resolve_node =
@@ -2866,6 +4399,138 @@ pub fn apply_batch(
                     ));
                 }
             }
+            AiCommand::CreateStructureGroup { name, elements } => {
+                let ids: Vec<u32> = elements
+                    .iter()
+                    .map(|e| resolve_elem(&m, &elem_refs, e).map(|id| id.0))
+                    .collect::<Result<_, _>>()
+                    .map_err(step)?;
+                let line = apply_group(&mut m, "structure", name, ids, &[]).map_err(step)?;
+                lines.push(line);
+            }
+            AiCommand::CreateBoundaryGroup { name, nodes } => {
+                let ids: Vec<u32> = nodes
+                    .iter()
+                    .map(|n| resolve_node(&m, &node_refs, n).map(|id| id.0))
+                    .collect::<Result<_, _>>()
+                    .map_err(step)?;
+                let line = apply_group(&mut m, "boundary", name, ids, &[]).map_err(step)?;
+                lines.push(line);
+            }
+            AiCommand::CreateLoadGroup { name, case_ids } => {
+                for id in case_ids {
+                    if m.load_case(LoadCaseId(*id)).is_none() {
+                        return Err(step(trf!(
+                            "load case {} does not exist",
+                            "荷载工况 {} 不存在",
+                            id
+                        )));
+                    }
+                }
+                let line = apply_group(&mut m, "load", name, Vec::new(), case_ids).map_err(step)?;
+                lines.push(line);
+            }
+            AiCommand::CreateStage { .. } => {
+                let line = apply_create_stage(&mut m, cmd).map_err(step)?;
+                lines.push(line);
+            }
+            AiCommand::DeleteStage { name } => {
+                let mut data = m.construction().clone();
+                let before_len = data.stages.len();
+                data.stages.retain(|st| st.name != name.trim());
+                if data.stages.len() == before_len {
+                    return Err(step(trf!(
+                        "construction stage \"{}\" does not exist",
+                        "施工阶段“{}”不存在",
+                        name.trim()
+                    )));
+                }
+                data.validate(&m).map_err(step)?;
+                m.edit_loads(|l| l.stage = data)
+                    .map_err(|e| step(e.message()))?;
+                lines.push(trf!(
+                    "Delete construction stage \"{}\"",
+                    "删除施工阶段“{}”",
+                    name.trim()
+                ));
+            }
+            AiCommand::SetMesh {
+                target_size_m,
+                min_angle_deg,
+                max_nodes,
+                smooth_iterations,
+                adaptive_fraction,
+                reset,
+            } => {
+                let mut settings = if *reset == Some(true) {
+                    structural_model::free_mesh::FreeMeshSettings::default()
+                } else {
+                    mesh_settings.unwrap_or(current_mesh)
+                };
+                if let Some(v) = target_size_m {
+                    settings.target_size = *v;
+                }
+                if let Some(v) = min_angle_deg {
+                    settings.min_angle_deg = *v;
+                }
+                if let Some(v) = max_nodes {
+                    settings.max_nodes = *v as usize;
+                }
+                if let Some(v) = smooth_iterations {
+                    settings.smooth_iterations = *v as usize;
+                }
+                if let Some(v) = adaptive_fraction {
+                    settings.adaptive_fraction = *v;
+                }
+                settings = settings.sanitized();
+                lines.push(trf!(
+                    "Set mesh settings: target size {} m, min angle {}°, max nodes {}, smoothing {} pass(es), adaptive fraction {} (stored with project views, not in undo stack)",
+                    "设置网格参数：目标尺寸 {} m、最小角 {}°、最大节点 {}、平滑 {} 轮、自适应比例 {}（存项目视图设置，不进撤销栈）",
+                    settings.target_size,
+                    settings.min_angle_deg,
+                    settings.max_nodes,
+                    settings.smooth_iterations,
+                    settings.adaptive_fraction
+                ));
+                mesh_settings = Some(settings);
+            }
+            AiCommand::GenerateMesh { .. } => {
+                let line = apply_generate_mesh(
+                    &mut m,
+                    cmd,
+                    &node_refs,
+                    mesh_settings.unwrap_or(current_mesh),
+                )
+                .map_err(step)?;
+                lines.push(line);
+            }
+            AiCommand::SetDesign { .. } => {
+                let line = apply_set_design(&mut m, cmd).map_err(step)?;
+                lines.push(line);
+            }
+            AiCommand::RunDesign { kind } => {
+                run_design = Some(kind.clone());
+                lines.push(trf!(
+                    "Run design check: {}",
+                    "运行设计验算：{}",
+                    tr(design_kind_label(kind))
+                ));
+            }
+            AiCommand::QueryDesign { kind, .. } => {
+                queries.push(cmd.clone());
+                lines.push(match kind {
+                    Some(k) => trf!(
+                        "Query design results: {}",
+                        "查询设计结果：{}",
+                        tr(design_kind_label(k))
+                    ),
+                    None => tr("Query design results: all checks").to_string(),
+                });
+            }
+            AiCommand::CreateTemplate { .. } => {
+                let line = apply_create_template(&mut m, cmd).map_err(step)?;
+                lines.push(line);
+            }
             AiCommand::RunAnalysis { kind } => {
                 let kind = kind.as_deref().unwrap_or("static");
                 run_analysis = Some(kind.to_string());
@@ -2903,10 +4568,836 @@ pub fn apply_batch(
         ApplyOutcome {
             lines,
             run_analysis,
+            run_design,
+            mesh_settings,
             queries,
             changed,
         },
     ))
+}
+
+/// English label of a design kind (translated at display time).
+pub fn design_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "steel" => "Steel design",
+        "concrete" => "Concrete design",
+        "steel_intl" => "Steel design (AISC/EC3)",
+        "timber" => "Timber design",
+        "seismic" => "Seismic design",
+        "composite" => "Composite design",
+        "building" => "Building design",
+        "bridge" => "Bridge design",
+        "connections" => "Connection design",
+        "psc" => "PSC design",
+        _ => "Design",
+    }
+}
+
+/// Create a structure / boundary / load group (round 3), validated
+/// against the whole construction data before applying.
+fn apply_group(
+    m: &mut EditModel,
+    kind: &str,
+    name: &str,
+    ids: Vec<u32>,
+    case_ids: &[u32],
+) -> Result<String, String> {
+    use structural_model::stage::{LoadGroup, NamedGroup};
+    let name = name.trim().to_string();
+    let mut data = m.construction().clone();
+    let exists = match kind {
+        "structure" => data.structure_groups.iter().any(|g| g.name == name),
+        "boundary" => data.boundary_groups.iter().any(|g| g.name == name),
+        _ => data.load_groups.iter().any(|g| g.name == name),
+    };
+    if exists {
+        return Err(trf!(
+            "a {kind} group named \"{name}\" already exists",
+            "已存在名为“{name}”的{kind}组"
+        ));
+    }
+    let count = if kind == "load" {
+        case_ids.len()
+    } else {
+        ids.len()
+    };
+    match kind {
+        "structure" => data.structure_groups.push(NamedGroup {
+            name: name.clone(),
+            ids,
+        }),
+        "boundary" => data.boundary_groups.push(NamedGroup {
+            name: name.clone(),
+            ids,
+        }),
+        _ => data.load_groups.push(LoadGroup {
+            name: name.clone(),
+            cases: case_ids.to_vec(),
+        }),
+    }
+    data.validate(m)?;
+    m.edit_loads(|l| l.stage = data).map_err(|e| e.message())?;
+    Ok(match kind {
+        "structure" => trf!(
+            "Create structure group \"{name}\" ({count} element(s))",
+            "创建结构组“{name}”（{count} 个单元）"
+        ),
+        "boundary" => trf!(
+            "Create boundary group \"{name}\" ({count} node(s))",
+            "创建边界组“{name}”（{count} 个节点）"
+        ),
+        _ => trf!(
+            "Create load group \"{name}\" ({count} load case(s))",
+            "创建荷载组“{name}”（{count} 个工况）"
+        ),
+    })
+}
+
+/// Create a construction stage (round 3).
+fn apply_create_stage(m: &mut EditModel, cmd: &AiCommand) -> Result<String, String> {
+    use structural_model::stage::{GroupActivation, StageDef};
+    let AiCommand::CreateStage {
+        name,
+        duration_days,
+        elements_on,
+        elements_off,
+        boundaries_on,
+        boundaries_off,
+        loads_on,
+        loads_off,
+        extra_steps_days,
+    } = cmd
+    else {
+        unreachable!()
+    };
+    let name = name.trim().to_string();
+    let mut data = m.construction().clone();
+    if data.stages.iter().any(|st| st.name == name) {
+        return Err(trf!(
+            "a construction stage named \"{name}\" already exists",
+            "已存在名为“{name}”的施工阶段"
+        ));
+    }
+    let stage = StageDef {
+        name: name.clone(),
+        duration: *duration_days,
+        elements_on: elements_on
+            .iter()
+            .map(|a| GroupActivation {
+                group: a.group.trim().to_string(),
+                age: a.age_days.unwrap_or(7.0),
+            })
+            .collect(),
+        elements_off: elements_off.iter().map(|n| n.trim().to_string()).collect(),
+        boundaries_on: boundaries_on.iter().map(|n| n.trim().to_string()).collect(),
+        boundaries_off: boundaries_off
+            .iter()
+            .map(|n| n.trim().to_string())
+            .collect(),
+        loads_on: loads_on.iter().map(|n| n.trim().to_string()).collect(),
+        loads_off: loads_off.iter().map(|n| n.trim().to_string()).collect(),
+        tendons_on: Vec::new(),
+        extra_steps: extra_steps_days.clone(),
+    };
+    let on = stage.elements_on.len();
+    data.stages.push(stage);
+    // Strict: unknown groups / bad ages reject the whole batch.
+    data.validate(m)?;
+    m.edit_loads(|l| l.stage = data).map_err(|e| e.message())?;
+    Ok(trf!(
+        "Create construction stage \"{name}\" (duration {duration_days} d, activates {on} structure group(s); stage {}/{})",
+        "创建施工阶段“{name}”（持续 {duration_days} 天，激活 {on} 个结构组；第 {}/{} 阶段）",
+        m.construction().stages.len(),
+        m.construction().stages.len()
+    ))
+}
+
+/// Generate a mesh on the batch clone (round 3).
+fn apply_generate_mesh(
+    m: &mut EditModel,
+    cmd: &AiCommand,
+    node_refs: &HashMap<String, NodeId>,
+    current_mesh: structural_model::free_mesh::FreeMeshSettings,
+) -> Result<String, String> {
+    use structural_model::free_mesh::{FreeMeshInput, FreeMeshSettings};
+    use structural_model::plate::PlateKind;
+    let AiCommand::GenerateMesh {
+        kind,
+        corners,
+        nx,
+        ny,
+        polygon,
+        holes,
+        plane,
+        offset_m,
+        target_size_m,
+        min_angle_deg,
+        max_nodes,
+        origin,
+        size_m,
+        divisions,
+        thickness_m,
+        triangles,
+        material_id,
+    } = cmd
+    else {
+        unreachable!()
+    };
+    if let Some(mid) = material_id
+        && m.material(MaterialId(*mid)).is_none()
+    {
+        return Err(trf!("material {} does not exist", "材料 {} 不存在", mid));
+    }
+    let thickness = thickness_m.unwrap_or(0.2);
+    match kind.as_str() {
+        "area" => {
+            let corners = corners.as_ref().unwrap();
+            let mut ids = [NodeId(0); 4];
+            for (slot, r) in ids.iter_mut().zip(corners) {
+                *slot = match r {
+                    NodeRef::Id(id) if m.node(NodeId(*id)).is_some() => NodeId(*id),
+                    NodeRef::Id(id) => {
+                        return Err(trf!("node {} does not exist", "节点 {} 不存在", id));
+                    }
+                    NodeRef::Ref(name) => *node_refs.get(name).ok_or_else(|| {
+                        trf!(
+                            "unknown node ref \"{name}\" (define it with create_node ref first)",
+                            "未知节点引用“{name}”（请先用 create_node 的 ref 定义）"
+                        )
+                    })?,
+                };
+            }
+            let (nx, ny) = (nx.unwrap_or(4) as usize, ny.unwrap_or(4) as usize);
+            let (nodes, plates) = m
+                .generate_area_mesh(
+                    ids,
+                    nx,
+                    ny,
+                    1.0,
+                    1.0,
+                    thickness,
+                    PlateKind::Thin,
+                    *material_id,
+                    triangles.unwrap_or(false),
+                )
+                .map_err(|e| e.message())?;
+            Ok(trf!(
+                "Generate area mesh {nx}×{ny}: {} new node(s), {} plate(s), thickness {thickness} m",
+                "生成面网格 {nx}×{ny}：新建 {} 个节点、{} 个板单元，厚 {thickness} m",
+                nodes.len(),
+                plates.len()
+            ))
+        }
+        "free" => {
+            let settings = FreeMeshSettings {
+                target_size: target_size_m.unwrap_or(current_mesh.target_size),
+                min_angle_deg: min_angle_deg.unwrap_or(current_mesh.min_angle_deg),
+                max_nodes: max_nodes.map_or(current_mesh.max_nodes, |n| n as usize),
+                ..current_mesh
+            }
+            .sanitized();
+            let input = FreeMeshInput {
+                outer: polygon.clone().unwrap(),
+                holes: holes.clone().unwrap_or_default(),
+                refinement_points: Vec::new(),
+                refinement_lines: Vec::new(),
+            };
+            let offset = offset_m.unwrap_or(0.0);
+            let (origin3, u, v) = match plane.as_deref() {
+                Some("xz") => ([0.0, offset, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+                Some("yz") => ([offset, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+                _ => ([0.0, 0.0, offset], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            };
+            let (nodes, plates, mesh) = m
+                .generate_free_mesh_plates(
+                    origin3,
+                    u,
+                    v,
+                    &input,
+                    &settings,
+                    thickness,
+                    PlateKind::Thin,
+                    *material_id,
+                )
+                .map_err(|e| e.message())?;
+            Ok(trf!(
+                "Generate free mesh (target {} m, min angle {}°): {} new node(s), {} triangle plate(s), {} mesh node(s) total, thickness {thickness} m",
+                "生成自由网格（目标 {} m、最小角 {}°）：新建 {} 个节点、{} 个三角形板单元，网格共 {} 个节点，厚 {thickness} m",
+                settings.target_size,
+                settings.min_angle_deg,
+                nodes.len(),
+                plates.len(),
+                mesh.points.len()
+            ))
+        }
+        _ => {
+            // box
+            let origin = origin.unwrap_or([0.0; 3]);
+            let size = size_m.unwrap();
+            let div = divisions.unwrap_or([2, 2, 2]);
+            let axes = [
+                [size[0], 0.0, 0.0],
+                [0.0, size[1], 0.0],
+                [0.0, 0.0, size[2]],
+            ];
+            let (nodes, solids) = m
+                .generate_box_mesh(
+                    origin,
+                    axes,
+                    [div[0] as usize, div[1] as usize, div[2] as usize],
+                    [1.0, 1.0, 1.0],
+                    *material_id,
+                    structural_model::solid::SolidIntegration::Full,
+                )
+                .map_err(|e| e.message())?;
+            Ok(trf!(
+                "Generate box mesh {}×{}×{}: {} new node(s), {} solid(s)",
+                "生成六面体网格 {}×{}×{}：新建 {} 个节点、{} 个实体单元",
+                div[0],
+                div[1],
+                div[2],
+                nodes.len(),
+                solids.len()
+            ))
+        }
+    }
+}
+
+/// Apply coefficient overrides by key; unknown keys are an error
+/// naming the key (never silently ignored).
+fn apply_coefficients(
+    fields: Vec<(&'static str, &mut f64)>,
+    coefficients: &std::collections::BTreeMap<String, f64>,
+    kind: &str,
+) -> Result<Vec<String>, String> {
+    let mut fields = fields;
+    let mut applied = Vec::new();
+    for (key, value) in coefficients {
+        match fields.iter_mut().find(|(k, _)| *k == key.as_str()) {
+            Some((_, slot)) => {
+                **slot = *value;
+                applied.push(format!("{key}={value}"));
+            }
+            None => {
+                return Err(trf!(
+                    "unknown coefficient \"{key}\" for design kind \"{kind}\" (keys match the GUI coefficient grid)",
+                    "设计类型“{kind}”没有系数“{key}”（键名与 GUI 系数表一致）"
+                ));
+            }
+        }
+    }
+    Ok(applied)
+}
+
+/// Configure a design check on the batch clone (round 3).
+fn apply_set_design(m: &mut EditModel, cmd: &AiCommand) -> Result<String, String> {
+    let AiCommand::SetDesign {
+        kind,
+        combos_uls,
+        combos_sls,
+        combos_quasi,
+        coefficients,
+        reset_coefficients,
+    } = cmd
+    else {
+        unreachable!()
+    };
+    for list in [combos_uls, combos_sls, combos_quasi].into_iter().flatten() {
+        for id in list {
+            if !m.combinations().iter().any(|c| c.id.0 == *id) {
+                return Err(trf!(
+                    "load combination {} does not exist",
+                    "荷载组合 {} 不存在",
+                    id
+                ));
+            }
+        }
+    }
+    let reset = *reset_coefficients == Some(true);
+    let coeffs = coefficients.clone().unwrap_or_default();
+    let mut applied: Vec<String> = Vec::new();
+    let mut loads = m.loads().clone();
+    macro_rules! design_body {
+        ($field:ident, $uls:ident, $($sls:ident)?, $($quasi:ident)?, $($mirror:ident),+) => {{
+            if reset {
+                $(loads.$field.$mirror = Default::default();)+
+            }
+            if !coeffs.is_empty() {
+                let mut fields: Vec<(&'static str, &mut f64)> = Vec::new();
+                $(fields.extend(loads.$field.$mirror.fields_mut());)+
+                applied = apply_coefficients(fields, &coeffs, kind)?;
+            }
+            if let Some(list) = combos_uls {
+                loads.$field.$uls = list.clone();
+            }
+            if let Some(list) = combos_sls {
+                let _ = list;
+                $(loads.$field.$sls = list.clone();)?
+            }
+            if let Some(list) = combos_quasi {
+                let _ = list;
+                $(loads.$field.$quasi = list.clone();)?
+            }
+            loads.$field.validate()?;
+        }};
+    }
+    macro_rules! design {
+        ($field:ident, $uls:ident, sls $sls:ident, mirrors $($mirror:ident),+) => {
+            design_body!($field, $uls, $sls, , $($mirror),+)
+        };
+        ($field:ident, $uls:ident, quasi $quasi:ident, mirrors $($mirror:ident),+) => {
+            design_body!($field, $uls, , $quasi, $($mirror),+)
+        };
+        ($field:ident, $uls:ident, mirrors $($mirror:ident),+) => {
+            design_body!($field, $uls, , , $($mirror),+)
+        };
+    }
+    match kind.as_str() {
+        "steel" => design!(steel, combos_uls, sls combos_sls, mirrors coeff),
+        "concrete" => design!(concrete, combos_uls, quasi combos_quasi, mirrors coeff),
+        "steel_intl" => {
+            design!(steel_intl, combos_uls, sls combos_sls, mirrors aisc_coeff, ec3_coeff)
+        }
+        "timber" => design!(timber, combos_uls, sls combos_sls, mirrors gb_coeff, ec5_coeff),
+        "seismic" => design!(seismic, combos, mirrors coeff),
+        "composite" => design!(composite, combos_uls, mirrors coeff),
+        "building" => {
+            design!(building, combos_uls, quasi combos_quasi, mirrors coeff_src, coeff_plate, coeff_frame)
+        }
+        "bridge" => design!(bridge_design, combos_uls, mirrors coeff),
+        "connections" => design!(connections, combos_uls, mirrors gb_coeff, aisc_coeff),
+        "psc" => design!(psc, uls, mirrors coeffs),
+        _ => unreachable!("kind validated"),
+    }
+    m.set_loads(loads).map_err(|e| e.message())?;
+    let mut parts: Vec<String> = Vec::new();
+    if reset {
+        parts.push(tr("coefficients reset to code defaults").to_string());
+    }
+    if !applied.is_empty() {
+        parts.push(trf!("coefficients {}", "系数 {}", applied.join(", ")));
+    }
+    for (list, en, zh) in [
+        (combos_uls, "ULS combinations", "ULS 组合"),
+        (combos_sls, "SLS combinations", "SLS 组合"),
+        (combos_quasi, "quasi-permanent combinations", "准永久组合"),
+    ] {
+        if let Some(list) = list {
+            parts.push(format!(
+                "{} [{}]",
+                if crate::i18n::is_zh() { zh } else { en },
+                list.iter()
+                    .map(|i| i.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
+    Ok(trf!(
+        "Configure {}: {}",
+        "配置{}：{}",
+        tr(design_kind_label(kind)),
+        parts.join("; ")
+    ))
+}
+
+// ── Template library (round 3) ─────────────────────────────────────────
+
+/// Build the `create_template` command for the GUI picker from the
+/// persisted picker parameters (same validation / preview path as
+/// an AI-proposed template).
+pub fn template_command_from_prefs(
+    template: &str,
+    prefs: &TemplatePrefs,
+    replace: bool,
+) -> AiCommand {
+    let base = AiCommand::CreateTemplate {
+        template: template.to_string(),
+        origin: None,
+        replace: Some(replace),
+        section_id: None,
+        material_id: None,
+        x_bays_m: None,
+        storeys_m: None,
+        y_bays_m: None,
+        spans_m: None,
+        pier_height_m: None,
+        divisions_per_span: None,
+        span_m: None,
+        height_m: None,
+        panels: None,
+        truss_kind: None,
+        spacing_m: None,
+        frames: None,
+        base: None,
+    };
+    let AiCommand::CreateTemplate {
+        template,
+        origin,
+        replace,
+        section_id,
+        material_id,
+        mut x_bays_m,
+        mut storeys_m,
+        mut y_bays_m,
+        mut spans_m,
+        mut pier_height_m,
+        mut divisions_per_span,
+        mut span_m,
+        mut height_m,
+        mut panels,
+        mut truss_kind,
+        mut spacing_m,
+        mut frames,
+        base: base_kind,
+    } = base
+    else {
+        unreachable!()
+    };
+    match template.as_str() {
+        "frame" => {
+            x_bays_m = Some(prefs.frame_x_bays_m.clone());
+            storeys_m = Some(prefs.frame_storeys_m.clone());
+            y_bays_m = (!prefs.frame_y_bays_m.is_empty()).then(|| prefs.frame_y_bays_m.clone());
+        }
+        "continuous_bridge" => {
+            spans_m = Some(prefs.bridge_spans_m.clone());
+            pier_height_m = Some(prefs.bridge_pier_height_m);
+            divisions_per_span = Some(prefs.bridge_divisions);
+        }
+        "truss" => {
+            span_m = Some(prefs.truss_span_m);
+            height_m = Some(prefs.truss_height_m);
+            panels = Some(prefs.truss_panels);
+            truss_kind = Some(prefs.truss_kind.clone());
+        }
+        _ => {
+            span_m = Some(prefs.bent_span_m);
+            height_m = Some(prefs.bent_height_m);
+            spacing_m = Some(prefs.bent_spacing_m);
+            frames = Some(prefs.bent_frames);
+        }
+    }
+    AiCommand::CreateTemplate {
+        template,
+        origin,
+        replace,
+        section_id,
+        material_id,
+        x_bays_m,
+        storeys_m,
+        y_bays_m,
+        spans_m,
+        pier_height_m,
+        divisions_per_span,
+        span_m,
+        height_m,
+        panels,
+        truss_kind,
+        spacing_m,
+        frames,
+        base: base_kind,
+    }
+}
+
+fn support_kind(
+    name: Option<&str>,
+    default: structural_model::wizards::SupportKind,
+) -> structural_model::wizards::SupportKind {
+    use structural_model::wizards::SupportKind;
+    match name {
+        Some("fixed") => SupportKind::Fixed,
+        Some("pinned") => SupportKind::Pinned,
+        Some("free") => SupportKind::Free,
+        _ => default,
+    }
+}
+
+/// Generate the template geometry (wizard generators for frame /
+/// truss; bounded in-module generators for continuous-beam bridge
+/// and bent).  Returns the geometry plus a human summary.
+fn template_generated(
+    cmd: &AiCommand,
+) -> Result<(structural_model::wizards::Generated, String), String> {
+    use structural_model::wizards::{
+        FrameInput, GenMember, Generated, SupportKind, TrussInput, TrussKind,
+    };
+    let AiCommand::CreateTemplate {
+        template,
+        x_bays_m,
+        storeys_m,
+        y_bays_m,
+        spans_m,
+        pier_height_m,
+        divisions_per_span,
+        span_m,
+        height_m,
+        panels,
+        truss_kind,
+        spacing_m,
+        frames,
+        base,
+        ..
+    } = cmd
+    else {
+        unreachable!()
+    };
+    match template.as_str() {
+        "frame" => {
+            let input = FrameInput {
+                x_bays: x_bays_m.clone().unwrap_or_else(|| vec![6.0, 6.0, 6.0]),
+                stories: storeys_m.clone().unwrap_or_else(|| vec![4.5, 3.6, 3.6]),
+                z_bays: y_bays_m.clone().unwrap_or_default(),
+                div_beam: 1,
+                div_column: 1,
+                base: support_kind(base.as_deref(), SupportKind::Fixed),
+            };
+            let summary = trf!(
+                "frame {} bay(s) × {} storey(s){}",
+                "框架 {} 跨 × {} 层{}",
+                input.x_bays.len(),
+                input.stories.len(),
+                if input.z_bays.is_empty() {
+                    String::new()
+                } else {
+                    trf!(" × {} Y bay(s)", " × {} 纵向跨", input.z_bays.len())
+                }
+            );
+            let g = structural_model::wizards::frame(&input).map_err(|e| e.message())?;
+            Ok((g, summary))
+        }
+        "truss" => {
+            let kind = match truss_kind.as_deref() {
+                Some("howe") => TrussKind::Howe,
+                Some("warren") => TrussKind::Warren,
+                Some("k") => TrussKind::K,
+                _ => TrussKind::Pratt,
+            };
+            let input = TrussInput {
+                kind,
+                span: span_m.unwrap_or(24.0),
+                height: height_m.unwrap_or(3.0),
+                panels: panels.unwrap_or(8),
+                ..TrussInput::default()
+            };
+            let summary = trf!(
+                "{} truss, span {} m, height {} m, {} panels",
+                "{} 桁架，跨度 {} m、高度 {} m、{} 节间",
+                kind.label(),
+                input.span,
+                input.height,
+                input.panels
+            );
+            let g = structural_model::wizards::truss(&input).map_err(|e| e.message())?;
+            Ok((g, summary))
+        }
+        "continuous_bridge" => {
+            let spans = spans_m.clone().unwrap_or_else(|| vec![30.0, 45.0, 30.0]);
+            let pier_h = pier_height_m.unwrap_or(8.0);
+            let div = divisions_per_span.unwrap_or(10).max(1);
+            let base_kind = support_kind(base.as_deref(), SupportKind::Fixed);
+            let mut g = Generated {
+                groups: vec!["Girder", "Pier"],
+                ..Default::default()
+            };
+            // Deck nodes span by span (shared support nodes), piers
+            // below interior supports (and abutment columns when a
+            // pier height is given).
+            let mut x = 0.0;
+            let mut deck: Vec<usize> = Vec::new();
+            let mut supports_x: Vec<(usize, f64)> = Vec::new();
+            for (si, span) in spans.iter().enumerate() {
+                for k in 0..=div {
+                    if si > 0 && k == 0 {
+                        continue; // shared with previous span end
+                    }
+                    let node = g.nodes.len();
+                    let nx = x + span * k as f64 / div as f64;
+                    g.nodes.push([nx, 0.0, pier_h]);
+                    deck.push(node);
+                    if k == div || (si == 0 && k == 0) {
+                        // Span ends (shared with the next span) and
+                        // the first abutment carry piers/supports.
+                        supports_x.push((node, nx));
+                    }
+                }
+                x += span;
+            }
+            for w in deck.windows(2) {
+                g.members.push(GenMember {
+                    i: w[0],
+                    j: w[1],
+                    group: 0,
+                    pin_i: false,
+                    pin_j: false,
+                });
+            }
+            for (deck_node, sx) in supports_x {
+                if pier_h > 0.0 {
+                    let foot = g.nodes.len();
+                    g.nodes.push([sx, 0.0, 0.0]);
+                    g.members.push(GenMember {
+                        i: foot,
+                        j: deck_node,
+                        group: 1,
+                        pin_i: false,
+                        pin_j: false,
+                    });
+                    if base_kind != SupportKind::Free {
+                        g.supports.push((foot, base_kind));
+                    }
+                } else if base_kind != SupportKind::Free {
+                    g.supports.push((deck_node, SupportKind::Pinned));
+                }
+            }
+            let summary = trf!(
+                "continuous-beam bridge {} span(s) [{}] m, pier height {} m, {} divisions/span (single girder line, partial)",
+                "连续梁桥 {} 跨 [{}] m、墩高 {} m、每跨 {} 划分（单梁线，partial）",
+                spans.len(),
+                spans
+                    .iter()
+                    .map(|v| format!("{v}"))
+                    .collect::<Vec<_>>()
+                    .join("+"),
+                pier_h,
+                div
+            );
+            Ok((g, summary))
+        }
+        _ => {
+            // bent （排架）: repeated transverse bents — fixed-base
+            // columns, hinged roof beam, longitudinal eave beams.
+            let span = span_m.unwrap_or(18.0);
+            let height = height_m.unwrap_or(9.0);
+            let spacing = spacing_m.unwrap_or(6.0);
+            let frames = frames.unwrap_or(5).max(1);
+            let base_kind = support_kind(base.as_deref(), SupportKind::Fixed);
+            let mut g = Generated {
+                groups: vec!["Column", "Roof beam", "Longitudinal beam"],
+                ..Default::default()
+            };
+            let mut tops: Vec<(usize, usize)> = Vec::new();
+            for f in 0..frames {
+                let y = f as f64 * spacing;
+                let bl = g.nodes.len();
+                g.nodes.push([0.0, y, 0.0]);
+                let tl = g.nodes.len();
+                g.nodes.push([0.0, y, height]);
+                let br = g.nodes.len();
+                g.nodes.push([span, y, 0.0]);
+                let trn = g.nodes.len();
+                g.nodes.push([span, y, height]);
+                for (i, j, group, pin) in [
+                    (bl, tl, 0, false),
+                    (br, trn, 0, false),
+                    (tl, trn, 1, true), // hinged roof beam (bent frame)
+                ] {
+                    g.members.push(GenMember {
+                        i,
+                        j,
+                        group,
+                        pin_i: pin,
+                        pin_j: pin,
+                    });
+                }
+                if base_kind != SupportKind::Free {
+                    g.supports.push((bl, base_kind));
+                    g.supports.push((br, base_kind));
+                }
+                tops.push((tl, trn));
+            }
+            for w in tops.windows(2) {
+                for (i, j) in [(w[0].0, w[1].0), (w[0].1, w[1].1)] {
+                    g.members.push(GenMember {
+                        i,
+                        j,
+                        group: 2,
+                        pin_i: false,
+                        pin_j: false,
+                    });
+                }
+            }
+            let summary = trf!(
+                "bent frame: span {} m, height {} m, {} frame(s) at {} m spacing, hinged roof beam (partial)",
+                "排架：跨度 {} m、高度 {} m、{} 榀、柱距 {} m，屋面梁铰接（partial）",
+                span,
+                height,
+                frames,
+                spacing
+            );
+            Ok((g, summary))
+        }
+    }
+}
+
+/// Instantiate a template on the batch clone (round 3).
+fn apply_create_template(m: &mut EditModel, cmd: &AiCommand) -> Result<String, String> {
+    use structural_model::wizards::PlaceOptions;
+    let AiCommand::CreateTemplate {
+        template,
+        origin,
+        replace,
+        section_id,
+        material_id,
+        ..
+    } = cmd
+    else {
+        unreachable!()
+    };
+    if let Some(sid) = section_id
+        && m.section_prop(SectionId(*sid)).is_none()
+    {
+        return Err(trf!("section {} does not exist", "截面 {} 不存在", sid));
+    }
+    if let Some(mid) = material_id
+        && m.material(MaterialId(*mid)).is_none()
+    {
+        return Err(trf!("material {} does not exist", "材料 {} 不存在", mid));
+    }
+    let (generated, summary) = template_generated(cmd)?;
+    let groups = generated.groups.len();
+    let opts = PlaceOptions {
+        origin: origin.unwrap_or([0.0; 3]),
+        use_ucs: false,
+        replace: replace.unwrap_or(false),
+        merge: true,
+        merge_tol: 1e-3,
+        material: vec![material_id.map(MaterialId); groups],
+        section: vec![section_id.map(SectionId); groups],
+    };
+    let (placed, report) = structural_model::wizards::place(
+        m,
+        &generated,
+        &opts,
+        structural_model::ucs::Ucs::default(),
+    )
+    .map_err(|e| e.message())?;
+    *m = placed;
+    let label = match template.as_str() {
+        "frame" => tr("Frame template"),
+        "continuous_bridge" => tr("Continuous-beam bridge template"),
+        "truss" => tr("Truss template"),
+        _ => tr("Bent template"),
+    };
+    Ok(if opts.replace {
+        trf!(
+            "Create {} ({}): REPLACES existing geometry; {} node(s), {} element(s)",
+            "创建{}（{}）：替换现有几何；{} 个节点、{} 个单元",
+            label,
+            summary,
+            report.nodes.len(),
+            report.members.len()
+        )
+    } else {
+        trf!(
+            "Create {} ({}): {} node(s), {} element(s)",
+            "创建{}（{}）：{} 个节点、{} 个单元",
+            label,
+            summary,
+            report.nodes.len(),
+            report.members.len()
+        )
+    })
 }
 
 fn array_copy_options(boundary: Option<bool>, loads: Option<bool>) -> CopyOptions {
@@ -3304,7 +5795,7 @@ fn apply_set_analysis(m: &mut EditModel, cmd: &AiCommand) -> Result<String, Stri
         "construction_stages" => {
             if on && m.loads().stage.stages.is_empty() {
                 return Err(tr(
-                    "no construction stages are defined yet — define stages in the GUI first (the AI cannot create stages yet, partial)",
+                    "no construction stages are defined yet — create groups and stages first (create_structure_group / create_stage) or define them in the GUI",
                 )
                 .to_string());
             }
@@ -3561,6 +6052,50 @@ pub fn model_summary(model: &EditModel) -> String {
         ));
     }
     {
+        let c = model.construction();
+        if c.stages.is_empty() && c.structure_groups.is_empty() {
+            out.push_str("construction stages: none defined\n");
+        } else {
+            out.push_str(&format!(
+                "structure groups: [{}]; boundary groups: [{}]; load groups: [{}]\n",
+                c.structure_groups
+                    .iter()
+                    .map(|g| format!("{}({} elements)", g.name, g.ids.len()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                c.boundary_groups
+                    .iter()
+                    .map(|g| format!("{}({} nodes)", g.name, g.ids.len()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                c.load_groups
+                    .iter()
+                    .map(|g| format!("{}(cases {:?})", g.name, g.cases))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+            out.push_str("construction stages (name, duration d, activates):\n");
+            for st in c.stages.iter().take(50) {
+                out.push_str(&format!(
+                    "  {}, {} d, [{}]\n",
+                    st.name,
+                    st.duration,
+                    st.elements_on
+                        .iter()
+                        .map(|a| a.group.clone())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
+        let l = model.loads();
+        out.push_str(&format!(
+            "design combination selection (empty = all): steel uls {:?} sls {:?}; concrete uls {:?}; seismic {:?}; psc uls {:?}\n",
+            l.steel.combos_uls, l.steel.combos_sls, l.concrete.combos_uls, l.seismic.combos,
+            l.psc.uls
+        ));
+    }
+    {
         let d = &model.loads().storey;
         if d.grids.is_empty() {
             out.push_str("grid lines: none defined\n");
@@ -3632,8 +6167,10 @@ pub fn model_summary(model: &EditModel) -> String {
 // ── Result queries ─────────────────────────────────────────────────────
 
 /// One design-ratio row collected by the UI from whichever design
-/// checks have current results: `(check name, element id, ratio)`.
-pub type DesignRatioRow = (String, u32, f64);
+/// checks have current results:
+/// `(design kind key, check label, element id, ratio)` (round 3
+/// added the kind key so `query_design` can filter by check).
+pub type DesignRatioRow = (String, String, u32, f64);
 
 /// Execute one query command against the current result (if any).
 /// Returns a plain-text table for the chat / log.  `result` must be
@@ -3651,7 +6188,7 @@ pub fn run_query(
             let top = top_n.unwrap_or(20).clamp(1, 200);
             match kind.as_str() {
                 "digest" => result_digest(model, result, ratios, top),
-                "design_ratios" => query_ratios(ratios, ids.as_deref(), top),
+                "design_ratios" => query_ratios(ratios, None, ids.as_deref(), top),
                 _ => {
                     let Some(result) = result else {
                         return tr(
@@ -3666,6 +6203,10 @@ pub fn run_query(
                     }
                 }
             }
+        }
+        AiCommand::QueryDesign { kind, ids, top_n } => {
+            let top = top_n.unwrap_or(20).clamp(1, 200);
+            query_ratios(ratios, kind.as_deref(), ids.as_deref(), top)
         }
         _ => tr("Not a query command.").to_string(),
     }
@@ -3784,22 +6325,44 @@ fn query_forces(
     out
 }
 
-fn query_ratios(ratios: &[DesignRatioRow], ids: Option<&[u32]>, top: usize) -> String {
+fn query_ratios(
+    ratios: &[DesignRatioRow],
+    kind: Option<&str>,
+    ids: Option<&[u32]>,
+    top: usize,
+) -> String {
     let mut rows: Vec<&DesignRatioRow> = ratios
         .iter()
-        .filter(|(_, id, _)| ids.is_none_or(|ids| ids.contains(id)))
+        .filter(|(k, _, id, _)| {
+            kind.is_none_or(|kind| k == kind) && ids.is_none_or(|ids| ids.contains(id))
+        })
         .collect();
     if rows.is_empty() {
-        return tr(
-            "No current design results. Run a design check first; ratios marked partial in the app stay partial here.",
-        )
-        .to_string();
+        return match kind {
+            Some(k) => trf!(
+                "No current {} results. Run that design check first (run_design); ratios marked partial in the app stay partial here.",
+                "暂无当前{}结果。请先运行该设计验算（run_design）；应用中标注 partial 的比值在此保持 partial。",
+                tr(design_kind_label(k))
+            ),
+            None => tr(
+                "No current design results. Run a design check first; ratios marked partial in the app stay partial here.",
+            )
+            .to_string(),
+        };
     }
-    rows.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+    let total = rows.len();
+    let ng = rows.iter().filter(|r| r.3 > 1.0).count();
+    rows.sort_by(|a, b| b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal));
     rows.truncate(top);
-    let mut out = tr("Design ratios (highest first): check, element, ratio\n").to_string();
-    for (check, id, ratio) in rows {
-        out.push_str(&format!("{check}, {id}, {ratio:.3}\n"));
+    let mut out = trf!(
+        "Design ratios (highest first; {ng} NG of {total}): check, element, ratio\n",
+        "设计比值（由高到低；{total} 项中 {ng} 项 NG）：验算、单元、比值\n"
+    );
+    for (_, check, id, ratio) in rows {
+        out.push_str(&format!(
+            "{check}, {id}, {ratio:.3}{}\n",
+            if *ratio > 1.0 { " NG" } else { "" }
+        ));
     }
     out
 }
@@ -3948,14 +6511,14 @@ pub fn result_digest(
         out.push_str("design ratios: no current design results (run a design check first)\n");
     } else {
         let mut sorted: Vec<&DesignRatioRow> = ratios.iter().collect();
-        sorted.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
-        let ng: Vec<&&DesignRatioRow> = sorted.iter().filter(|r| r.2 > 1.0).collect();
+        sorted.sort_by(|a, b| b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal));
+        let ng: Vec<&&DesignRatioRow> = sorted.iter().filter(|r| r.3 > 1.0).collect();
         out.push_str(&format!(
             "design NG list (ratio > 1): {} of {} checks\n",
             ng.len(),
             sorted.len()
         ));
-        for (check, id, ratio) in ng.iter().take(top) {
+        for (_, check, id, ratio) in ng.iter().take(top) {
             out.push_str(&format!(
                 "  NG {check}, element {id} ({}), ratio {ratio:.3}\n",
                 element_location(model, *id)
@@ -3965,7 +6528,7 @@ pub fn result_digest(
             out.push_str(&format!("  … {} more NG rows omitted\n", ng.len() - top));
         }
         out.push_str("highest design ratios:\n");
-        for (check, id, ratio) in sorted.iter().take(top.min(10)) {
+        for (_, check, id, ratio) in sorted.iter().take(top.min(10)) {
             out.push_str(&format!(
                 "  {check}, element {id} ({}), ratio {ratio:.3}\n",
                 element_location(model, *id)
@@ -4009,6 +6572,143 @@ pub fn interpretation_message(digest: &str, question: &str) -> String {
          never claim a change is already applied. Label uncertain coefficients or assumptions \
          \"partial / unverified\"."
     )
+}
+
+// ── Plan feedback loop (round 3) ───────────────────────────────────────
+//
+// After each plan step the step result digest goes back to the
+// model, which may revise the *remaining* steps.  A revision is a
+// fresh plan (remaining steps only), strictly re-validated by the
+// same parser as the original plan and re-approved by the user
+// before anything continues.  Stop conditions are explicit:
+// no revision, feedback-round cap reached, user stop, step failure
+// (a failed step stops the plan and is never fed back), plan done.
+
+/// Why the feedback loop stopped / will not ask again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeedbackStop {
+    /// Model replied without a revised plan.
+    NoRevision,
+    /// GUI-editable feedback-round cap reached (0 = loop disabled).
+    MaxRounds,
+    /// User stopped the plan.
+    UserStop,
+    /// A step failed validation/application.
+    StepFailed,
+    /// No remaining steps.
+    PlanDone,
+}
+
+impl FeedbackStop {
+    pub fn label(self) -> &'static str {
+        match self {
+            FeedbackStop::NoRevision => "no revision proposed",
+            FeedbackStop::MaxRounds => "feedback round limit reached",
+            FeedbackStop::UserStop => "stopped by user",
+            FeedbackStop::StepFailed => "step failed",
+            FeedbackStop::PlanDone => "plan finished",
+        }
+    }
+}
+
+/// Feedback-loop bookkeeping: rounds used vs the GUI-editable cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeedbackState {
+    pub rounds_used: u32,
+    pub max_rounds: u32,
+}
+
+impl FeedbackState {
+    pub fn new(max_rounds: u32) -> Self {
+        Self {
+            rounds_used: 0,
+            max_rounds: max_rounds.min(10),
+        }
+    }
+    /// Whether another feedback request may be sent.  `remaining`
+    /// is the number of plan steps not yet executed.
+    pub fn may_ask(&self, remaining: usize) -> Result<(), FeedbackStop> {
+        if remaining == 0 {
+            return Err(FeedbackStop::PlanDone);
+        }
+        if self.rounds_used >= self.max_rounds {
+            return Err(FeedbackStop::MaxRounds);
+        }
+        Ok(())
+    }
+}
+
+/// The exact feedback message sent after a plan step (previewable
+/// in the step log; the digest is the structured result digest plus
+/// the step's own execution lines / query output).
+pub fn step_feedback_message(
+    plan_title: &str,
+    step_index: usize,
+    total_steps: usize,
+    step_title: &str,
+    status: &str,
+    step_log: &[String],
+    digest: &str,
+    remaining_titles: &[String],
+) -> String {
+    let remaining = remaining_titles
+        .iter()
+        .enumerate()
+        .map(|(i, t)| format!("  {}. {t}", step_index + 2 + i))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "Multi-step plan \"{plan_title}\" progress: step {} of {total_steps} \"{step_title}\" finished with status: {status}.\n\
+         Step execution log:\n{}\n\
+         Current result digest:\n{digest}\n\
+         Remaining steps as originally planned:\n{remaining}\n\
+         Based on these intermediate results, decide whether the remaining steps should change. \
+         If they should, reply with exactly one JSON object {{\"plan\": {{\"title\": \"revised remaining steps\", \"steps\": [{{\"title\": \"…\", \"commands\": […]}}]}}, \"reply\": \"what changed and why\"}} \
+         containing ONLY the revised remaining steps (completed steps must not be repeated). \
+         The user will review and re-approve the revision before anything runs. \
+         If the remaining steps are still right, reply in plain text starting with NO_REVISION and one sentence why. \
+         Never claim a change is already applied; label uncertain values \"partial / unverified\".",
+        step_index + 1,
+        if step_log.is_empty() {
+            "(no log lines)".to_string()
+        } else {
+            step_log.join("\n")
+        }
+    )
+}
+
+/// Interpret a feedback reply: `Ok(Some(plan))` = revised remaining
+/// steps (strictly validated, step cap enforced), `Ok(None)` = no
+/// revision (plain text / NO_REVISION / empty command batch),
+/// `Err` = a revision was proposed but is invalid (the caller
+/// keeps the original plan and logs the reason).
+pub fn parse_plan_revision(reply: &AiReply, max_steps: usize) -> Result<Option<AiPlan>, String> {
+    match &reply.batch {
+        Some(batch) => match &batch.plan {
+            Some(plan) => {
+                if plan.steps.len() > max_steps {
+                    return Err(trf!(
+                        "revised plan has {} steps, over your maximum of {} (AI settings)",
+                        "修订计划有 {} 步，超过您设置的最大步数 {}（AI 设置）",
+                        plan.steps.len(),
+                        max_steps
+                    ));
+                }
+                Ok(Some(plan.clone()))
+            }
+            None => {
+                if batch.commands.is_empty() {
+                    Ok(None)
+                } else {
+                    Err(
+                        tr("feedback reply carried commands instead of a revised plan; ignored")
+                            .to_string(),
+                    )
+                }
+            }
+        },
+        None => Ok(None),
+    }
 }
 
 // ── System prompt ──────────────────────────────────────────────────────
@@ -4065,9 +6765,19 @@ Commands (\"op\" plus fields; no other fields are allowed):\n\
 - import_table {{template: \"nodes\"|\"elements\", text: CSV/TSV table text, unit_scale? (default 1, 0.001 = mm), on_error?: \"abort\" (default) | \"skip\"}} (nodes columns id?,x,y,z; elements columns id?,i,j,section?,material?,type? beam|column|truss; ids are model numbers, section/material by existing library name; DXF/IFC file import is GUI-only)\n\
 - run_analysis {{kind?: \"static\" (default full analysis incl. modal/buckling/p_delta/stages when configured) | \"nonlinear\"}}\n\
 - query_results {{kind: \"displacements\"|\"reactions\"|\"forces\"|\"design_ratios\"|\"digest\", ids?, top_n?}} (digest = structured summary with NG list)\n\
+- create_structure_group {{name, elements: [ids/refs]}}, create_boundary_group {{name, nodes: [ids/refs]}}, create_load_group {{name, case_ids: [ids]}}\n\
+- create_stage {{name, duration_days, elements_on?: [{{group, age_days? (default 7)}}], elements_off?: [group names], boundaries_on?/boundaries_off?: [group names], loads_on?/loads_off?: [group names], extra_steps_days?: [days within duration]}} (groups must exist; create them first in the same batch)\n\
+- delete_stage {{name}}\n\
+- set_mesh {{target_size_m?, min_angle_deg? (0-35), max_nodes?, smooth_iterations?, adaptive_fraction? (0-1), reset?}} (free-mesh settings, stored with project views)\n\
+- generate_mesh {{kind: \"area\"|\"free\"|\"box\", corners?: [4 node ids/refs], nx?, ny?, polygon?: [[x,y],...], holes?: [[[x,y],...]], plane?: \"xy\"|\"xz\"|\"yz\", offset_m?, target_size_m?, min_angle_deg?, max_nodes?, origin?: [x,y,z], size_m?: [dx,dy,dz], divisions?: [nx,ny,nz], thickness_m?, triangles?, material_id?}} (only fields of the kind)\n\
+- set_design {{kind: \"steel\"|\"concrete\"|\"steel_intl\"|\"timber\"|\"seismic\"|\"composite\"|\"building\"|\"bridge\"|\"connections\"|\"psc\", combos_uls?: [combination ids], combos_sls?: [ids] (steel/steel_intl/timber), combos_quasi?: [ids] (concrete/building), coefficients?: {{key: value}} (keys as in the GUI coefficient grid, e.g. steel gamma_x_i), reset_coefficients?}}\n\
+- run_design {{kind}} (starts that design check), query_design {{kind?, ids?, top_n?}} (ratios, NG marked)\n\
+- create_template {{template: \"frame\"|\"continuous_bridge\"|\"truss\"|\"bent\", origin?: [x,y,z], replace?, section_id?, material_id?, x_bays_m?: [..], storeys_m?: [..], y_bays_m?: [..], spans_m?: [..], pier_height_m?, divisions_per_span?, span_m?, height_m?, panels?, truss_kind?: \"pratt\"|\"howe\"|\"warren\"|\"k\", spacing_m?, frames?, base?: \"fixed\"|\"pinned\"|\"free\"}} (only fields of the template; frame/truss/bent/bridge defaults apply when omitted)\n\
 - model_summary {{}}\n\
 \n\
-For a multi-step task, instead of \"commands\" return {{\"plan\": {{\"title\": \"…\", \"steps\": [{{\"title\": \"…\", \"commands\": [...]}}]}}, \"reply\": \"…\"}}. The user approves the plan, then confirms each mutating step separately (queries auto-run); keep plans short and each step self-contained, because you are not re-asked between steps and cannot see intermediate results.\n\
+For a multi-step task, instead of \"commands\" return {{\"plan\": {{\"title\": \"…\", \"steps\": [{{\"title\": \"…\", \"commands\": [...]}}]}}, \"reply\": \"…\"}}. The user approves the plan, then confirms each mutating step separately (queries auto-run). After each step you receive its execution log and a result digest and may revise the remaining steps (reply with a plan containing only the revised remaining steps) or answer NO_REVISION; a revision is re-validated and re-approved by the user before it runs. Keep plans short and each step self-contained.\n\
+\n\
+The user may attach a viewport screenshot image; use it only as visual context for the current model view and say so if it is unclear. Never invent ids or values that are neither in the model summary nor visible in the image.\n\
 \n\
 Honesty rules: if a value, coefficient or assumption is uncertain, label it \
 \"partial / unverified\" in the reply and say what would verify it. Do not \
@@ -4166,6 +6876,49 @@ pub fn demo_interpret_reply() -> AiReply {
         }"#,
     )
     .expect("demo interpretation is valid");
+    AiReply {
+        text: batch.reply.clone(),
+        batch: Some(batch),
+    }
+}
+
+/// Canned demo feedback revision (`NX_AI_DEMO=1` plan mode): the
+/// feedback loop receives a revised remaining-steps plan through
+/// the same strict validation / re-approval path as a real reply.
+pub fn demo_feedback_reply() -> AiReply {
+    let batch = parse_batch_json(
+        r#"{
+          "reply": "[DEMO] Revised remaining steps after step feedback (NX_AI_DEMO=1, no network): combination factor raised to 1.4DL based on the step digest. Re-approve to continue.",
+          "plan": {
+            "title": "[DEMO] Revised remaining steps",
+            "steps": [
+              {"title": "Create combination 1.4DL (revised)",
+               "commands": [{"op": "create_combination", "name": "1.4DL", "terms": [{"case_id": 0, "factor": 1.4}]}]},
+              {"title": "Run analysis and summarise",
+               "commands": [{"op": "run_analysis"}, {"op": "query_results", "kind": "digest", "top_n": 5}]}
+            ]
+          }
+        }"#,
+    )
+    .expect("demo feedback revision is valid");
+    AiReply {
+        text: batch.reply.clone(),
+        batch: Some(batch),
+    }
+}
+
+/// Canned demo template proposal (`NX_AI_DEMO_TEMPLATE=1`).
+pub fn demo_template_reply() -> AiReply {
+    let batch = parse_batch_json(
+        r#"{
+          "reply": "[DEMO] Canned template proposal (NX_AI_DEMO=1, no network): a 3-bay, 3-storey frame template. Confirm to apply it as one undo step.",
+          "commands": [
+            {"op": "create_template", "template": "frame",
+             "x_bays_m": [6, 6, 6], "storeys_m": [4.5, 3.6, 3.6]}
+          ]
+        }"#,
+    )
+    .expect("demo template batch is valid");
     AiReply {
         text: batch.reply.clone(),
         batch: Some(batch),
@@ -4488,7 +7241,10 @@ mod tests {
         let text = run_query(&model, Some(&result), &[], &q.commands[0]);
         assert!(text.contains("-50.00"), "{text}");
         // Design ratios sorted descending; empty → honest message.
-        let ratios = vec![("Steel".to_string(), 0, 0.5), ("Steel".to_string(), 1, 1.2)];
+        let ratios = vec![
+            ("steel".to_string(), "Steel".to_string(), 0, 0.5),
+            ("steel".to_string(), "Steel".to_string(), 1, 1.2),
+        ];
         let q = parse_batch_json(r#"{"commands":[{"op":"query_results","kind":"design_ratios"}]}"#)
             .unwrap();
         let text = run_query(&model, None, &ratios, &q.commands[0]);
@@ -4835,8 +7591,8 @@ mod tests {
         result.member_end_forces = vec![[0.0; 12], [0.0; 12]];
         result.member_end_forces[1][4] = -80_000.0; // My element 1
         let ratios = vec![
-            ("Steel design".to_string(), 0, 0.5),
-            ("Steel design".to_string(), 1, 1.25),
+            ("steel".to_string(), "Steel design".to_string(), 0, 0.5),
+            ("steel".to_string(), "Steel design".to_string(), 1, 1.25),
         ];
         let digest = result_digest(&model, Some(&result), &ratios, 5);
         assert!(digest.contains("uz = -12.000 at node 1"), "{digest}");
@@ -4917,6 +7673,411 @@ mod tests {
         }
         .sanitized();
         assert_eq!(clamped.max_plan_steps, MAX_PLAN_STEPS as u32);
+    }
+
+    // ── Round 3 tests ──────────────────────────────────────────────
+
+    #[test]
+    fn feedback_loop_mock_revision_no_revision_and_caps() {
+        // Mock LLM fixtures: first feedback revises, second declines.
+        let revised = parse_plan_revision(&demo_feedback_reply(), 8).unwrap();
+        let revised = revised.expect("demo feedback revises");
+        assert_eq!(revised.steps.len(), 2);
+        assert!(revised.steps[0].title.contains("revised"));
+        let declined = AiReply {
+            text: "NO_REVISION — still right.".into(),
+            batch: None,
+        };
+        assert!(parse_plan_revision(&declined, 8).unwrap().is_none());
+        // Commands instead of a plan are rejected as a revision.
+        let err = parse_plan_revision(&demo_reply(), 8).unwrap_err();
+        assert!(
+            err.contains("instead of a revised plan") || err.contains("修订"),
+            "{err}"
+        );
+        // Step cap enforced on revisions.
+        assert!(parse_plan_revision(&demo_feedback_reply(), 1).is_err());
+        // Stop conditions.
+        let mut state = FeedbackState::new(2);
+        assert!(state.may_ask(1).is_ok());
+        state.rounds_used = 2;
+        assert_eq!(state.may_ask(1), Err(FeedbackStop::MaxRounds));
+        assert_eq!(state.may_ask(0), Err(FeedbackStop::PlanDone));
+        assert_eq!(
+            FeedbackState::new(0).may_ask(3),
+            Err(FeedbackStop::MaxRounds),
+            "0 disables the loop"
+        );
+        // Feedback message carries digest, remaining steps, protocol.
+        let msg = step_feedback_message(
+            "P",
+            0,
+            3,
+            "S1",
+            "done",
+            &["line".into()],
+            "digest-text",
+            &["S2".into(), "S3".into()],
+        );
+        assert!(msg.contains("digest-text") && msg.contains("NO_REVISION"));
+        assert!(msg.contains("2. S2") && msg.contains("re-approve"));
+    }
+
+    #[test]
+    fn stage_and_group_commands_create_validate_and_delete() {
+        let model = fixture_model();
+        let batch = parse_batch_json(
+            r#"{"commands":[
+              {"op":"create_structure_group","name":"G1","elements":[0]},
+              {"op":"create_boundary_group","name":"B1","nodes":[0]},
+              {"op":"create_load_group","name":"L1","case_ids":[0]},
+              {"op":"create_stage","name":"CS1","duration_days":30,
+               "elements_on":[{"group":"G1","age_days":7}],
+               "boundaries_on":["B1"],"loads_on":["L1"],
+               "extra_steps_days":[10,20]}
+            ]}"#,
+        )
+        .unwrap();
+        assert!(batch.has_mutations());
+        let (m, outcome) = apply_batch(&model, &batch).unwrap();
+        assert!(outcome.changed);
+        let c = m.construction();
+        assert_eq!(c.stages.len(), 1);
+        assert_eq!(c.stages[0].name, "CS1");
+        assert_eq!(c.structure_groups[0].ids, vec![0]);
+        assert!(model_summary(&m).contains("CS1"));
+        // Unknown group rejects the whole batch atomically.
+        let bad = parse_batch_json(
+            r#"{"commands":[{"op":"create_stage","name":"CS2","duration_days":10,
+               "elements_on":[{"group":"nope"}]}]}"#,
+        )
+        .unwrap();
+        assert!(apply_batch(&m, &bad).is_err());
+        assert_eq!(m.construction().stages.len(), 1);
+        // Duplicate stage / group names rejected.
+        let dup = parse_batch_json(
+            r#"{"commands":[{"op":"create_stage","name":"CS1","duration_days":1}]}"#,
+        )
+        .unwrap();
+        assert!(apply_batch(&m, &dup).is_err());
+        // Delete stage.
+        let del = parse_batch_json(r#"{"commands":[{"op":"delete_stage","name":"CS1"}]}"#).unwrap();
+        let (m, _) = apply_batch(&m, &del).unwrap();
+        assert!(m.construction().stages.is_empty());
+        assert!(apply_batch(&m, &del).is_err(), "missing stage errors");
+        // Strict fields / ranges.
+        assert!(
+            parse_batch_json(
+                r#"{"commands":[{"op":"create_stage","name":"X","duration_days":-1}]}"#
+            )
+            .is_err()
+        );
+        assert!(
+            parse_batch_json(
+                r#"{"commands":[{"op":"create_stage","name":"X","duration_days":1,"bogus":1}]}"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn mesh_config_and_generation_commands() {
+        let model = fixture_model();
+        // set_mesh merges over current settings, outcome carries them.
+        let batch = parse_batch_json(
+            r#"{"commands":[{"op":"set_mesh","target_size_m":0.25,"min_angle_deg":18}]}"#,
+        )
+        .unwrap();
+        let (_m, outcome) = apply_batch(&model, &batch).unwrap();
+        let settings = outcome.mesh_settings.expect("mesh settings");
+        assert_eq!(settings.target_size, 0.25);
+        assert_eq!(settings.min_angle_deg, 18.0);
+        assert_eq!(settings.max_nodes, 20_000, "untouched fields keep current");
+        // Area mesh between the fixture corners.
+        let batch = parse_batch_json(
+            r#"{"commands":[{"op":"generate_mesh","kind":"area","corners":[0,1,2,3],
+               "nx":3,"ny":2,"thickness_m":0.15}]}"#,
+        )
+        .unwrap();
+        let (m, outcome) = apply_batch(&model, &batch).unwrap();
+        assert_eq!(m.plates().plates.len(), 6);
+        assert!(outcome.lines[0].contains("3×2"));
+        // Free mesh of a square with a hole.
+        let batch = parse_batch_json(
+            r#"{"commands":[{"op":"generate_mesh","kind":"free",
+               "polygon":[[0,0],[4,0],[4,3],[0,3]],
+               "holes":[[[1.5,1],[2.5,1],[2.5,2],[1.5,2]]],
+               "target_size_m":1.0,"thickness_m":0.2}]}"#,
+        )
+        .unwrap();
+        let (m, outcome) = apply_batch(&model, &batch).unwrap();
+        assert!(!m.plates().plates.is_empty());
+        assert!(outcome.lines[0].contains("triangle") || outcome.lines[0].contains("三角形"));
+        // Box mesh.
+        let batch = parse_batch_json(
+            r#"{"commands":[{"op":"generate_mesh","kind":"box","origin":[0,0,0],
+               "size_m":[2,1,1],"divisions":[2,1,1]}]}"#,
+        )
+        .unwrap();
+        let (m, _) = apply_batch(&model, &batch).unwrap();
+        assert_eq!(m.solids().solids.len(), 2);
+        // Irrelevant fields / bad kinds rejected strictly.
+        assert!(parse_batch_json(
+            r#"{"commands":[{"op":"generate_mesh","kind":"area","corners":[0,1,2,3],"polygon":[[0,0],[1,0],[1,1]]}]}"#
+        )
+        .is_err());
+        assert!(
+            parse_batch_json(r#"{"commands":[{"op":"generate_mesh","kind":"tetra"}]}"#).is_err()
+        );
+        assert!(parse_batch_json(r#"{"commands":[{"op":"set_mesh"}]}"#).is_err());
+    }
+
+    #[test]
+    fn design_config_run_and_query_commands() {
+        let mut model = fixture_model();
+        let combo = model.add_load_combination("ULS1").unwrap();
+        // Configure steel: combos + a coefficient by GUI key.
+        let batch = parse_batch_json(&format!(
+            r#"{{"commands":[{{"op":"set_design","kind":"steel",
+               "combos_uls":[{}],"coefficients":{{"gamma_x_i":1.1}}}}]}}"#,
+            combo.0
+        ))
+        .unwrap();
+        let (m, outcome) = apply_batch(&model, &batch).unwrap();
+        assert_eq!(m.loads().steel.combos_uls, vec![combo.0]);
+        assert!((m.loads().steel.coeff.gamma_x_i - 1.1).abs() < 1e-12);
+        assert!(outcome.lines[0].contains("gamma_x_i=1.1"));
+        // Unknown coefficient key / combo id / irrelevant role rejected.
+        let bad = parse_batch_json(
+            r#"{"commands":[{"op":"set_design","kind":"steel","coefficients":{"nope":1}}]}"#,
+        )
+        .unwrap();
+        assert!(apply_batch(&m, &bad).is_err());
+        let bad = parse_batch_json(
+            r#"{"commands":[{"op":"set_design","kind":"steel","combos_uls":[999]}]}"#,
+        )
+        .unwrap();
+        assert!(apply_batch(&m, &bad).is_err());
+        assert!(
+            parse_batch_json(
+                r#"{"commands":[{"op":"set_design","kind":"seismic","combos_sls":[0]}]}"#
+            )
+            .is_err()
+        );
+        // Reset restores code defaults.
+        let batch = parse_batch_json(
+            r#"{"commands":[{"op":"set_design","kind":"steel","reset_coefficients":true}]}"#,
+        )
+        .unwrap();
+        let (m, _) = apply_batch(&m, &batch).unwrap();
+        assert_eq!(
+            m.loads().steel.coeff,
+            structural_model::steel_design::SteelDesignData::default().coeff
+        );
+        // run_design is auto-run (not mutating), query_design filters.
+        let batch =
+            parse_batch_json(r#"{"commands":[{"op":"run_design","kind":"concrete"}]}"#).unwrap();
+        assert!(!batch.has_mutations());
+        let (_m, outcome) = apply_batch(&m, &batch).unwrap();
+        assert_eq!(outcome.run_design.as_deref(), Some("concrete"));
+        let ratios = vec![
+            ("steel".to_string(), "Steel design".to_string(), 0, 1.25),
+            (
+                "concrete".to_string(),
+                "Concrete design".to_string(),
+                1,
+                0.5,
+            ),
+        ];
+        let q = parse_batch_json(r#"{"commands":[{"op":"query_design","kind":"steel"}]}"#).unwrap();
+        let text = run_query(&m, None, &ratios, &q.commands[0]);
+        assert!(
+            text.contains("1.250 NG") && !text.contains("0.500"),
+            "{text}"
+        );
+        let q =
+            parse_batch_json(r#"{"commands":[{"op":"query_design","kind":"timber"}]}"#).unwrap();
+        let text = run_query(&m, None, &ratios, &q.commands[0]);
+        assert!(text.contains("run_design"), "{text}");
+        assert!(parse_batch_json(r#"{"commands":[{"op":"run_design","kind":"nope"}]}"#).is_err());
+    }
+
+    #[test]
+    fn template_library_all_kinds_and_validation() {
+        let model = EditModel::new();
+        // Frame (wizard reuse).
+        let batch = parse_batch_json(
+            r#"{"commands":[{"op":"create_template","template":"frame",
+               "x_bays_m":[6,6],"storeys_m":[4,3.5]}]}"#,
+        )
+        .unwrap();
+        let (m, outcome) = apply_batch(&model, &batch).unwrap();
+        assert_eq!(m.n_nodes(), 9);
+        assert!(outcome.lines[0].contains("frame") || outcome.lines[0].contains("框架"));
+        // Continuous-beam bridge: 2 spans, piers.
+        let batch = parse_batch_json(
+            r#"{"commands":[{"op":"create_template","template":"continuous_bridge",
+               "spans_m":[30,40],"pier_height_m":8,"divisions_per_span":5}]}"#,
+        )
+        .unwrap();
+        let (m, _) = apply_batch(&model, &batch).unwrap();
+        assert_eq!(m.n_members(), 10 + 3, "deck divisions + 3 piers");
+        assert_eq!(m.supports().len(), 3);
+        // Truss (wizard reuse) + bent.
+        let batch = parse_batch_json(
+            r#"{"commands":[{"op":"create_template","template":"truss","span_m":24,
+               "height_m":3,"panels":8,"truss_kind":"pratt"}]}"#,
+        )
+        .unwrap();
+        let (m, _) = apply_batch(&model, &batch).unwrap();
+        assert!(m.n_members() > 20);
+        let batch = parse_batch_json(
+            r#"{"commands":[{"op":"create_template","template":"bent","span_m":18,
+               "height_m":9,"spacing_m":6,"frames":3}]}"#,
+        )
+        .unwrap();
+        let (m, _) = apply_batch(&model, &batch).unwrap();
+        assert_eq!(m.n_nodes(), 12);
+        assert_eq!(m.supports().len(), 6);
+        // Replace clears geometry; preview line says so.
+        let batch = parse_batch_json(
+            r#"{"commands":[{"op":"create_template","template":"bent","frames":1,"replace":true}]}"#,
+        )
+        .unwrap();
+        let (m2, outcome) = apply_batch(&m, &batch).unwrap();
+        assert_eq!(m2.n_nodes(), 4);
+        assert!(
+            outcome.lines[0].contains("REPLACES") || outcome.lines[0].contains("替换"),
+            "{}",
+            outcome.lines[0]
+        );
+        // Irrelevant fields / ranges rejected.
+        assert!(
+            parse_batch_json(
+                r#"{"commands":[{"op":"create_template","template":"frame","span_m":10}]}"#
+            )
+            .is_err()
+        );
+        assert!(
+            parse_batch_json(
+                r#"{"commands":[{"op":"create_template","template":"truss","panels":7}]}"#
+            )
+            .is_err()
+        );
+        assert!(
+            parse_batch_json(
+                r#"{"commands":[{"op":"create_template","template":"bent","frames":0}]}"#
+            )
+            .is_err()
+        );
+        // GUI picker command from prefs validates + applies.
+        let cmd = template_command_from_prefs("frame", &TemplatePrefs::default(), false);
+        let batch = AiBatch {
+            commands: vec![cmd],
+            reply: String::new(),
+            plan: None,
+        };
+        let (m, _) = apply_batch(&model, &batch).unwrap();
+        assert_eq!(m.n_nodes(), 16);
+        // Demo template batch is valid.
+        assert!(demo_template_reply().batch.is_some());
+    }
+
+    #[test]
+    fn screenshot_png_base64_and_caps() {
+        // Known base64 vectors.
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        // PNG structure + compression beats stored for a flat image.
+        let (w, h) = (64u32, 48u32);
+        let rgba = vec![200u8, 30, 30, 255].repeat((w * h) as usize);
+        let png = encode_png_rgba(w, h, &rgba);
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert!(png.len() < (w * h) as usize, "compressed: {}", png.len());
+        // Gradient screenshot prepares within caps and downscales.
+        let (w, h) = (800u32, 500u32);
+        let mut rgba = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                rgba.extend_from_slice(&[(x % 256) as u8, (y % 256) as u8, 128, 255]);
+            }
+        }
+        let prepared = prepare_screenshot(w, h, &rgba, 400, 1024).unwrap();
+        assert!(prepared.image.width <= 400);
+        assert!(prepared.image.bytes <= 1024 * 1024);
+        assert_eq!(prepared.image.media_type, "image/png");
+        // Tiny cap errors naming the sizes instead of sending
+        // (incompressible noise so even 160 px exceeds 1 KiB).
+        let mut noise = Vec::new();
+        let mut seed = 0x1234_5678u32;
+        for _ in 0..(w * h) {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            noise.extend_from_slice(&[
+                (seed >> 24) as u8,
+                (seed >> 16) as u8,
+                (seed >> 8) as u8,
+                255,
+            ]);
+        }
+        let err = prepare_screenshot(w, h, &noise, 1600, 1).unwrap_err();
+        assert!(err.contains("KiB"), "{err}");
+        // Request body: image_url part, no key, text part kept.
+        let prefs = AiPrefs::default();
+        let msg = ChatMessage::user_with_image("look", prepared.image.clone());
+        let body = chat_request_body(&prefs, &[msg], false, false);
+        let parts = &body["messages"][0]["content"];
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[1]["type"], "image_url");
+        assert!(
+            parts[1]["image_url"]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+        // Plain messages stay plain strings (rounds 1–2 byte shape).
+        let body = chat_request_body(&prefs, &[ChatMessage::user("hi")], false, false);
+        assert_eq!(body["messages"][0]["content"], "hi");
+        // Image rejection maps to the graceful error.
+        let e = map_http_status_image(
+            400,
+            r#"{"error":{"message":"image input not supported by this model"}}"#,
+            true,
+        );
+        assert!(matches!(e, AiError::ImageRejected(_)));
+        assert!(e.message().contains("multimodal") || e.message().contains("多模态"));
+        let e = map_http_status_image(400, r#"{"error":{"message":"bad tools"}}"#, true);
+        assert!(matches!(e, AiError::Http(400, _)));
+    }
+
+    #[test]
+    fn round3_prefs_defaults_sanitize_and_old_json() {
+        let prefs = AiPrefs::default();
+        assert_eq!(prefs.max_feedback_rounds, 3);
+        assert_eq!(prefs.screenshot_max_kb, 1024);
+        assert_eq!(prefs.screenshot_max_dim, 1600);
+        assert!(prefs.templates.is_default());
+        let old: AiPrefs = serde_json::from_str(r#"{"preset":"deepseek"}"#).unwrap();
+        assert_eq!(old.max_feedback_rounds, 3);
+        assert!(old.templates.is_default());
+        let clamped = AiPrefs {
+            max_feedback_rounds: 99,
+            screenshot_max_kb: 1,
+            screenshot_max_dim: 99999,
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(clamped.max_feedback_rounds, 10);
+        assert_eq!(clamped.screenshot_max_kb, 64);
+        assert_eq!(clamped.screenshot_max_dim, 4096);
+        // Round-trip keeps template parameters.
+        let mut prefs = AiPrefs::default();
+        prefs.templates.truss_span_m = 30.0;
+        let text = serde_json::to_string(&prefs).unwrap();
+        let back: AiPrefs = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.templates.truss_span_m, 30.0);
+        assert!(!text.contains("api_key"), "empty key not written: {text}");
     }
 
     /// Every literal passed to `tr` here has a Chinese entry.

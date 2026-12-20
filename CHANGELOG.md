@@ -11,6 +11,34 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+### AI 助手 AI assistant
+
+- AI 助手第 3 轮（partial）：多步计划**反馈闭环**——每步完成
+  后把执行日志与结果摘要回传模型，模型可修订剩余步骤，修订
+  计划严格再校验并须用户重新批准才继续；最大反馈轮数可调
+  （默认 3，0 关闭），停止条件为无修订/达上限/用户停止/步骤
+  失败，修订记录入计划修订日志（partial：摘要在步骤结束时
+  生成，分析任务仍在运行时可能缺失新结果）。新命令：
+  `create_structure_group` / `create_boundary_group` /
+  `create_load_group` / `create_stage` / `delete_stage`
+  （施工阶段/组创建，未知组整批拒绝）、`set_mesh` /
+  `generate_mesh`（area/free/box 网格配置与生成，set_mesh 存
+  项目视图不进撤销栈）、`set_design` / `run_design` /
+  `query_design`（十类设计验算组合/系数配置、运行、按类查询
+  比值与 NG）、`create_template`。**截图输入**：合成整窗 PNG
+  按可调上限（默认 1024 KiB / 1600 px）缩小压缩，缩略图预览
+  与披露后以 `image_url` 发往配置端点供多模态模型，模型拒绝
+  图片时明确报错（partial：整窗含面板，非裁剪视口）。
+  **模板库**：框架/连续梁桥/桁架/排架参数化模板，AI 命令与
+  GUI 选择器（AI Template Library）同一路径，参数可调可重置
+  并持久化、范围校验、预览确认、一步撤销（partial：桥单梁线
+  加墩柱、排架屋面梁铰接简化）。新命令 AI Template Library /
+  AI Screenshot Attachment 仅 Ribbon + 命令面板。安全规则
+  不变：密钥仅本地设置、修改必确认、查询自动、上下文可预览、
+  图片只发往配置端点。命令 316 → 318，注册表
+  136/241/164（541）→ 136/243/164（543）。
+
+
 ## [0.6.0] - 2026-12-20
 
 自 0.5.0 以来的主要更新。标注 partial 的功能与系数见各条目与
