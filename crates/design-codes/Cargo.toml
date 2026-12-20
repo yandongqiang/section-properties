@@ -11,5 +11,5 @@ readme = "README.md"
 publish = false
 
 [dependencies]
-section-properties = { path = "../section-properties", version = "0.5" }
+section-properties = { path = "../section-properties", version = "0.6" }
 serde = { version = "1.0", features = ["derive"] }

@@ -792,7 +792,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "design-codes"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "section-properties",
  "serde",
@@ -2133,7 +2133,7 @@ dependencies = [
 
 [[package]]
 name = "nx-i18n"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "egui",
 ]
@@ -3072,7 +3072,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "section-properties"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "csv",
  "nx-i18n",
@@ -3338,7 +3338,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "structural-analysis"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "design-codes",
  "section-properties",
@@ -3347,7 +3347,7 @@ dependencies = [
 
 [[package]]
 name = "structural-model"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "design-codes",
  "nx-i18n",
@@ -3749,7 +3749,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "viewport-poc"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "design-codes",
  "eframe",

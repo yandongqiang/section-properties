@@ -11,6 +11,13 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+自 0.5.0 以来的主要更新。标注 partial 的功能与系数见各条目与
+[partial 清单](docs/partial-清单.md)，未经复核请勿用于正式工程设计。
+
+### 建模 Modeling
+
 - MODELING M4b 导入与协同下（表格+IFC+AI）：**CSV/TSV 表格
   批量导入**——粘贴或读文件，五张模板（节点/单元/截面/
   材料/节点荷载，模板可保存 CSV/复制到剪贴板），分隔符
@@ -106,6 +113,8 @@ are labelled in the UI/reports and are all GUI-editable.
   类型。命令 302 → 306，注册表 129/234/164 → 131/236/164
   （531）。Windows/HiDPI/IME 真机未测。
 
+### AI 助手 AI assistant
+
 - AI 助手第 2 轮（partial）：分析配置命令 `set_analysis`
   （linear/P-Δ/屈曲/模态/非线性控制/施工阶段时变开关，与类型
   无关字段拒绝）、荷载组合创建/修改/删除、`run_analysis`
@@ -116,6 +125,13 @@ are labelled in the UI/reports and are all GUI-editable.
   流式回复（不支持时回退整段，流式取消中止连接）。安全规则
   不变：密钥仅本地设置、修改必确认、查询自动、上下文可预览。
   注册表与命令计数不变（129/234/164，302 条命令）。
+
+- AI 助手（第 1 轮，partial）：OpenAI 兼容 API（OpenAI / DeepSeek /
+  通义千问 / Kimi / Ollama 预设），模型摘要上下文可预览，类型化命令
+  批次预览确认后原子应用（一步撤销），查询自动执行；密钥仅存本地
+  设置（明文，见手册第 11 章）。无流式输出、无多步规划。
+
+### 界面 GUI
 
 - GUI 优化 G4（真机适配，代码侧准备）：窗口位置/最大化状态持久化
   （还原几何单独保存，明显屏外位置自动移回）；修复界面字号
@@ -152,15 +168,21 @@ are labelled in the UI/reports and are all GUI-editable.
   Ribbon 页签按建模→荷载→分析→设计→结果→工具工作流分组（命令不增减）；
   状态栏补未保存标记与求解器后端。301 条命令全部可达。
 
+### 分析 Analysis
+
 - 非线性深化：集中塑性铰（骨架可编辑）、荷载/位移/弧长三控制、
   间隙/接触迭代、非线性施工阶段状态传递。
+
+### 网格 Mesh
+
 - 网格深化：自由三角形网格（多边形+孔洞、尺寸场、加密区）、
   光顺/质量优化、ZZ 指标自适应加密。
+
+### 手册 Documentation
+
 - 用户手册：docs/ 中文手册与 partial 用户版清单。
-- AI 助手（第 1 轮，partial）：OpenAI 兼容 API（OpenAI / DeepSeek /
-  通义千问 / Kimi / Ollama 预设），模型摘要上下文可预览，类型化命令
-  批次预览确认后原子应用（一步撤销），查询自动执行；密钥仅存本地
-  设置（明文，见手册第 11 章）。无流式输出、无多步规划。
+
+### 发布工程 Release engineering
 
 - 更新提示（仅提示、不自动下载）：启动时每天至多一次向 GitHub 查询最新
   版本号，发现新版在 Ribbon 下方显示横幅（打开下载页 / 稍后提醒 / 跳过
@@ -229,4 +251,5 @@ MIDAS Civil NX（复刻方向，非官方产品）。命令注册表共 521 项�
 - Windows 真机（真实 GPU、HiDPI、中文输入法）验收进行中。
 - Rating（荷载等级评定）明确不做，注册表中标记为延期。
 
+[0.6.0]: https://github.com/yandongqiang/section-properties/releases/tag/v0.6.0
 [0.5.0]: https://github.com/yandongqiang/section-properties/releases/tag/v0.5.0
