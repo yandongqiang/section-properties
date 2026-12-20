@@ -15,6 +15,15 @@
 //! Import Analysis Result, Dynamic Report and Convert Meta Files stay
 //! placeholders.
 //!
+//! MODELING M4b (2026-12-20): **table batch import** (CSV/TSV paste
+//! or file; nodes / elements / sections / materials / nodal-loads
+//! templates, column mapping, error-row report, skip-or-abort,
+//! dry-run preview, one undo step; no xlsx dependency) and **IFC
+//! import** (bounded subset: beam/column/member axis + parametric
+//! profiles, plate/slab/wall, unit from the file, skipped report,
+//! preview before replace/merge — partial, no real Revit sample
+//! yet).
+//!
 //! MODELING M4a (2026-12-20): DXF import expands real drawing
 //! entities (LWPOLYLINE/POLYLINE bulge, ARC/CIRCLE, INSERT one level)
 //! with `$INSUNITS` conversion, a preview report (nothing skipped
@@ -36,8 +45,15 @@ use viewport_poc::dxf_model::{
     export_dxf, import_dxf_with, preview_dxf, underlay_segments, underlay_snap_points,
 };
 use viewport_poc::ifc::export_ifc;
+use viewport_poc::ifc_import::{
+    DEFAULT_IFC_TOL_MM, IFC_IMPORT_STATUS, IfcImportOptions, IfcPreview, import_ifc, preview_ifc,
+};
 use viewport_poc::mgt::{export_mgt, import_mgt, merge_models};
 use viewport_poc::results_export::{self, Delimiter, ResultTable};
+use viewport_poc::table_import::{
+    DEFAULT_TABLE_TOL_MM, DEFAULT_UNIT_SCALE, OnError, TABLE_IMPORT_STATUS, TableImportOptions,
+    TableImportReport, TableTemplate, apply_table_import,
+};
 
 use super::super::actions::{DialogOutcome, pick_io_file};
 use super::super::theme;
@@ -56,6 +72,10 @@ pub enum IoTool {
     ExportDxf,
     /// DXF underlay tracing layer (M4a; Ribbon + palette only).
     DxfUnderlay,
+    /// CSV/TSV table batch import (M4b; Ribbon + palette only).
+    ImportTable,
+    /// IFC import, bounded subset (M4b; Ribbon + palette only).
+    ImportIfc,
     ExportIfc,
     ResultsCsv,
     DesignTables,
@@ -65,12 +85,14 @@ pub enum IoTool {
 
 impl IoTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [IoTool; 10] = [
+    pub const ALL: [IoTool; 12] = [
         IoTool::ImportMgt,
         IoTool::ExportMgt,
         IoTool::ImportDxf,
         IoTool::ExportDxf,
         IoTool::DxfUnderlay,
+        IoTool::ImportTable,
+        IoTool::ImportIfc,
         IoTool::ExportIfc,
         IoTool::ResultsCsv,
         IoTool::DesignTables,
@@ -85,6 +107,8 @@ impl IoTool {
             IoTool::ImportDxf => "Import DXF File",
             IoTool::ExportDxf => "Export DXF File",
             IoTool::DxfUnderlay => "DXF Underlay (Tracing)",
+            IoTool::ImportTable => "Import Table (CSV/TSV)",
+            IoTool::ImportIfc => "Import IFC File",
             IoTool::ExportIfc => "Export IFC File",
             IoTool::ResultsCsv => "Results CSV Export",
             IoTool::DesignTables => "Design Result Tables",
@@ -97,7 +121,8 @@ impl IoTool {
         match self {
             IoTool::ImportMgt | IoTool::ExportMgt => "model.mgt",
             IoTool::ImportDxf | IoTool::ExportDxf | IoTool::DxfUnderlay => "model.dxf",
-            IoTool::ExportIfc => "model.ifc",
+            IoTool::ImportTable => "nodes.csv",
+            IoTool::ImportIfc | IoTool::ExportIfc => "model.ifc",
             IoTool::ResultsCsv => "results.csv",
             IoTool::DesignTables => "design_results.csv",
             IoTool::ExcelReport => "excel_report.csv",
@@ -109,14 +134,28 @@ impl IoTool {
         match self {
             IoTool::ImportMgt | IoTool::ExportMgt => "mgt",
             IoTool::ImportDxf | IoTool::ExportDxf | IoTool::DxfUnderlay => "dxf",
-            IoTool::ExportIfc => "ifc",
+            IoTool::ImportTable => "csv",
+            IoTool::ImportIfc | IoTool::ExportIfc => "ifc",
             IoTool::ResultsCsv | IoTool::DesignTables | IoTool::ExcelReport => "csv",
             IoTool::MctShell => "mct",
         }
     }
 
     fn is_import(self) -> bool {
-        matches!(self, IoTool::ImportMgt | IoTool::ImportDxf)
+        matches!(
+            self,
+            IoTool::ImportMgt | IoTool::ImportDxf | IoTool::ImportTable | IoTool::ImportIfc
+        )
+    }
+
+    /// Whole-model imports offer replace/merge; the table import
+    /// always applies onto the current model (ids/names resolve
+    /// against it), so it has no replace/merge choice.
+    fn is_whole_model_import(self) -> bool {
+        matches!(
+            self,
+            IoTool::ImportMgt | IoTool::ImportDxf | IoTool::ImportIfc
+        )
     }
 }
 
@@ -164,12 +203,40 @@ pub struct IoDraft {
     /// Layer mapping rows being edited (seeded from the persisted
     /// table + the previewed layers; persisted on import).
     pub dxf_mappings: Vec<LayerMapping>,
+    /// Table import (M4b): chosen template + pasted/loaded text.
+    pub table_template: TableTemplate,
+    pub table_text: String,
+    /// Length-unit scale to metres (GUI-editable; persisted on use).
+    pub table_unit_scale: f64,
+    /// Coincident-node merge tolerance (mm; persisted on use).
+    pub table_tol_mm: f64,
+    /// Error rows: skip (true) or abort the batch (false).
+    pub table_skip_errors: bool,
+    /// Header row: 0 = auto-detect, 1 = yes, 2 = no.
+    pub table_header_mode: u8,
+    /// Column mapping being edited (empty = auto from header /
+    /// positional; seeded by the first preview).
+    pub table_mapping: Vec<Option<usize>>,
+    /// Last dry-run preview and the input fingerprint it belongs to
+    /// (stale previews are flagged, like the DXF mapping kinds).
+    pub table_preview: Option<TableImportReport>,
+    pub table_preview_key: String,
+    /// IFC import (M4b): merge tolerance (mm) + extra scale.
+    pub ifc_tol_mm: f64,
+    pub ifc_extra_scale: f64,
+    pub ifc_preview: Option<IfcPreview>,
+    pub ifc_preview_path: String,
     pub error: Option<String>,
     pub message: Option<String>,
 }
 
 impl IoDraft {
-    fn new(tool: IoTool, prefs: &viewport_poc::dxf_model::DxfPrefs) -> Self {
+    fn new(
+        tool: IoTool,
+        prefs: &viewport_poc::dxf_model::DxfPrefs,
+        table_prefs: &viewport_poc::table_import::TableImportPrefs,
+        ifc_prefs: &viewport_poc::ifc_import::IfcImportPrefs,
+    ) -> Self {
         IoDraft {
             tool,
             path: std::env::temp_dir()
@@ -200,8 +267,63 @@ impl IoDraft {
             dxf_preview_path: String::new(),
             dxf_preview_kinds: Vec::new(),
             dxf_mappings: prefs.mappings.clone(),
+            table_template: TableTemplate::Nodes,
+            table_text: String::new(),
+            table_unit_scale: table_prefs.unit_scale,
+            table_tol_mm: table_prefs.tol_mm,
+            table_skip_errors: table_prefs.on_error == OnError::Skip,
+            table_header_mode: 0,
+            table_mapping: Vec::new(),
+            table_preview: None,
+            table_preview_key: String::new(),
+            ifc_tol_mm: ifc_prefs.tol_mm,
+            ifc_extra_scale: ifc_prefs.extra_scale,
+            ifc_preview: None,
+            ifc_preview_path: String::new(),
             error: None,
             message: None,
+        }
+    }
+
+    /// Table-import options from the draft values.
+    fn table_options(&self) -> TableImportOptions {
+        TableImportOptions {
+            unit_scale: self.table_unit_scale,
+            tol_m: self.table_tol_mm / 1000.0,
+            on_error: if self.table_skip_errors {
+                OnError::Skip
+            } else {
+                OnError::Abort
+            },
+            has_header: match self.table_header_mode {
+                1 => Some(true),
+                2 => Some(false),
+                _ => None,
+            },
+            delimiter: None,
+            mapping: (!self.table_mapping.is_empty()).then(|| self.table_mapping.clone()),
+        }
+    }
+
+    /// Fingerprint of everything the table preview depends on.
+    fn table_key(&self) -> String {
+        format!(
+            "{:?}|{}|{}|{}|{}|{}|{:?}",
+            self.table_template,
+            self.table_text,
+            self.table_unit_scale,
+            self.table_tol_mm,
+            self.table_skip_errors,
+            self.table_header_mode,
+            self.table_mapping
+        )
+    }
+
+    /// IFC-import options from the draft values.
+    fn ifc_options(&self) -> IfcImportOptions {
+        IfcImportOptions {
+            tol_m: self.ifc_tol_mm / 1000.0,
+            extra_scale: self.ifc_extra_scale,
         }
     }
 
@@ -267,13 +389,22 @@ impl ViewportApp {
         if self.project.model.is_none()
             && !matches!(
                 tool,
-                IoTool::ImportMgt | IoTool::ImportDxf | IoTool::DxfUnderlay
+                IoTool::ImportMgt
+                    | IoTool::ImportDxf
+                    | IoTool::DxfUnderlay
+                    | IoTool::ImportTable
+                    | IoTool::ImportIfc
             )
         {
             self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         }
-        let mut draft = IoDraft::new(tool, &self.dxf_prefs.clone());
+        let mut draft = IoDraft::new(
+            tool,
+            &self.dxf_prefs.clone(),
+            &self.table_prefs.clone(),
+            &self.ifc_prefs.clone(),
+        );
         // Solid / beam section stress tables default on only when the
         // model actually has solids.
         draft.inc_solid = self
@@ -443,6 +574,39 @@ impl ViewportApp {
         .sanitized();
         if prefs != self.dxf_prefs {
             self.dxf_prefs = prefs;
+            self.persist_settings();
+        }
+    }
+
+    /// Persist the draft's table-import values (unit scale /
+    /// tolerance / error policy) into the local settings.
+    fn persist_table_prefs(&mut self, d: &IoDraft) {
+        let prefs = viewport_poc::table_import::TableImportPrefs {
+            unit_scale: d.table_unit_scale,
+            tol_mm: d.table_tol_mm,
+            on_error: if d.table_skip_errors {
+                OnError::Skip
+            } else {
+                OnError::Abort
+            },
+        }
+        .sanitized();
+        if prefs != self.table_prefs {
+            self.table_prefs = prefs;
+            self.persist_settings();
+        }
+    }
+
+    /// Persist the draft's IFC-import values (tolerance / extra
+    /// scale) into the local settings.
+    fn persist_ifc_prefs(&mut self, d: &IoDraft) {
+        let prefs = viewport_poc::ifc_import::IfcImportPrefs {
+            tol_mm: d.ifc_tol_mm,
+            extra_scale: d.ifc_extra_scale,
+        }
+        .sanitized();
+        if prefs != self.ifc_prefs {
+            self.ifc_prefs = prefs;
             self.persist_settings();
         }
     }
@@ -684,6 +848,66 @@ fn compute_dxf_preview(app: &ViewportApp, d: &mut IoDraft) {
     d.dxf_preview = Some(preview);
 }
 
+/// Table text for preview/import: the pasted text, or the file at
+/// `d.path` when the text area is empty.
+fn table_source_text(d: &IoDraft) -> Result<String, String> {
+    if !d.table_text.trim().is_empty() {
+        return Ok(d.table_text.clone());
+    }
+    std::fs::read_to_string(&d.path).map_err(|e| trf!("read failed: {e}", "读取失败：{e}"))
+}
+
+/// Dry-run the table import on a clone of the current model (the
+/// preview counts/errors are the real apply outcome).
+fn compute_table_preview(app: &ViewportApp, d: &mut IoDraft) {
+    let text = match table_source_text(d) {
+        Ok(t) => t,
+        Err(e) => {
+            d.error = Some(e);
+            d.table_preview = None;
+            return;
+        }
+    };
+    if d.table_text.trim().is_empty() {
+        d.table_text = text.clone();
+    }
+    let mut scratch = app
+        .project
+        .model
+        .clone()
+        .unwrap_or_else(viewport_poc::edit_model::EditModel::new);
+    let report = apply_table_import(&mut scratch, d.table_template, &text, &d.table_options());
+    // Seed the editable mapping from the parse actually used.
+    if d.table_mapping.is_empty() {
+        d.table_mapping = report.mapping.clone();
+    }
+    d.error = None;
+    d.table_preview_key = d.table_key();
+    d.table_preview = Some(report);
+}
+
+fn compute_ifc_preview(d: &mut IoDraft) {
+    let text = match std::fs::read_to_string(&d.path) {
+        Ok(t) => t,
+        Err(e) => {
+            d.error = Some(trf!("read failed: {e}", "读取失败：{e}"));
+            d.ifc_preview = None;
+            return;
+        }
+    };
+    match preview_ifc(&text, &d.ifc_options()) {
+        Ok(preview) => {
+            d.error = None;
+            d.ifc_preview_path = d.path.clone();
+            d.ifc_preview = Some(preview);
+        }
+        Err(e) => {
+            d.error = Some(e);
+            d.ifc_preview = None;
+        }
+    }
+}
+
 pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if !app.snapview.named.underlays.is_empty() {
         app.sync_underlays();
@@ -694,6 +918,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut open = true;
     let (mut action, mut close, mut browse) = (false, false, false);
     let mut preview_clicked = false;
+    let (mut copy_template, mut save_template, mut read_table_file) = (false, false, false);
     // Library names for the layer-mapping combos (M4a).
     let (section_names, material_names): (Vec<String>, Vec<String>) = app
         .project
@@ -749,7 +974,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let footer = |ui: &mut egui::Ui| {
         let (_, escape) = theme::footer_row(ui, |ui| {
             let verb = match tool {
-                IoTool::ImportMgt | IoTool::ImportDxf => tr("Import"),
+                IoTool::ImportMgt | IoTool::ImportDxf | IoTool::ImportTable | IoTool::ImportIfc => {
+                    tr("Import")
+                }
                 IoTool::DxfUnderlay => tr("Add underlay"),
                 IoTool::MctShell => tr("Execute"),
                 IoTool::DesignTables => tr("Export CSV"),
@@ -826,6 +1053,22 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                     }
                 }
+                IoTool::ImportTable => {
+                    ui.horizontal_wrapped(|ui| {
+                        theme::status_badge_label(ui, TABLE_IMPORT_STATUS);
+                        ui.label(theme::small(tr(
+                            "Table batch import (CSV/TSV): paste from Excel or read a file. Node/element numbers in the table are the model numbers (existing ids update); section/material names resolve against the model library. Lengths use the unit scale below; nodal loads are kN / kN·m. xlsx is not read — save as CSV in Excel, or paste (tab-delimited). The whole batch is one undo step.",
+                        )));
+                    });
+                }
+                IoTool::ImportIfc => {
+                    ui.horizontal_wrapped(|ui| {
+                        theme::status_badge_label(ui, IFC_IMPORT_STATUS);
+                        ui.label(theme::small(tr(
+                            "IFC import (bounded subset): IfcBeam/IfcColumn/IfcMember axis + rectangular/circular/I/hollow profiles, IfcPlate/IfcSlab/IfcWall plates; length unit from the file; material names from associations (elastic values are defaults by name, editable after import). Partial: property sets, openings, curved axes and analysis-view entities are not imported and are counted in the preview; not yet calibrated against a real Revit export.",
+                        )));
+                    });
+                }
                 IoTool::ExportIfc => {
                     ui.label(theme::small(tr(
                         "IFC4 STEP text: project/site/building/storey, beams/columns/members as rectangular-profile extrusions, plates as shell surfaces, material associations. Partial: real profile outlines and property sets are not exported, and the file has not been checked by an external IFC validator.",
@@ -901,6 +1144,19 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     &mut preview_clicked,
                 );
             }
+            if d.tool == IoTool::ImportTable {
+                table_import_section(
+                    ui,
+                    &mut d,
+                    &mut preview_clicked,
+                    &mut copy_template,
+                    &mut save_template,
+                    &mut read_table_file,
+                );
+            }
+            if d.tool == IoTool::ImportIfc {
+                ifc_import_section(ui, &mut d, &mut preview_clicked);
+            }
             if d.tool == IoTool::DxfUnderlay {
                 underlay_section(
                     ui,
@@ -911,11 +1167,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     &mut preview_clicked,
                 );
             }
-            if d.tool.is_import() {
+            if d.tool.is_whole_model_import() {
                 ui.horizontal_wrapped(|ui| {
                     ui.radio_value(&mut d.merge, false, tr("Replace current model"));
                     ui.radio_value(&mut d.merge, true, tr("Merge into current model"));
                 });
+            }
+            if d.tool.is_import() {
                 ui.checkbox(
                     &mut d.confirm,
                     tr("I confirm — import is one undo step (Ctrl+Z restores)"),
@@ -941,7 +1199,35 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     );
 
     if preview_clicked {
-        compute_dxf_preview(app, &mut d);
+        match d.tool {
+            IoTool::ImportTable => compute_table_preview(app, &mut d),
+            IoTool::ImportIfc => compute_ifc_preview(&mut d),
+            _ => compute_dxf_preview(app, &mut d),
+        }
+    }
+    if copy_template {
+        ctx.copy_text(d.table_template.template_csv().to_string());
+        d.message = Some(tr("Template copied to the clipboard").to_string());
+    }
+    if save_template {
+        match std::fs::write(&d.path, d.table_template.template_csv()) {
+            Ok(()) => {
+                d.error = None;
+                d.message = Some(trf!("Template written to {}", "模板已写入 {}", d.path));
+            }
+            Err(e) => d.error = Some(trf!("write failed: {e}", "写入失败：{e}")),
+        }
+    }
+    if read_table_file {
+        match std::fs::read_to_string(&d.path) {
+            Ok(t) => {
+                d.table_text = t;
+                d.table_mapping.clear();
+                d.table_preview = None;
+                d.error = None;
+            }
+            Err(e) => d.error = Some(trf!("read failed: {e}", "读取失败：{e}")),
+        }
     }
     if let Some(i) = underlay_remove
         && i < underlay_refs.len()
@@ -1159,6 +1445,320 @@ fn dxf_import_section(
         });
 }
 
+/// Table-import dialog section (M4b item ④): template, paste area,
+/// value rows, column mapping and the dry-run preview.
+#[allow(clippy::too_many_arguments)]
+fn table_import_section(
+    ui: &mut egui::Ui,
+    d: &mut IoDraft,
+    preview_clicked: &mut bool,
+    copy_template: &mut bool,
+    save_template: &mut bool,
+    read_table_file: &mut bool,
+) {
+    let lw = theme::form_label_width(ui);
+    theme::form_row(ui, lw, tr("Template"), |ui| {
+        let before = d.table_template;
+        egui::ComboBox::from_id_salt("nx_table_template")
+            .selected_text(tr(d.table_template.label()))
+            .width(150.0)
+            .show_ui(ui, |ui| {
+                for t in TableTemplate::ALL {
+                    ui.selectable_value(&mut d.table_template, t, tr(t.label()));
+                }
+            });
+        if d.table_template != before {
+            d.table_mapping.clear();
+            d.table_preview = None;
+        }
+        if ui.button(tr("Copy template")).clicked() {
+            *copy_template = true;
+        }
+        if ui.button(tr("Save template")).clicked() {
+            *save_template = true;
+        }
+        if ui.button(tr("Read file")).clicked() {
+            *read_table_file = true;
+        }
+    });
+    ui.add(
+        egui::TextEdit::multiline(&mut d.table_text)
+            .code_editor()
+            .desired_rows(8)
+            .desired_width(f32::INFINITY)
+            .hint_text(tr("Paste CSV/TSV here (or Read file above)")),
+    );
+    theme::form_row(ui, lw, tr("Length unit scale"), |ui| {
+        ui.add(
+            egui::DragValue::new(&mut d.table_unit_scale)
+                .range(1.0e-9..=1.0e6)
+                .speed(0.001),
+        );
+        for (label, v) in [("mm", 0.001), ("cm", 0.01), ("m", 1.0)] {
+            if ui
+                .selectable_label((d.table_unit_scale - v).abs() < 1.0e-12, label)
+                .clicked()
+            {
+                d.table_unit_scale = v;
+            }
+        }
+        if theme::reset_button(ui, d.table_unit_scale != DEFAULT_UNIT_SCALE) {
+            d.table_unit_scale = DEFAULT_UNIT_SCALE;
+        }
+        theme::status_badge_label(ui, TABLE_IMPORT_STATUS);
+    });
+    theme::form_row(ui, lw, tr("Merge tolerance (mm)"), |ui| {
+        ui.add(
+            egui::DragValue::new(&mut d.table_tol_mm)
+                .range(0.0..=1000.0)
+                .speed(0.1),
+        );
+        if theme::reset_button(ui, d.table_tol_mm != DEFAULT_TABLE_TOL_MM) {
+            d.table_tol_mm = DEFAULT_TABLE_TOL_MM;
+        }
+        ui.label(theme::small(tr("coincident nodes without an id merge")));
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(theme::small(tr("Error rows:")));
+        ui.radio_value(&mut d.table_skip_errors, true, tr("Skip and report"));
+        ui.radio_value(&mut d.table_skip_errors, false, tr("Abort whole batch"));
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(theme::small(tr("Header row:")));
+        for (mode, label) in [
+            (0u8, "Auto"),
+            (1, "First row is header"),
+            (2, "No header row"),
+        ] {
+            ui.radio_value(&mut d.table_header_mode, mode, tr(label));
+        }
+    });
+    if ui.button(tr("Preview")).clicked() {
+        *preview_clicked = true;
+    }
+    ui.label(theme::small(tr(
+        "Preview is a dry run on a copy of the current model; unit scale, tolerance and error policy are saved to the local settings on import.",
+    )));
+    table_preview_lines(ui, d);
+    // Column mapping grid (seeded by the preview parse).
+    let Some(preview) = d.table_preview.clone() else {
+        return;
+    };
+    if d.table_mapping.len() != d.table_template.fields().len() {
+        return;
+    }
+    ui.separator();
+    ui.label(theme::small(tr(
+        "Column mapping — change a column and preview again to update the counts.",
+    )));
+    let n_cols = preview
+        .header
+        .len()
+        .max(preview.mapping.iter().flatten().max().map_or(0, |m| m + 1))
+        .max(1);
+    egui::Grid::new("nx_table_mapping")
+        .num_columns(3)
+        .spacing([8.0, 4.0])
+        .show(ui, |ui| {
+            ui.label(theme::small(tr("Field")));
+            ui.label(theme::small(tr("Table column")));
+            ui.label(theme::small(tr("Required")));
+            ui.end_row();
+            for (i, field) in d.table_template.fields().iter().enumerate() {
+                ui.label(theme::small(field.key));
+                let current = match d.table_mapping[i] {
+                    Some(c) => preview
+                        .header
+                        .get(c)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{} {}", tr("Table column"), c + 1)),
+                    None => tr("(unmapped)").to_string(),
+                };
+                egui::ComboBox::from_id_salt(("table_map", i))
+                    .selected_text(current)
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(d.table_mapping[i].is_none(), tr("(unmapped)"))
+                            .clicked()
+                        {
+                            d.table_mapping[i] = None;
+                        }
+                        for c in 0..n_cols {
+                            let label = preview
+                                .header
+                                .get(c)
+                                .cloned()
+                                .unwrap_or_else(|| format!("{} {}", tr("Table column"), c + 1));
+                            if ui
+                                .selectable_label(d.table_mapping[i] == Some(c), label)
+                                .clicked()
+                            {
+                                d.table_mapping[i] = Some(c);
+                            }
+                        }
+                    });
+                ui.label(theme::small(if field.required {
+                    tr("required")
+                } else {
+                    tr("optional")
+                }));
+                ui.end_row();
+            }
+        });
+}
+
+fn table_preview_lines(ui: &mut egui::Ui, d: &IoDraft) {
+    let Some(p) = &d.table_preview else {
+        ui.label(theme::small(tr(
+            "Preview first to see the delimiter/header detection, counts and error rows.",
+        )));
+        return;
+    };
+    if d.table_preview_key != d.table_key() {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            tr("Input changed — preview again before importing."),
+        );
+    }
+    let delim = match p.delimiter {
+        '\t' => tr("tab"),
+        ';' => tr("semicolon"),
+        _ => tr("comma"),
+    };
+    ui.label(theme::small(trf!(
+        "Delimiter: {}; header row: {}; {} data row(s), {} ok, {} error row(s)",
+        "分隔符：{}；表头行：{}；数据 {} 行，正常 {} 行，错误 {} 行",
+        delim,
+        if p.has_header { tr("yes") } else { tr("no") },
+        p.rows_total,
+        p.rows_ok,
+        p.errors.len()
+    )));
+    ui.label(theme::small(trf!(
+        "Will create {} node(s) ({} updated, {} merged), {} element(s) ({} updated), {} section(s), {} material(s), {} load(s)",
+        "将新建 {} 节点（更新 {}、合并 {}）、{} 单元（更新 {}）、{} 截面、{} 材料、{} 荷载",
+        p.nodes_created,
+        p.nodes_updated,
+        p.nodes_merged,
+        p.elements_created,
+        p.elements_updated,
+        p.sections_created + p.sections_updated,
+        p.materials_created + p.materials_updated,
+        p.loads_set
+    )));
+    if !p.cases_created.is_empty() {
+        ui.label(theme::small(trf!(
+            "New load case(s): {}",
+            "新建荷载工况：{}",
+            p.cases_created.join(", ")
+        )));
+    }
+    for e in p.errors.iter().take(12) {
+        ui.colored_label(
+            ui.visuals().error_fg_color,
+            trf!("Line {}: {}", "第 {} 行：{}", e.line, e.reason),
+        );
+    }
+    if p.errors.len() > 12 {
+        ui.label(theme::small(trf!(
+            "… and {} more error row(s)",
+            "……另有 {} 行错误",
+            p.errors.len() - 12
+        )));
+    }
+    for w in &p.warnings {
+        ui.label(theme::small(w.clone()));
+    }
+}
+
+/// IFC-import dialog section (M4b item ⑤): value rows + preview.
+fn ifc_import_section(ui: &mut egui::Ui, d: &mut IoDraft, preview_clicked: &mut bool) {
+    let lw = theme::form_label_width(ui);
+    theme::form_row(ui, lw, tr("Merge tolerance (mm)"), |ui| {
+        ui.add(
+            egui::DragValue::new(&mut d.ifc_tol_mm)
+                .range(0.0..=1000.0)
+                .speed(0.1),
+        );
+        if theme::reset_button(ui, d.ifc_tol_mm != DEFAULT_IFC_TOL_MM) {
+            d.ifc_tol_mm = DEFAULT_IFC_TOL_MM;
+        }
+        theme::status_badge_label(ui, IFC_IMPORT_STATUS);
+    });
+    theme::form_row(ui, lw, tr("Extra scale"), |ui| {
+        ui.add(
+            egui::DragValue::new(&mut d.ifc_extra_scale)
+                .range(1.0e-9..=1.0e6)
+                .speed(0.001),
+        );
+        if theme::reset_button(ui, d.ifc_extra_scale != 1.0) {
+            d.ifc_extra_scale = 1.0;
+        }
+        ui.label(theme::small(tr(
+            "multiplies the file unit (1 = trust the file)",
+        )));
+    });
+    ui.horizontal(|ui| {
+        if ui.button(tr("Preview")).clicked() {
+            *preview_clicked = true;
+        }
+        ui.label(theme::small(tr(
+            "Tolerance and extra scale are saved to the local settings on import.",
+        )));
+    });
+    let Some(p) = &d.ifc_preview else {
+        ui.label(theme::small(tr(
+            "Preview first to see the schema, unit, entity counts and the skipped list.",
+        )));
+        return;
+    };
+    if d.ifc_preview_path != d.path {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            tr("Path changed — preview again before importing."),
+        );
+        return;
+    }
+    ui.label(theme::small(trf!(
+        "Schema {}; length unit {} (×{} to metres)",
+        "模式 {}；长度单位 {}（换算为米 ×{}）",
+        p.schema,
+        p.unit_name,
+        p.unit_scale
+    )));
+    let entities: Vec<String> = p
+        .entity_counts
+        .iter()
+        .map(|(k, n)| format!("{k} ×{n}"))
+        .collect();
+    ui.label(theme::small(trf!(
+        "Entities: {}",
+        "实体：{}",
+        entities.join(", ")
+    )));
+    ui.label(theme::small(trf!(
+        "Will create {} member(s), {} plate(s), {} node(s), {} section(s), {} material(s)",
+        "将生成 {} 杆件、{} 板、{} 节点、{} 截面、{} 材料",
+        p.members,
+        p.plates,
+        p.nodes,
+        p.sections,
+        p.materials
+    )));
+    if !p.skipped.is_empty() {
+        let skipped: Vec<String> = p.skipped.iter().map(|(k, n)| format!("{k} ×{n}")).collect();
+        ui.label(theme::small(trf!(
+            "Skipped (not imported): {}",
+            "跳过（不导入）：{}",
+            skipped.join(", ")
+        )));
+    }
+    for w in &p.warnings {
+        ui.label(theme::small(w.clone()));
+    }
+}
+
 /// Section/material name combo: "(steel default)" plus library names;
 /// a mapped name missing from the library stays visible.
 fn name_combo(
@@ -1315,7 +1915,75 @@ fn run_action(app: &mut ViewportApp, d: &mut IoDraft) {
             let (text, warnings) = export_ifc(model, &name);
             write_text(app, d, &text, &warnings);
         }
-        IoTool::ImportMgt | IoTool::ImportDxf => {
+        IoTool::ImportTable => {
+            let has_model = app.project.model.as_ref().is_some_and(|m| m.n_nodes() > 0);
+            if has_model && !d.confirm {
+                d.error = Some(
+                    tr("Tick the confirmation first — the table applies onto the current model")
+                        .into(),
+                );
+                return;
+            }
+            let text = match table_source_text(d) {
+                Ok(t) => t,
+                Err(e) => {
+                    d.error = Some(e);
+                    return;
+                }
+            };
+            if d.table_text.trim().is_empty() {
+                d.table_text = text.clone();
+            }
+            // Apply on a clone; commit as one undo step.  An aborted
+            // batch (error rows + abort policy) commits nothing.
+            let mut model = app
+                .project
+                .model
+                .clone()
+                .unwrap_or_else(viewport_poc::edit_model::EditModel::new);
+            let report =
+                apply_table_import(&mut model, d.table_template, &text, &d.table_options());
+            d.table_preview_key = d.table_key();
+            d.table_preview = Some(report.clone());
+            if !report.applied {
+                d.error = Some(trf!(
+                    "Aborted: {} error row(s) — nothing was imported (see preview)",
+                    "已中止：{} 行错误——未导入任何内容（见预览）",
+                    report.errors.len()
+                ));
+                return;
+            }
+            app.persist_table_prefs(d);
+            let label = trf!(
+                "{}: {}",
+                "{}：{}",
+                trs(d.tool.label()),
+                tr(d.table_template.label())
+            );
+            if app.commit_edit(model, label) {
+                d.error = None;
+                d.confirm = false;
+                d.message = Some(trf!("Imported: {}", "已导入：{}", report.summary()));
+                app.messages.push(AppMessage::info(trf!(
+                    "Imported: {}",
+                    "已导入：{}",
+                    report.summary()
+                )));
+                for e in report.errors.iter().take(20) {
+                    app.messages.push(AppMessage::warning(trf!(
+                        "Table import skipped line {}: {}",
+                        "表格导入跳过第 {} 行：{}",
+                        e.line,
+                        e.reason
+                    )));
+                }
+                for w in &report.warnings {
+                    app.messages.push(AppMessage::warning(w.clone()));
+                }
+                app.rebuild_scene();
+            }
+        }
+        IoTool::ImportMgt | IoTool::ImportDxf | IoTool::ImportIfc => {
             let has_model = app.project.model.as_ref().is_some_and(|m| m.n_nodes() > 0);
             if has_model && !d.confirm {
                 d.error = Some(
@@ -1333,6 +2001,16 @@ fn run_action(app: &mut ViewportApp, d: &mut IoDraft) {
             };
             let parsed = if d.tool == IoTool::ImportMgt {
                 import_mgt(&text).map(|(m, r)| (m, r, None))
+            } else if d.tool == IoTool::ImportIfc {
+                match import_ifc(&text, &d.ifc_options()) {
+                    Ok((m, r, p)) => {
+                        d.ifc_preview = Some(p);
+                        d.ifc_preview_path = d.path.clone();
+                        app.persist_ifc_prefs(d);
+                        Ok((m, r, None))
+                    }
+                    Err(e) => Err(e),
+                }
             } else {
                 let (materials, sections) = app
                     .project
@@ -1685,9 +2363,11 @@ ENDSEC
 EOF
 ";
 
-/// `NX_IO_DEMO=import|export|results|design|shell|dxfimport|underlay`
-/// (debug builds only) stages a screenshot on the portal frame; the
-/// M4a scenarios stage the DXF import preview / underlay tracing.
+/// `NX_IO_DEMO=import|export|results|design|shell|dxfimport|underlay|
+/// tableimport|ifcimport` (debug builds only) stages a screenshot on
+/// the portal frame; the M4a scenarios stage the DXF import preview /
+/// underlay tracing, the M4b ones the table-import preview with
+/// error rows / the IFC import report.
 #[cfg(debug_assertions)]
 pub(crate) fn apply_demo(app: &mut ViewportApp) {
     let Ok(scenario) = std::env::var("NX_IO_DEMO") else {
@@ -1742,6 +2422,49 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                 point: [8.0, 0.0, 0.0],
                 kind: structural_model::snap::SnapKind::Underlay(UnderlaySnap::Endpoint),
             });
+        }
+        app.io.pin_right = true;
+        return;
+    }
+    if scenario == "tableimport" {
+        app.load_preset(crate::model::PresetModel::Portal);
+        app.open_io_tool(IoTool::ImportTable);
+        if let Some(d) = app.io.draft.as_mut() {
+            d.table_template = TableTemplate::Nodes;
+            d.table_text =
+                "id,x,y,z\n101,0,0,0\n102,6000,0,0\n103,6000,0,3600\n104,oops,0,3600\n101,9,9,9\n"
+                    .into();
+            d.table_unit_scale = 0.001;
+            d.confirm = true;
+        }
+        if let Some(mut d) = app.io.draft.take() {
+            compute_table_preview(app, &mut d);
+            app.io.draft = Some(d);
+        }
+        app.io.pin_right = true;
+        return;
+    }
+    if scenario == "ifcimport" {
+        // Stage our own export of the portal frame (round-trip) plus
+        // a door entity so the skipped list is visible.
+        app.load_preset(crate::model::PresetModel::Portal);
+        let path = std::env::temp_dir().join("apus-demo-portal.ifc");
+        if let Some(model) = app.project.model.as_ref() {
+            let (mut text, _) = export_ifc(model, "Portal");
+            text = text.replace(
+                "ENDSEC;\nEND-ISO-10303-21;",
+                "#9999=IFCDOOR('demo',$,'Door D1',$,$,$,$,$,2.1,0.9);\nENDSEC;\nEND-ISO-10303-21;",
+            );
+            let _ = std::fs::write(&path, text);
+        }
+        app.open_io_tool(IoTool::ImportIfc);
+        if let Some(d) = app.io.draft.as_mut() {
+            d.path = path.display().to_string();
+            d.confirm = true;
+        }
+        if let Some(mut d) = app.io.draft.take() {
+            compute_ifc_preview(&mut d);
+            app.io.draft = Some(d);
         }
         app.io.pin_right = true;
         return;
@@ -1810,12 +2533,71 @@ mod tests {
     }
 
     #[test]
+    fn table_import_applies_as_one_undo_and_abort_commits_nothing() {
+        let mut app = ViewportApp::new(
+            viewport_poc::persistence::AppSettings::default(),
+            std::env::temp_dir().join("viewport-poc-unused-settings.json"),
+            None,
+        );
+        // Portal has 4 nodes; the table adds 101..=103 onto it.
+        app.load_preset(crate::model::PresetModel::Portal);
+        app.open_io_tool(IoTool::ImportTable);
+        let mut d = app.io.draft.take().unwrap();
+        d.table_text = "id,x,y,z\n101,0,0,0\n102,6,0,0\n103,6,0,3.6\n".into();
+        d.confirm = true;
+        run_action(&mut app, &mut d);
+        assert!(d.error.is_none(), "{:?}", d.error);
+        assert_eq!(app.project.model.as_ref().unwrap().n_nodes(), 7);
+        assert!(app.history.can_undo());
+        // Abort policy with an error row: nothing changes.
+        d.table_text = "id,x,y,z\n104,0,0,3.6\n105,bad,0,0\n".into();
+        d.table_skip_errors = false;
+        d.confirm = true;
+        run_action(&mut app, &mut d);
+        assert!(d.error.is_some());
+        assert_eq!(app.project.model.as_ref().unwrap().n_nodes(), 7);
+        // Skip policy imports the valid row.
+        d.table_skip_errors = true;
+        d.confirm = true;
+        run_action(&mut app, &mut d);
+        assert!(d.error.is_none(), "{:?}", d.error);
+        assert_eq!(app.project.model.as_ref().unwrap().n_nodes(), 8);
+    }
+
+    #[test]
+    fn ifc_import_replaces_as_one_undo() {
+        let mut app = ViewportApp::new(
+            viewport_poc::persistence::AppSettings::default(),
+            std::env::temp_dir().join("viewport-poc-unused-settings.json"),
+            None,
+        );
+        app.load_preset(crate::model::PresetModel::Portal);
+        let path = std::env::temp_dir().join("apus-test-portal.ifc");
+        let (text, _) = export_ifc(app.project.model.as_ref().unwrap(), "Portal");
+        std::fs::write(&path, text).unwrap();
+        app.open_io_tool(IoTool::ImportIfc);
+        let mut d = app.io.draft.take().unwrap();
+        d.path = path.display().to_string();
+        d.confirm = true;
+        run_action(&mut app, &mut d);
+        assert!(d.error.is_none(), "{:?}", d.error);
+        assert!(d.ifc_preview.is_some());
+        assert_eq!(app.project.model.as_ref().unwrap().n_members(), 3);
+        assert!(app.history.can_undo());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn tool_labels_and_files() {
         for t in IoTool::ALL {
             assert!(!t.label().is_empty());
             assert!(t.default_file().ends_with(t.extension()));
         }
         assert!(IoTool::ImportMgt.is_import());
+        assert!(IoTool::ImportTable.is_import());
+        assert!(IoTool::ImportIfc.is_import());
+        assert!(!IoTool::ImportTable.is_whole_model_import());
+        assert!(IoTool::ImportIfc.is_whole_model_import());
         assert!(!IoTool::ExportMgt.is_import());
     }
 }

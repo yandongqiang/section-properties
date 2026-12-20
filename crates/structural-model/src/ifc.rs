@@ -197,10 +197,18 @@ pub fn export_ifc(model: &EditModel, project_name: &str) -> (String, Vec<String>
         let b = coord(m.node_j);
         let axis = unit([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
         let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
-        // Placement: Z along the member, X from the member reference
-        // vector made perpendicular to the axis.
+        // Placement: Z along the member, X = the member reference
+        // vector (local y, the profile-width direction) made
+        // perpendicular to the axis, so the profile XDim/YDim line
+        // up with the section width/depth and our own IFC import
+        // (M4b) round-trips the orientation.  (Before M4b X was
+        // ref × axis, which put the width vertical.)
         let refv = m.ref_vec;
-        let x_raw = cross(refv, axis);
+        let x_raw = [
+            refv[0] - axis[0] * (refv[0] * axis[0] + refv[1] * axis[1] + refv[2] * axis[2]),
+            refv[1] - axis[1] * (refv[0] * axis[0] + refv[1] * axis[1] + refv[2] * axis[2]),
+            refv[2] - axis[2] * (refv[0] * axis[0] + refv[1] * axis[1] + refv[2] * axis[2]),
+        ];
         let x_dir_v = if x_raw.iter().all(|v| v.abs() < 1e-9) {
             unit(cross([0.0, 0.0, 1.0], axis))
         } else {

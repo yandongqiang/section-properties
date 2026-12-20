@@ -467,3 +467,49 @@
 {"en": "extra (not a Civil NX command): DXF drawing as a read-only tracing layer (path + offset/scale/rotation/opacity in the project file, not in the model or undo stack, missing file shown invalid); direct modeling snaps to underlay endpoints/mid-points/intersections; partial: linework only (no text/dimensions/hatches), large-drawing frame rate unverified on real hardware", "zh": "扩展（非 Civil NX 命令）：DXF 图纸作只读描图底图（路径+偏移/缩放/旋转/不透明度存项目文件，不进模型与撤销栈，文件缺失明示失效）；直接建模捕捉底图端点/中点/交点；partial：仅线条（无文字/标注/填充），大图纸真机帧率未验证"}
 {"en": "Priority: node / end-point > DXF underlay end-point/intersection > mid-point > underlay mid-point > axis / grid > free point. The point grid lies on the x-y plane of the active coordinate system (origin at the UCS origin); the default 1 m spacing matches the ground grid. Direct modeling (M) draws on its own XY / XZ / YZ work plane with the same snap toggles and capture radius.", "zh": "优先级：节点/端点 > DXF 底图端点/交点 > 中点 > 底图中点 > 轴线/网格 > 自由点。点网格位于当前坐标系 x-y 平面（原点在 UCS 原点）；默认 1 m 间距与地面网格一致。直接建模（M）在其 XY / XZ / YZ 工作平面上绘制，共用同一套捕捉开关与捕获半径。"}
 {"en": "Layer mapping changed — preview again to update the counts.", "zh": "图层映射已更改 — 重新预览以更新计数。"}
+{"en": "Import Table (CSV/TSV)", "zh": "导入表格（CSV/TSV）"}
+{"en": "Import IFC File", "zh": "导入 IFC 文件"}
+{"en": "Table Import (CSV/TSV)", "zh": "表格导入（CSV/TSV）"}
+{"en": "IFC Import", "zh": "IFC 导入"}
+{"en": "Table File (CSV/TSV)", "zh": "表格文件（CSV/TSV）"}
+{"en": "Template", "zh": "模板"}
+{"en": "Copy template", "zh": "复制模板"}
+{"en": "Save template", "zh": "保存模板"}
+{"en": "Read file", "zh": "读取文件"}
+{"en": "Template copied to the clipboard", "zh": "模板已复制到剪贴板"}
+{"en": "Paste CSV/TSV here (or Read file above)", "zh": "在此粘贴 CSV/TSV（或用上方“读取文件”）"}
+{"en": "Length unit scale", "zh": "长度单位比例"}
+{"en": "coincident nodes without an id merge", "zh": "无编号的重合节点将合并"}
+{"en": "Error rows:", "zh": "错误行："}
+{"en": "Skip and report", "zh": "跳过并报告"}
+{"en": "Abort whole batch", "zh": "中止整批"}
+{"en": "Header row:", "zh": "表头行："}
+{"en": "First row is header", "zh": "首行是表头"}
+{"en": "No header row", "zh": "无表头行"}
+{"en": "Preview is a dry run on a copy of the current model; unit scale, tolerance and error policy are saved to the local settings on import.", "zh": "预览是在当前模型副本上试运行；单位比例、容差与错误策略在导入时存入本机设置。"}
+{"en": "Column mapping — change a column and preview again to update the counts.", "zh": "列映射——修改列后重新预览以更新计数。"}
+{"en": "Field", "zh": "字段"}
+{"en": "Table column", "zh": "表格列"}
+{"en": "Required", "zh": "必填"}
+{"en": "required", "zh": "必填"}
+{"en": "optional", "zh": "可选"}
+{"en": "(unmapped)", "zh": "（未映射）"}
+{"en": "Preview first to see the delimiter/header detection, counts and error rows.", "zh": "先预览查看分隔符/表头识别、计数与错误行。"}
+{"en": "Input changed — preview again before importing.", "zh": "输入已更改——导入前请重新预览。"}
+{"en": "comma", "zh": "逗号"}
+{"en": "tab", "zh": "制表符"}
+{"en": "semicolon", "zh": "分号"}
+{"en": "Extra scale", "zh": "附加比例"}
+{"en": "multiplies the file unit (1 = trust the file)", "zh": "乘以文件单位（1 = 信任文件）"}
+{"en": "Tolerance and extra scale are saved to the local settings on import.", "zh": "容差与附加比例在导入时存入本机设置。"}
+{"en": "Preview first to see the schema, unit, entity counts and the skipped list.", "zh": "先预览查看模式、单位、实体计数与跳过清单。"}
+{"en": "Tick the confirmation first — the table applies onto the current model", "zh": "请先勾选确认——表格将应用到当前模型"}
+{"en": "import_table text must be 1–200000 characters", "zh": "import_table 文本须为 1–200000 字符"}
+{"en": "unit_scale must be within (0, 1e6]", "zh": "unit_scale 须在 (0, 1e6] 内"}
+{"en": "unknown import_table template", "zh": "未知 import_table 模板"}
+{"en": "Table batch import (CSV/TSV): paste from Excel or read a file. Node/element numbers in the table are the model numbers (existing ids update); section/material names resolve against the model library. Lengths use the unit scale below; nodal loads are kN / kN·m. xlsx is not read — save as CSV in Excel, or paste (tab-delimited). The whole batch is one undo step.", "zh": "表格批量导入（CSV/TSV）：从 Excel 粘贴或读取文件。表中节点/单元号即模型编号（已有编号则更新）；截面/材料按名称在模型库中解析。长度使用下方单位比例；节点荷载为 kN / kN·m。不读取 xlsx——请在 Excel 中另存 CSV，或直接粘贴（制表符分隔）。整批一步撤销。"}
+{"en": "IFC import (bounded subset): IfcBeam/IfcColumn/IfcMember axis + rectangular/circular/I/hollow profiles, IfcPlate/IfcSlab/IfcWall plates; length unit from the file; material names from associations (elastic values are defaults by name, editable after import). Partial: property sets, openings, curved axes and analysis-view entities are not imported and are counted in the preview; not yet calibrated against a real Revit export.", "zh": "IFC 导入（划界子集）：IfcBeam/IfcColumn/IfcMember 轴线 + 矩形/圆形/I 形/空心型材，IfcPlate/IfcSlab/IfcWall 板；长度单位取自文件；材料名取自关联（弹性值为按名称的默认值，导入后可编辑）。Partial：属性集、开洞、曲线轴线与分析视图实体不导入并在预览中计数；尚未用真实 Revit 导出校准。"}
+{"en": "MGT/MCT text command subset (units/nodes/materials/VALUE sections/elements/constraints/loads/combinations), DXF drawing import (LINE/LWPOLYLINE/POLYLINE bulge/ARC/CIRCLE/INSERT one level, $INSUNITS conversion, preview report with explicit skipped list, layer mapping to beam/column/truss/ignore with section/material names, GUI-editable merge tolerance and arc segments), CSV/TSV table batch import (nodes/elements/sections/materials/nodal-loads templates, column mapping, error-row report) and IFC import (bounded axis/profile subset, skipped report); replace or merge with confirmation, one undo step. Partial: MGT dialect not yet calibrated against a real Civil NX export, DXF/IFC import not yet calibrated against a real PKPM/YJK/AutoCAD/Revit sample, nested blocks and OCS-extruded entities skipped and reported, DWG/xlsx not read (save as DXF/CSV); MXT and other Civil import formats not supported", "zh": "MGT/MCT 文本命令子集（单位/节点/材料/VALUE 截面/单元/约束/荷载/组合）、DXF 图纸导入（LINE/LWPOLYLINE/POLYLINE bulge/ARC/CIRCLE/INSERT 一层、$INSUNITS 换算、预览报告明示跳过清单、图层映射梁/柱/桁架/忽略+截面材料名称、合并容差与弧段数 GUI 可编辑）、CSV/TSV 表格批量导入（节点/单元/截面/材料/节点荷载模板、列映射、错误行报告）与 IFC 导入（划界轴线/型材子集、跳过报告）；替换或合并需确认、一步撤销。Partial：MGT 方言未用真实 Civil NX 导出校准，DXF/IFC 导入未用真实 PKPM/YJK/AutoCAD/Revit 样本校准，嵌套块与 OCS 拉伸实体跳过并报告，DWG/xlsx 不读取（另存 DXF/CSV）；MXT 等其他 Civil 导入格式不支持"}
+{"en": "extra (not a Civil NX command): CSV/TSV paste-or-file batch import with nodes/elements/sections/materials/nodal-loads templates (template save/copy), delimiter and header auto-detection, column mapping preview, GUI-editable length-unit scale and coincident-node tolerance, error-row report with skip-or-abort, dry-run preview counts, whole batch one undo step; partial: no xlsx (save as CSV or paste), header aliases not yet calibrated against a real PKPM/YJK/Excel sample", "zh": "扩展（非 Civil NX 命令）：CSV/TSV 粘贴或文件批量导入，含节点/单元/截面/材料/节点荷载模板（模板保存/复制）、分隔符与表头自动识别、列映射预览、长度单位比例与重合节点容差 GUI 可编辑、错误行报告（跳过或中止）、试运行预览计数、整批一步撤销；partial：不支持 xlsx（另存 CSV 或粘贴），表头别名尚未用真实 PKPM/YJK/Excel 样本校准"}
+{"en": "extra (not a Civil NX command): bounded IFC STEP import — IfcBeam/IfcColumn/IfcMember axis placement (local-placement chains) with rectangular/circular/I/hollow profiles creating sections, IfcPlate/IfcSlab/IfcWall plates, length unit from IfcSIUnit/conversion unit, material names from associations, skipped/unsupported report, preview before replace/merge, one undo step; own IFC export round-trips; partial: real profile outlines beyond the parametric set, property sets, openings, curved axes and analysis-view entities not imported, material elastic values are defaults by name, not yet calibrated against a real Revit export", "zh": "扩展（非 Civil NX 命令）：划界 IFC STEP 导入——IfcBeam/IfcColumn/IfcMember 轴线放置（局部放置链）+ 矩形/圆形/I 形/空心型材生成截面，IfcPlate/IfcSlab/IfcWall 板，长度单位取自 IfcSIUnit/换算单位，材料名取自关联，跳过/不支持报告，替换/合并前预览，一步撤销；自家 IFC 导出可往返；partial：参数化集合之外的真实型材轮廓、属性集、开洞、曲线轴线与分析视图实体不导入，材料弹性值为按名称的默认值，尚未用真实 Revit 导出校准"}
+{"en": "extra (not a Civil NX command): OpenAI-compatible chat (OpenAI/DeepSeek/Qwen/Kimi/Ollama presets), model-summary context preview, typed command batches previewed and confirmed before applying atomically as one undo step, queries auto-run, analysis-configuration and load-combination commands, result digest interpretation, multi-step plans approved then confirmed step by step, SSE streaming with fallback, import_table nodes/elements table command (DXF/IFC file import stays GUI-only); partial: plan steps cannot react to intermediate results, tool-calling best-effort, API key plaintext in local settings only", "zh": "扩展（非 Civil NX 命令）：OpenAI 兼容聊天（OpenAI/DeepSeek/通义/Kimi/Ollama 预置）、模型摘要上下文预览、类型化命令批预览确认后原子应用为一步撤销、查询自动运行、分析配置与荷载组合命令、结果摘要解读、多步计划批准后逐步确认、SSE 流式（可回退）、import_table 节点/单元表命令（DXF/IFC 文件导入仅 GUI）；partial：计划步骤不能对中间结果作出反应、工具调用尽力而为、API 密钥以明文存本机设置"}

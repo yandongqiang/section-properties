@@ -11,6 +11,32 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+- MODELING M4b 导入与协同下（表格+IFC+AI）：**CSV/TSV 表格
+  批量导入**——粘贴或读文件，五张模板（节点/单元/截面/
+  材料/节点荷载，模板可保存 CSV/复制到剪贴板），分隔符
+  （逗号/制表符/分号）与表头自动识别、列映射预览可改，
+  长度单位比例（mm/cm/m 预置+自定义）与重合节点合并容差
+  （默认 1 mm）GUI 可编辑可重置并持久化，错误行报告
+  （行号+原因）可选跳过或中止整批，预览为模型副本试运行
+  计数，整批一步撤销；编号即模型编号（已有编号更新），
+  截面/材料按名称解析（未知名称为错误行，不静默默认）；
+  不引 xlsx 依赖（Excel 另存 CSV 或粘贴）。**IFC 导入
+  划界版**——STEP 文本解析 IfcBeam/IfcColumn/IfcMember
+  轴线放置（IfcLocalPlacement 链/IfcAxis2Placement3D 组合、
+  拉伸方向/长度或轴线折线）+ 矩形/圆形/I 形/空心型材
+  生成截面，IfcPlate/IfcSlab/IfcWall 转板，长度单位取自
+  IfcSIUnit 前缀/换算单位，材料名取自关联（弹性值为按
+  名称的默认值，导入后可编辑），跳过/不支持报告明示
+  计数，预览后替换/合并、一步撤销；自家 IFC 导出可
+  往返（并修正导出放置 X 轴为局部 y，型材宽/高方向
+  与导入约定一致）。**AI 新增 import_table 指令**
+  （nodes/elements 表格文本走同一校验预览确认路径，
+  严格字段，默认错误整批拒绝；DXF/IFC 文件导入不开放
+  给 AI）。命令 314 → 316，注册表 136/239/164 →
+  136/241/164（541）。partial：无真实 PKPM/YJK/Excel/
+  Revit 样本校准，IFC 属性集/开洞/曲线轴线/分析视图
+  实体不导入，Windows/HiDPI/IME 真机未测。
+
 - MODELING M4a 导入与协同上（DXF）：DXF 图纸导入扩实体——
   LWPOLYLINE/POLYLINE（含 bulge 弧段离散）/ARC/CIRCLE 离散
   成折线（整圆默认 36 段、GUI 可编辑可重置）、INSERT 块

@@ -371,6 +371,22 @@ pub struct AppSettings {
         skip_serializing_if = "structural_model::dxf_model::DxfPrefs::is_default"
     )]
     pub dxf: structural_model::dxf_model::DxfPrefs,
+    /// Table-import preferences (MODELING M4b): length-unit scale,
+    /// coincident-node tolerance, error-row policy.  Additive:
+    /// absent → defaults; written only when they differ.
+    #[serde(
+        default,
+        skip_serializing_if = "structural_model::table_import::TableImportPrefs::is_default"
+    )]
+    pub table_import: structural_model::table_import::TableImportPrefs,
+    /// IFC-import preferences (MODELING M4b): merge tolerance and
+    /// extra scale on top of the file unit.  Additive: absent →
+    /// defaults; written only when they differ.
+    #[serde(
+        default,
+        skip_serializing_if = "structural_model::ifc_import::IfcImportPrefs::is_default"
+    )]
+    pub ifc_import: structural_model::ifc_import::IfcImportPrefs,
 }
 
 impl AppSettings {
@@ -385,6 +401,8 @@ impl AppSettings {
         self.ai = self.ai.sanitized();
         self.nav = self.nav.sanitized();
         self.dxf = self.dxf.sanitized();
+        self.table_import = self.table_import.sanitized();
+        self.ifc_import = self.ifc_import.sanitized();
         self
     }
 
@@ -427,6 +445,8 @@ impl Default for AppSettings {
             nav: Default::default(),
             font_scale: None,
             dxf: Default::default(),
+            table_import: Default::default(),
+            ifc_import: Default::default(),
         }
     }
 }
@@ -746,6 +766,8 @@ mod tests {
             nav: Default::default(),
             font_scale: Some(1.25),
             dxf: Default::default(),
+            table_import: Default::default(),
+            ifc_import: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -783,6 +805,35 @@ mod tests {
         std::fs::write(&path, "{\"dark_mode\": true}").unwrap();
         let (loaded, _) = load_settings_or_default(&path);
         assert_eq!(loaded.dxf, DxfPrefs::default());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn table_ifc_prefs_settings_round_trip_and_additive() {
+        use structural_model::ifc_import::IfcImportPrefs;
+        use structural_model::table_import::{OnError, TableImportPrefs};
+        let path = std::env::temp_dir().join("test_settings_table_ifc.json");
+        let _ = std::fs::remove_file(&path);
+        // Defaults are not written (older files stay byte-identical).
+        save_settings(&path, &AppSettings::default()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("\"table_import\""), "{text}");
+        assert!(!text.contains("\"ifc_import\""), "{text}");
+        let mut settings = AppSettings::default();
+        settings.table_import = TableImportPrefs {
+            unit_scale: 0.001,
+            tol_mm: 2.5,
+            on_error: OnError::Abort,
+        };
+        settings.ifc_import = IfcImportPrefs {
+            tol_mm: 3.0,
+            extra_scale: 0.001,
+        };
+        save_settings(&path, &settings).unwrap();
+        let (loaded, warning) = load_settings_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded.table_import, settings.table_import);
+        assert_eq!(loaded.ifc_import, settings.ifc_import);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -852,6 +903,8 @@ mod tests {
             nav: Default::default(),
             font_scale: None,
             dxf: Default::default(),
+            table_import: Default::default(),
+            ifc_import: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -1014,6 +1067,8 @@ mod tests {
                 nav: Default::default(),
                 font_scale: None,
                 dxf: Default::default(),
+                table_import: Default::default(),
+                ifc_import: Default::default(),
             },
         )
         .unwrap();
@@ -1184,6 +1239,8 @@ mod tests {
                 nav: Default::default(),
                 font_scale: None,
                 dxf: Default::default(),
+                table_import: Default::default(),
+                ifc_import: Default::default(),
             },
         )
         .unwrap();

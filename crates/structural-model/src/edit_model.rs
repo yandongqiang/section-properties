@@ -1005,6 +1005,32 @@ impl EditModel {
         Ok(id)
     }
 
+    /// Add a node with a caller-chosen ID (MODELING M4b table import:
+    /// the spreadsheet's node numbers are the model's node numbers, so
+    /// a later element table can reference them).  Fails when the ID
+    /// is taken; the auto-ID counter advances past it.
+    pub fn add_node_with_id(
+        &mut self,
+        id: NodeId,
+        x: f64,
+        y: f64,
+        z: f64,
+    ) -> Result<NodeId, EditError> {
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return Err(EditError::NonFiniteCoordinate);
+        }
+        if self.nodes.iter().any(|n| n.id == id) {
+            return Err(EditError::InvalidOperation(format!(
+                "node {} already exists",
+                id.0
+            )));
+        }
+        self.next_node_id = self.next_node_id.max(id.0.saturating_add(1));
+        self.nodes.push(EditNode { id, x, y, z });
+        self.bump_revision();
+        Ok(id)
+    }
+
     /// Update a node's coordinates.
     ///
     /// The node must exist and the new coordinates must be finite.
@@ -1143,6 +1169,34 @@ impl EditModel {
             section_id: None,
         });
         self.bump_revision();
+        Ok(id)
+    }
+
+    /// Add a member with a caller-chosen ID (MODELING M4b table
+    /// import, same rationale as [`EditModel::add_node_with_id`]).
+    /// Same validation as [`EditModel::add_member`], plus the ID must
+    /// be free; the auto-ID counter advances past it.
+    pub fn add_member_with_id(
+        &mut self,
+        id: MemberId,
+        node_i: NodeId,
+        node_j: NodeId,
+    ) -> Result<MemberId, EditError> {
+        if self.members.iter().any(|m| m.id == id) {
+            return Err(EditError::InvalidOperation(format!(
+                "element {} already exists",
+                id.0
+            )));
+        }
+        // Reuse add_member's validation, then renumber the fresh member
+        // (it is the last one pushed; nothing references it yet).
+        let fresh = self.add_member(node_i, node_j)?;
+        if fresh != id {
+            if let Some(m) = self.members.iter_mut().find(|m| m.id == fresh) {
+                m.id = id;
+            }
+            self.next_member_id = self.next_member_id.max(id.0.saturating_add(1));
+        }
         Ok(id)
     }
 
