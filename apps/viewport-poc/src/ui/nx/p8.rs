@@ -1297,6 +1297,10 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
         tr("σl6: σpc includes the permanent loads (stage load-group cases on the final structure; default prestress only)"),
     )
     .on_hover_text(tr("JTG 3362 §6.2.7: \"the influence of member self-weight may be considered based on the fabrication conditions\""));
+    ui.checkbox(
+        &mut t.uniform_time_losses,
+        tr("Uniform time-dependent losses along the tendon (off = station-varying σpc/age/relaxation per span, F4)"),
+    );
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut t.low_relaxation, tr("Low relaxation strand"));
         ui.checkbox(&mut t.overstress, tr("Overstress jacking"));

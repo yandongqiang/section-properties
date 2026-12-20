@@ -436,6 +436,136 @@ pub struct GapStatus {
 }
 
 // ---------------------------------------------------------------------------
+// Seismic devices (F4: isolation / damping links in the nonlinear solver)
+// ---------------------------------------------------------------------------
+
+/// Device constitutive kind for [`DeviceLink`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DeviceKind {
+    /// Bilinear hysteretic device (lead-rubber / metallic damper;
+    /// friction pendulum mapped by the caller to `k2 = W/R`,
+    /// `qd = mu*W`).  Force backbone `F = Qd + k2*d` past the yield
+    /// displacement, initial stiffness `k1`, bilinear-kinematic
+    /// unloading (partial: no degradation / pinching).
+    #[default]
+    Bilinear,
+    /// Viscous damper `F = C*|v|^alpha*sign(v)` (capped at `f_max`
+    /// when positive).  Only active in time-history runs (the static
+    /// nonlinear solver has no velocity and reports it inactive).
+    Viscous,
+}
+
+/// Isolation / damping device between two nodes along `direction`:
+/// deformation `d = (u_j - u_i) . direction` (translations only).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeviceLink {
+    pub node_i: usize,
+    pub node_j: usize,
+    pub direction: [f64; 3],
+    pub kind: DeviceKind,
+    /// Initial stiffness k1 (N/m), bilinear.
+    pub k1: f64,
+    /// Post-yield stiffness k2 = Kd (N/m), bilinear.
+    pub k2: f64,
+    /// Characteristic strength Qd (N), bilinear.
+    pub qd: f64,
+    /// Yield displacement dy (m), bilinear (informational when
+    /// `qd/(k1-k2)` differs; the backbone uses the latter, partial).
+    pub dy: f64,
+    /// Viscous coefficient C (N/(m/s)^alpha).
+    pub c_damp: f64,
+    /// Viscous velocity exponent alpha in (0, 2].
+    pub alpha_exp: f64,
+    /// Force cap (N); `<= 0` = no cap (viscous).
+    pub f_max: f64,
+}
+
+impl Default for DeviceLink {
+    fn default() -> Self {
+        Self {
+            node_i: 0,
+            node_j: 1,
+            direction: [1.0, 0.0, 0.0],
+            kind: DeviceKind::Bilinear,
+            k1: 11.0e6,
+            k2: 1.0e6,
+            qd: 100.0e3,
+            dy: 0.01,
+            c_damp: 200.0e3,
+            alpha_exp: 0.3,
+            f_max: 0.0,
+        }
+    }
+}
+
+impl DeviceLink {
+    /// Equivalent hinge backbone (force/displacement) for the
+    /// bilinear law: yield force `Qd*k1/(k1-k2)` at `qd/(k1-k2)`,
+    /// hardening slope exactly `k2`.
+    fn backbone(&self) -> HingeBackbone {
+        if self.k1 > self.k2 && self.qd > 0.0 {
+            let my = self.qd * self.k1 / (self.k1 - self.k2);
+            let ty = my / self.k1;
+            HingeBackbone::new(my, my + self.k2 * 100.0, ty, ty + 100.0)
+        } else {
+            // Elastic fallback at k1 (qd = 0 or k2 >= k1).
+            let k = self.k1.max(1.0);
+            HingeBackbone::new(k, k, 1.0, 101.0)
+        }
+    }
+    fn validate(&self, idx: usize, n_nodes: usize) -> Result<(), FemError> {
+        let dn = self.direction[0]
+            .hypot(self.direction[1])
+            .hypot(self.direction[2]);
+        let ok = self.node_i < n_nodes
+            && self.node_j < n_nodes
+            && self.node_i != self.node_j
+            && dn > 0.0
+            && dn.is_finite()
+            && [
+                self.k1,
+                self.k2,
+                self.qd,
+                self.dy,
+                self.c_damp,
+                self.alpha_exp,
+                self.f_max,
+            ]
+            .iter()
+            .all(|v| v.is_finite())
+            && self.k1 > 0.0
+            && self.k2 >= 0.0
+            && self.qd >= 0.0
+            && self.dy >= 0.0
+            && self.c_damp >= 0.0
+            && self.alpha_exp > 0.0
+            && self.alpha_exp <= 2.0;
+        if ok {
+            Ok(())
+        } else {
+            Err(FemError::InvalidInput(format!(
+                "device {idx}: need distinct in-range nodes, non-zero direction, k1>0, k2/qd/dy/c>=0, alpha in (0,2]"
+            )))
+        }
+    }
+}
+
+/// Per-device result, aligned with [`NonlinearOptions::devices`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DeviceStatus {
+    /// Final deformation d (m).
+    pub deform: f64,
+    /// Final force (N, signed with d / velocity).
+    pub force: f64,
+    /// Peak |deformation| over committed steps (m).
+    pub peak_deform: f64,
+    /// Peak |force| over committed steps (N).
+    pub peak_force: f64,
+    /// Accumulated dissipated energy (J).
+    pub dissipated: f64,
+}
+
+// ---------------------------------------------------------------------------
 // Options / state / result
 // ---------------------------------------------------------------------------
 
@@ -475,6 +605,9 @@ pub struct NonlinearState {
     /// fibre assignments (per sub-element, per integration point,
     /// per fibre).  Empty = virgin.
     pub fibre_states: Vec<Vec<Vec<Vec<MaterialState>>>>,
+    /// Committed device hysteresis states (F4), aligned with the
+    /// device links.  Empty = virgin.
+    pub device_hysteresis: Vec<HysteresisState>,
 }
 
 /// Nonlinear solver input.  `pattern` is the nodal-force pattern
@@ -518,6 +651,8 @@ pub struct NonlinearOptions {
     /// Hinge hysteresis law (F2; default = backbone, pre-F2
     /// behaviour).
     pub hysteresis: HysteresisParams,
+    /// Assigned isolation / damping devices (F4).
+    pub devices: Vec<DeviceLink>,
     /// Start from a previous converged state (stage carry-over).
     pub initial_state: Option<NonlinearState>,
 }
@@ -539,6 +674,7 @@ impl Default for NonlinearOptions {
             gaps: Vec::new(),
             fibres: Vec::new(),
             hysteresis: HysteresisParams::default(),
+            devices: Vec::new(),
             initial_state: None,
         }
     }
@@ -557,6 +693,8 @@ pub struct NonlinearResult {
     pub gap_status: Vec<GapStatus>,
     /// Per-fibre-element status (F2), aligned with the assignments.
     pub fibre_status: Vec<FibreStatus>,
+    /// Per-device status (F4), aligned with the device links.
+    pub device_status: Vec<DeviceStatus>,
     /// Converged increments actually taken (sub-steps included).
     pub converged_steps: usize,
     /// Total Newton iterations over all attempts.
@@ -642,7 +780,28 @@ struct FibreEval {
     subs: Vec<FibreSubEval>,
 }
 
+struct DeviceInternal {
+    link: DeviceLink,
+    backbone: HingeBackbone,
+    /// deform d = a.u + c0 (sparse, free-DOF space).
+    a: Vec<(usize, f64)>,
+    c0: f64,
+    state: HysteresisState,
+    prev_deform: f64,
+    prev_force: f64,
+    viscous_dissipated: f64,
+    peak_deform: f64,
+    peak_force: f64,
+}
+
 #[derive(Clone, Copy)]
+struct DeviceEval {
+    deform: f64,
+    force: f64,
+    kt: f64,
+    state: HysteresisState,
+}
+
 struct GapEval {
     active: bool,
     force: f64,
@@ -663,7 +822,12 @@ struct Solver {
     hinges: Vec<HingeInternal>,
     gaps: Vec<GapInternal>,
     fibres: Vec<FibreInternal>,
+    devices: Vec<DeviceInternal>,
     hysteresis: HysteresisParams,
+    /// F4 time history: device deformation rate =
+    /// `coeff * deform + offset[i]`; `None` in static runs (viscous
+    /// devices then carry no force).
+    device_rate: Option<(f64, Vec<f64>)>,
 }
 
 impl Solver {
@@ -719,6 +883,56 @@ impl Solver {
 
     /// Commit trial history (hinge hysteresis + fibre material
     /// states) at a converged displacement.
+    fn device_eval(&self, u: &[f64]) -> Vec<DeviceEval> {
+        self.devices
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let deform: f64 = d.c0 + d.a.iter().map(|&(fi, c)| c * u[fi]).sum::<f64>();
+                match d.link.kind {
+                    DeviceKind::Bilinear => {
+                        let params = HysteresisParams {
+                            model: super::fibre::HysteresisModel::BilinearKinematic,
+                            ..Default::default()
+                        };
+                        let ev = hysteresis_eval(&d.backbone, &params, &d.state, deform);
+                        DeviceEval {
+                            deform,
+                            force: ev.moment,
+                            kt: ev.tangent,
+                            state: ev.state,
+                        }
+                    }
+                    DeviceKind::Viscous => {
+                        let (force, kt) = match &self.device_rate {
+                            None => (0.0, 0.0),
+                            Some((coeff, offset)) => {
+                                let v = coeff * deform + offset.get(i).copied().unwrap_or(0.0);
+                                let mut f =
+                                    d.link.c_damp * v.abs().powf(d.link.alpha_exp) * v.signum();
+                                let mut kt = d.link.c_damp
+                                    * d.link.alpha_exp
+                                    * v.abs().max(1.0e-4).powf(d.link.alpha_exp - 1.0)
+                                    * coeff;
+                                if d.link.f_max > 0.0 && f.abs() > d.link.f_max {
+                                    f = d.link.f_max * f.signum();
+                                    kt = 0.0;
+                                }
+                                (f, kt)
+                            }
+                        };
+                        DeviceEval {
+                            deform,
+                            force,
+                            kt,
+                            state: d.state,
+                        }
+                    }
+                }
+            })
+            .collect()
+    }
+
     fn commit(&mut self, u: &[f64]) {
         let hinge_evals = self.hinge_eval(u);
         for (h, ev) in self.hinges.iter_mut().zip(&hinge_evals) {
@@ -729,6 +943,21 @@ impl Solver {
             for (sub, sev) in f.subs.iter_mut().zip(ev.subs) {
                 sub.states = sev.states;
             }
+        }
+        let device_evals = self.device_eval(u);
+        for (d, ev) in self.devices.iter_mut().zip(&device_evals) {
+            if d.link.kind == DeviceKind::Viscous {
+                // Trapezoidal work of the damper force (partial).
+                let work = 0.5 * (d.prev_force + ev.force) * (ev.deform - d.prev_deform);
+                if work > 0.0 {
+                    d.viscous_dissipated += work;
+                }
+            }
+            d.state = ev.state;
+            d.prev_deform = ev.deform;
+            d.prev_force = ev.force;
+            d.peak_deform = d.peak_deform.max(ev.deform.abs());
+            d.peak_force = d.peak_force.max(ev.force.abs());
         }
     }
 
@@ -793,7 +1022,13 @@ impl Solver {
         &self,
         u: &[f64],
         lambda: f64,
-    ) -> (Vec<f64>, Vec<HingeEval>, Vec<GapEval>, Vec<FibreEval>) {
+    ) -> (
+        Vec<f64>,
+        Vec<HingeEval>,
+        Vec<GapEval>,
+        Vec<FibreEval>,
+        Vec<DeviceEval>,
+    ) {
         let mut r = matvec(&self.k_free, u);
         for i in 0..self.nf {
             r[i] += self.const_vec[i] - self.gravity[i] - lambda * self.pattern[i];
@@ -856,7 +1091,13 @@ impl Solver {
                 }
             }
         }
-        (r, hinge_evals, gap_evals, fibre_evals)
+        let device_evals = self.device_eval(u);
+        for (d, ev) in self.devices.iter().zip(&device_evals) {
+            for &(fi, c) in &d.a {
+                r[fi] += c * ev.force;
+            }
+        }
+        (r, hinge_evals, gap_evals, fibre_evals, device_evals)
     }
 
     /// Tangent matrix at the evaluated state.
@@ -865,6 +1106,7 @@ impl Solver {
         hinge_evals: &[HingeEval],
         gap_evals: &[GapEval],
         fibre_evals: &[FibreEval],
+        device_evals: &[DeviceEval],
     ) -> Vec<Vec<f64>> {
         let mut k = self.k_free.clone();
         for (h, ev) in self.hinges.iter().zip(hinge_evals) {
@@ -908,6 +1150,13 @@ impl Solver {
                 }
             }
         }
+        for (d, ev) in self.devices.iter().zip(device_evals) {
+            for &(fi, ci) in &d.a {
+                for &(fj, cj) in &d.a {
+                    k[fi][fj] += ev.kt * ci * cj;
+                }
+            }
+        }
         k
     }
 
@@ -924,223 +1173,25 @@ enum Step {
     Arc(f64),
 }
 
-/// Run the nonlinear solver (see module docs).
-///
-/// # Errors
-/// [`FemError::InvalidInput`] for invalid options (zero pattern,
-/// restrained/out-of-range control DOF, bad hinge/gap assignment,
-/// dense-cap overflow, inconsistent initial state) and model errors
-/// propagated from member geometry.
-pub fn nonlinear_frame(
+/// Assembled nonlinear system in free (augmented) DOF space, shared
+/// by the static solver and nonlinear time history (F4).
+struct Assembled {
+    solver: Solver,
+    free: Vec<usize>,
+    prescribed: Vec<f64>,
+    g2f: Vec<Option<usize>>,
+    control_f: usize,
+    hinge_aug: Vec<[Option<usize>; 4]>,
+    nf: usize,
+}
+
+fn assemble_solver(
     model: &FrameModel3D,
     opts: &NonlinearOptions,
-) -> Result<NonlinearResult, FemError> {
+    require_pattern: bool,
+    warnings: &mut Vec<String>,
+) -> Result<Assembled, FemError> {
     let n_dof = model.n_dof();
-    // ---- validate scalar options -------------------------------------
-    if opts.steps == 0 || opts.max_iterations == 0 {
-        return Err(FemError::InvalidInput(
-            "nonlinear needs steps >= 1 and max_iterations >= 1".into(),
-        ));
-    }
-    if opts.tolerance <= 0.0 || !opts.tolerance.is_finite() {
-        return Err(FemError::InvalidInput(
-            "nonlinear tolerance must be positive and finite".into(),
-        ));
-    }
-    if !opts.target_disp.is_finite()
-        || !opts.target_lambda.is_finite()
-        || !opts.arc_length_scale.is_finite()
-        || opts.arc_length_scale < 0.0
-    {
-        return Err(FemError::InvalidInput(
-            "nonlinear targets / arc_length_scale must be finite, arc_length_scale >= 0".into(),
-        ));
-    }
-    if opts.pattern.len() > n_dof || opts.gravity.len() > n_dof {
-        return Err(FemError::InvalidInput(
-            "nonlinear pattern/gravity longer than n_dof".into(),
-        ));
-    }
-    if opts
-        .pattern
-        .iter()
-        .chain(&opts.gravity)
-        .any(|v| !v.is_finite())
-    {
-        return Err(FemError::InvalidInput(
-            "nonlinear pattern/gravity must be finite".into(),
-        ));
-    }
-    if opts.control_dof >= n_dof {
-        return Err(FemError::InvalidInput(
-            "nonlinear control DOF out of range".into(),
-        ));
-    }
-    // ---- validate hinges / gaps --------------------------------------
-    for (idx, h) in opts.hinges.iter().enumerate() {
-        h.backbone.validate()?;
-        if h.member >= model.n_members() || h.end > 1 || !(1..=2).contains(&h.axis) {
-            return Err(FemError::InvalidInput(format!(
-                "hinge {idx}: member/end/axis out of range (member {}, end {}, axis {})",
-                h.member, h.end, h.axis
-            )));
-        }
-        if opts.hinges[..idx]
-            .iter()
-            .any(|o| o.member == h.member && o.end == h.end && o.axis == h.axis)
-        {
-            return Err(FemError::InvalidInput(format!(
-                "hinge {idx}: duplicate assignment at member {} end {} axis {}",
-                h.member, h.end, h.axis
-            )));
-        }
-        let rel = model.members[h.member].releases().array();
-        if rel[h.end * 3 + h.axis] {
-            return Err(FemError::InvalidInput(format!(
-                "hinge {idx}: member {} end {} axis {} is already released (pin) — a hinge spring there carries no moment",
-                h.member, h.end, h.axis
-            )));
-        }
-    }
-    for (idx, g) in opts.gaps.iter().enumerate() {
-        let dn = g.direction[0].hypot(g.direction[1]).hypot(g.direction[2]);
-        if g.node_i >= model.n_nodes()
-            || g.node_j >= model.n_nodes()
-            || g.node_i == g.node_j
-            || dn <= 0.0
-            || !dn.is_finite()
-            || g.stiffness <= 0.0
-            || !g.stiffness.is_finite()
-            || g.gap < 0.0
-            || !g.gap.is_finite()
-            || g.friction_mu < 0.0
-            || !g.friction_mu.is_finite()
-        {
-            return Err(FemError::InvalidInput(format!(
-                "gap {idx}: need distinct in-range nodes, non-zero direction, stiffness > 0, gap >= 0, friction_mu >= 0"
-            )));
-        }
-    }
-    opts.hysteresis.validate()?;
-    for (idx, f) in opts.fibres.iter().enumerate() {
-        f.section.validate()?;
-        if f.member >= model.n_members()
-            || !(2..=12).contains(&f.ip_count)
-            || !(1..=16).contains(&f.sub_elements)
-        {
-            return Err(FemError::InvalidInput(format!(
-                "fibre {idx}: member {} / ip_count {} / sub_elements {} out of range (ip_count 2..=12, sub_elements 1..=16)",
-                f.member, f.ip_count, f.sub_elements
-            )));
-        }
-        if opts.fibres[..idx].iter().any(|o| o.member == f.member) {
-            return Err(FemError::InvalidInput(format!(
-                "fibre {idx}: duplicate assignment at member {}",
-                f.member
-            )));
-        }
-        if opts.hinges.iter().any(|h| h.member == f.member) {
-            return Err(FemError::InvalidInput(format!(
-                "fibre {idx}: member {} also carries a hinge — choose one nonlinearity per member (partial)",
-                f.member
-            )));
-        }
-        let rel = model.members[f.member].releases().array();
-        if rel.iter().any(|&r| r) {
-            return Err(FemError::InvalidInput(format!(
-                "fibre {idx}: member {} has end releases — fibre element with releases not supported (partial)",
-                f.member
-            )));
-        }
-        if model.members[f.member].taper.is_some() {
-            return Err(FemError::InvalidInput(format!(
-                "fibre {idx}: member {} is tapered — fibre element is prismatic (partial)",
-                f.member
-            )));
-        }
-        if model.members[f.member]
-            .offsets
-            .iter()
-            .flatten()
-            .any(|v| *v != 0.0)
-        {
-            return Err(FemError::InvalidInput(format!(
-                "fibre {idx}: member {} has rigid end offsets — not supported for fibre elements (partial)",
-                f.member
-            )));
-        }
-    }
-    // ---- initial state shape -----------------------------------------
-    let init = opts.initial_state.clone().unwrap_or_default();
-    let has_init = opts.initial_state.is_some();
-    if has_init {
-        let bad = (!init.displacement.is_empty() && init.displacement.len() != n_dof)
-            || (!init.hinge_yielded.is_empty() && init.hinge_yielded.len() != opts.hinges.len())
-            || (!init.hinge_theta.is_empty() && init.hinge_theta.len() != opts.hinges.len())
-            || (!init.gap_active.is_empty() && init.gap_active.len() != opts.gaps.len())
-            || (!init.hinge_hysteresis.is_empty()
-                && init.hinge_hysteresis.len() != opts.hinges.len())
-            || (!init.fibre_states.is_empty() && init.fibre_states.len() != opts.fibres.len())
-            || !init.lambda.is_finite()
-            || init.displacement.iter().any(|v| !v.is_finite());
-        if bad {
-            return Err(FemError::InvalidInput(
-                "nonlinear initial_state lengths do not match the model / assignments".into(),
-            ));
-        }
-    }
-
-    let mut result = NonlinearResult::default();
-    if !model.shells.is_empty()
-        || !model.solids.is_empty()
-        || !model.links.is_empty()
-        || !model.springs.is_empty()
-    {
-        result.warnings.push(
-            "nonlinear tangent carries frame members only — shells/solids/links/springs ignored (partial)"
-                .into(),
-        );
-    }
-    if !model.member_loads.is_empty() || !model.nodal_forces.is_empty() {
-        result.warnings.push(
-            "nonlinear ignores model member/nodal loads — only pattern + gravity act (partial)"
-                .into(),
-        );
-    }
-    if !model.node_axes.is_empty() {
-        result
-            .warnings
-            .push("nonlinear ignores node local axes (partial)".into());
-    }
-    if !opts.hinges.is_empty() && opts.hysteresis.model == super::fibre::HysteresisModel::Backbone {
-        result.warnings.push(
-            "hinge backbone is total-deformation (no hysteresis/unloading path, no axial-moment interaction) (partial)"
-                .into(),
-        );
-    }
-    if !opts.hinges.is_empty() && opts.hysteresis.model != super::fibre::HysteresisModel::Backbone {
-        result.warnings.push(format!(
-            "hinge hysteresis {:?}: unloading/reloading rules are simplified (no inner-loop memory, no cyclic strength degradation) (partial)",
-            opts.hysteresis.model
-        ));
-    }
-    if !opts.fibres.is_empty() {
-        result.warnings.push(
-            "fibre elements: displacement-based Gauss-Lobatto, shear/torsion elastic, no bond slip or confinement from transverse reinforcement (partial)"
-                .into(),
-        );
-    }
-    if opts.gaps.iter().any(|g| g.friction_mu > 0.0) {
-        result.warnings.push(
-            "gap friction is a simplified tangential spring with Coulomb cap, zero tangent when capped, no slip history (partial)"
-                .into(),
-        );
-    }
-    result.warnings.push(
-        "small-displacement frame stiffness — geometric nonlinearity (P-delta/corotational) not included (partial)"
-            .into(),
-    );
-
     // ---- assemble elastic augmented stiffness (as pushover) ----------
     // Augmented DOFs: hinge springs, then fibre internal nodes
     // (6 DOFs per internal subdivision node).
@@ -1299,7 +1350,7 @@ pub fn nonlinear_frame(
         fixed[6 * node + dof] = true;
         prescribed[6 * node + dof] = value;
     }
-    if fixed[opts.control_dof] {
+    if require_pattern && fixed[opts.control_dof] {
         return Err(FemError::InvalidInput(
             "nonlinear control DOF is restrained".into(),
         ));
@@ -1330,7 +1381,7 @@ pub fn nonlinear_frame(
     };
     let pattern = restrict(&opts.pattern);
     let gravity = restrict(&opts.gravity);
-    if pattern.iter().all(|v| *v == 0.0) {
+    if require_pattern && pattern.iter().all(|v| *v == 0.0) {
         return Err(FemError::InvalidInput(
             "nonlinear load pattern is zero on the free DOFs".into(),
         ));
@@ -1340,11 +1391,9 @@ pub fn nonlinear_frame(
             && (opts.pattern.get(g).copied().unwrap_or(0.0) != 0.0
                 || opts.gravity.get(g).copied().unwrap_or(0.0) != 0.0)
     }) {
-        result
-            .warnings
-            .push("pattern/gravity components on restrained DOFs are ignored (partial)".into());
+        warnings.push("pattern/gravity components on restrained DOFs are ignored (partial)".into());
     }
-    let control_f = g2f[opts.control_dof].unwrap();
+    let control_f = g2f[opts.control_dof].unwrap_or(0);
 
     // Hinge kinematics in free-DOF space.
     let mut hinges: Vec<HingeInternal> = Vec::new();
@@ -1475,7 +1524,43 @@ pub fn nonlinear_frame(
         });
     }
 
-    let mut solver = Solver {
+    // Device kinematics in free-DOF space (F4).
+    let mut devices: Vec<DeviceInternal> = Vec::new();
+    for d in &opts.devices {
+        let dn = d.direction[0].hypot(d.direction[1]).hypot(d.direction[2]);
+        let dir = [
+            d.direction[0] / dn,
+            d.direction[1] / dn,
+            d.direction[2] / dn,
+        ];
+        let mut a: Vec<(usize, f64)> = Vec::new();
+        let mut c0 = 0.0;
+        for comp in 0..3 {
+            c0 += dir[comp] * (prescribed[6 * d.node_j + comp] - prescribed[6 * d.node_i + comp]);
+            if dir[comp] != 0.0 {
+                if let Some(fi) = g2f[6 * d.node_j + comp] {
+                    a.push((fi, dir[comp]));
+                }
+                if let Some(fi) = g2f[6 * d.node_i + comp] {
+                    a.push((fi, -dir[comp]));
+                }
+            }
+        }
+        devices.push(DeviceInternal {
+            link: *d,
+            backbone: d.backbone(),
+            a,
+            c0,
+            state: HysteresisState::default(),
+            prev_deform: 0.0,
+            prev_force: 0.0,
+            viscous_dissipated: 0.0,
+            peak_deform: 0.0,
+            peak_force: 0.0,
+        });
+    }
+
+    let solver = Solver {
         nf,
         k_free,
         const_vec,
@@ -1484,8 +1569,264 @@ pub fn nonlinear_frame(
         hinges,
         gaps,
         fibres,
+        devices,
         hysteresis: opts.hysteresis,
+        device_rate: None,
     };
+    Ok(Assembled {
+        solver,
+        free,
+        prescribed,
+        g2f,
+        control_f,
+        hinge_aug,
+        nf,
+    })
+}
+
+/// Run the nonlinear solver (see module docs).
+///
+/// # Errors
+/// [`FemError::InvalidInput`] for invalid options (zero pattern,
+/// restrained/out-of-range control DOF, bad hinge/gap assignment,
+/// dense-cap overflow, inconsistent initial state) and model errors
+/// propagated from member geometry.
+pub fn nonlinear_frame(
+    model: &FrameModel3D,
+    opts: &NonlinearOptions,
+) -> Result<NonlinearResult, FemError> {
+    let n_dof = model.n_dof();
+    // ---- validate scalar options -------------------------------------
+    if opts.steps == 0 || opts.max_iterations == 0 {
+        return Err(FemError::InvalidInput(
+            "nonlinear needs steps >= 1 and max_iterations >= 1".into(),
+        ));
+    }
+    if opts.tolerance <= 0.0 || !opts.tolerance.is_finite() {
+        return Err(FemError::InvalidInput(
+            "nonlinear tolerance must be positive and finite".into(),
+        ));
+    }
+    if !opts.target_disp.is_finite()
+        || !opts.target_lambda.is_finite()
+        || !opts.arc_length_scale.is_finite()
+        || opts.arc_length_scale < 0.0
+    {
+        return Err(FemError::InvalidInput(
+            "nonlinear targets / arc_length_scale must be finite, arc_length_scale >= 0".into(),
+        ));
+    }
+    if opts.pattern.len() > n_dof || opts.gravity.len() > n_dof {
+        return Err(FemError::InvalidInput(
+            "nonlinear pattern/gravity longer than n_dof".into(),
+        ));
+    }
+    if opts
+        .pattern
+        .iter()
+        .chain(&opts.gravity)
+        .any(|v| !v.is_finite())
+    {
+        return Err(FemError::InvalidInput(
+            "nonlinear pattern/gravity must be finite".into(),
+        ));
+    }
+    if opts.control_dof >= n_dof {
+        return Err(FemError::InvalidInput(
+            "nonlinear control DOF out of range".into(),
+        ));
+    }
+    // ---- validate hinges / gaps --------------------------------------
+    for (idx, h) in opts.hinges.iter().enumerate() {
+        h.backbone.validate()?;
+        if h.member >= model.n_members() || h.end > 1 || !(1..=2).contains(&h.axis) {
+            return Err(FemError::InvalidInput(format!(
+                "hinge {idx}: member/end/axis out of range (member {}, end {}, axis {})",
+                h.member, h.end, h.axis
+            )));
+        }
+        if opts.hinges[..idx]
+            .iter()
+            .any(|o| o.member == h.member && o.end == h.end && o.axis == h.axis)
+        {
+            return Err(FemError::InvalidInput(format!(
+                "hinge {idx}: duplicate assignment at member {} end {} axis {}",
+                h.member, h.end, h.axis
+            )));
+        }
+        let rel = model.members[h.member].releases().array();
+        if rel[h.end * 3 + h.axis] {
+            return Err(FemError::InvalidInput(format!(
+                "hinge {idx}: member {} end {} axis {} is already released (pin) — a hinge spring there carries no moment",
+                h.member, h.end, h.axis
+            )));
+        }
+    }
+    for (idx, g) in opts.gaps.iter().enumerate() {
+        let dn = g.direction[0].hypot(g.direction[1]).hypot(g.direction[2]);
+        if g.node_i >= model.n_nodes()
+            || g.node_j >= model.n_nodes()
+            || g.node_i == g.node_j
+            || dn <= 0.0
+            || !dn.is_finite()
+            || g.stiffness <= 0.0
+            || !g.stiffness.is_finite()
+            || g.gap < 0.0
+            || !g.gap.is_finite()
+            || g.friction_mu < 0.0
+            || !g.friction_mu.is_finite()
+        {
+            return Err(FemError::InvalidInput(format!(
+                "gap {idx}: need distinct in-range nodes, non-zero direction, stiffness > 0, gap >= 0, friction_mu >= 0"
+            )));
+        }
+    }
+    for (idx, d) in opts.devices.iter().enumerate() {
+        d.validate(idx, model.n_nodes())?;
+    }
+    opts.hysteresis.validate()?;
+    for (idx, f) in opts.fibres.iter().enumerate() {
+        f.section.validate()?;
+        if f.member >= model.n_members()
+            || !(2..=12).contains(&f.ip_count)
+            || !(1..=16).contains(&f.sub_elements)
+        {
+            return Err(FemError::InvalidInput(format!(
+                "fibre {idx}: member {} / ip_count {} / sub_elements {} out of range (ip_count 2..=12, sub_elements 1..=16)",
+                f.member, f.ip_count, f.sub_elements
+            )));
+        }
+        if opts.fibres[..idx].iter().any(|o| o.member == f.member) {
+            return Err(FemError::InvalidInput(format!(
+                "fibre {idx}: duplicate assignment at member {}",
+                f.member
+            )));
+        }
+        if opts.hinges.iter().any(|h| h.member == f.member) {
+            return Err(FemError::InvalidInput(format!(
+                "fibre {idx}: member {} also carries a hinge — choose one nonlinearity per member (partial)",
+                f.member
+            )));
+        }
+        let rel = model.members[f.member].releases().array();
+        if rel.iter().any(|&r| r) {
+            return Err(FemError::InvalidInput(format!(
+                "fibre {idx}: member {} has end releases — fibre element with releases not supported (partial)",
+                f.member
+            )));
+        }
+        if model.members[f.member].taper.is_some() {
+            return Err(FemError::InvalidInput(format!(
+                "fibre {idx}: member {} is tapered — fibre element is prismatic (partial)",
+                f.member
+            )));
+        }
+        if model.members[f.member]
+            .offsets
+            .iter()
+            .flatten()
+            .any(|v| *v != 0.0)
+        {
+            return Err(FemError::InvalidInput(format!(
+                "fibre {idx}: member {} has rigid end offsets — not supported for fibre elements (partial)",
+                f.member
+            )));
+        }
+    }
+    // ---- initial state shape -----------------------------------------
+    let init = opts.initial_state.clone().unwrap_or_default();
+    let has_init = opts.initial_state.is_some();
+    if has_init {
+        let bad = (!init.displacement.is_empty() && init.displacement.len() != n_dof)
+            || (!init.hinge_yielded.is_empty() && init.hinge_yielded.len() != opts.hinges.len())
+            || (!init.hinge_theta.is_empty() && init.hinge_theta.len() != opts.hinges.len())
+            || (!init.gap_active.is_empty() && init.gap_active.len() != opts.gaps.len())
+            || (!init.hinge_hysteresis.is_empty()
+                && init.hinge_hysteresis.len() != opts.hinges.len())
+            || (!init.fibre_states.is_empty() && init.fibre_states.len() != opts.fibres.len())
+            || (!init.device_hysteresis.is_empty()
+                && init.device_hysteresis.len() != opts.devices.len())
+            || !init.lambda.is_finite()
+            || init.displacement.iter().any(|v| !v.is_finite());
+        if bad {
+            return Err(FemError::InvalidInput(
+                "nonlinear initial_state lengths do not match the model / assignments".into(),
+            ));
+        }
+    }
+
+    let mut result = NonlinearResult::default();
+    if !model.shells.is_empty()
+        || !model.solids.is_empty()
+        || !model.links.is_empty()
+        || !model.springs.is_empty()
+    {
+        result.warnings.push(
+            "nonlinear tangent carries frame members only — shells/solids/links/springs ignored (partial)"
+                .into(),
+        );
+    }
+    if !model.member_loads.is_empty() || !model.nodal_forces.is_empty() {
+        result.warnings.push(
+            "nonlinear ignores model member/nodal loads — only pattern + gravity act (partial)"
+                .into(),
+        );
+    }
+    if !model.node_axes.is_empty() {
+        result
+            .warnings
+            .push("nonlinear ignores node local axes (partial)".into());
+    }
+    if !opts.hinges.is_empty() && opts.hysteresis.model == super::fibre::HysteresisModel::Backbone {
+        result.warnings.push(
+            "hinge backbone is total-deformation (no hysteresis/unloading path, no axial-moment interaction) (partial)"
+                .into(),
+        );
+    }
+    if !opts.hinges.is_empty() && opts.hysteresis.model != super::fibre::HysteresisModel::Backbone {
+        result.warnings.push(format!(
+            "hinge hysteresis {:?}: unloading/reloading rules are simplified (no inner-loop memory, no cyclic strength degradation) (partial)",
+            opts.hysteresis.model
+        ));
+    }
+    if !opts.fibres.is_empty() {
+        result.warnings.push(
+            "fibre elements: displacement-based Gauss-Lobatto, shear/torsion elastic, no bond slip or confinement from transverse reinforcement (partial)"
+                .into(),
+        );
+    }
+    if opts.gaps.iter().any(|g| g.friction_mu > 0.0) {
+        result.warnings.push(
+            "gap friction is a simplified tangential spring with Coulomb cap, zero tangent when capped, no slip history (partial)"
+                .into(),
+        );
+    }
+    if opts.devices.iter().any(|d| d.kind == DeviceKind::Viscous) {
+        result.warnings.push(
+            "viscous devices carry no force in static nonlinear runs (velocity-dependent; use nonlinear time history) (partial)"
+                .into(),
+        );
+    }
+    if opts.devices.iter().any(|d| d.kind == DeviceKind::Bilinear) {
+        result.warnings.push(
+            "bilinear devices: kinematic-hardening unloading, no degradation/pinching, deformation along one direction only (partial)"
+                .into(),
+        );
+    }
+    result.warnings.push(
+        "small-displacement frame stiffness — geometric nonlinearity (P-delta/corotational) not included (partial)"
+            .into(),
+    );
+
+    let Assembled {
+        mut solver,
+        free,
+        prescribed,
+        g2f,
+        control_f,
+        hinge_aug: _hinge_aug,
+        nf,
+    } = assemble_solver(model, opts, true, &mut result.warnings)?;
 
     // ---- initial point ------------------------------------------------
     let mut u = vec![0.0; nf];
@@ -1545,6 +1886,13 @@ pub fn nonlinear_frame(
                         f.subs.len()
                     ));
                 }
+            }
+        }
+        for (di, d) in solver.devices.iter_mut().enumerate() {
+            if let Some(st) = init.device_hysteresis.get(di) {
+                d.state = *st;
+                d.prev_deform = st.theta;
+                d.prev_force = st.moment;
             }
         }
         if (!opts.fibres.is_empty() && init.fibre_states.is_empty())
@@ -1615,8 +1963,8 @@ pub fn nonlinear_frame(
             // the initial-tangent estimate of lambda at target_disp
             // (target_lambda is not used in arc-length control, so
             // its default cannot skew the scaling).
-            let (_, he, ge, fe) = solver.residual(&u, lambda);
-            let mut k = solver.tangent(&he, &ge, &fe);
+            let (_, he, ge, fe, de) = solver.residual(&u, lambda);
+            let mut k = solver.tangent(&he, &ge, &fe, &de);
             let mut p = solver.pattern.clone();
             let lambda_ref = match gauss_solve(&mut k, &mut p) {
                 Some(x) if x[control_f] != 0.0 && (span_disp / x[control_f]).is_finite() => {
@@ -1650,8 +1998,8 @@ pub fn nonlinear_frame(
             let dir: (Vec<f64>, f64) = match &arc_dir {
                 Some(d) => d.clone(),
                 None => {
-                    let (_, he, ge, fe) = solver.residual(&u, lambda);
-                    let mut k = solver.tangent(&he, &ge, &fe);
+                    let (_, he, ge, fe, de) = solver.residual(&u, lambda);
+                    let mut k = solver.tangent(&he, &ge, &fe, &de);
                     let mut p = solver.pattern.clone();
                     match gauss_solve(&mut k, &mut p) {
                         Some(x) => {
@@ -1671,8 +2019,8 @@ pub fn nonlinear_frame(
                     }
                 }
             };
-            let (r0, he, ge, fe) = solver.residual(&u, lambda);
-            let kt = solver.tangent(&he, &ge, &fe);
+            let (r0, he, ge, fe, de) = solver.residual(&u, lambda);
+            let kt = solver.tangent(&he, &ge, &fe, &de);
             let b: Vec<f64> = r0.iter().map(|v| -v).collect();
             match bordered_solve(&kt, &solver.pattern, &dir.0, arc_c * dir.1, &b, ds) {
                 Some((dx, dl)) if dx.iter().all(|v| v.is_finite()) && dl.is_finite() => {
@@ -1719,7 +2067,7 @@ pub fn nonlinear_frame(
             }
         };
         let converged_at = |u: &[f64], lambda: f64| -> bool {
-            let (r, _, _, _) = solver.residual(u, lambda);
+            let (r, _, _, _, _) = solver.residual(u, lambda);
             let rnorm = r.iter().map(|v| v * v).sum::<f64>().sqrt();
             if rnorm > opts.tolerance * solver.force_scale(lambda) {
                 return false;
@@ -1737,9 +2085,9 @@ pub fn nonlinear_frame(
         while !converged && iter < opts.max_iterations {
             iter += 1;
             result.iterations_total += 1;
-            let (r, he, ge, fe) = solver.residual(&u, lambda);
+            let (r, he, ge, fe, de) = solver.residual(&u, lambda);
             let (g, crow, crow_l, weight) = constraint(&u, lambda);
-            let kt = solver.tangent(&he, &ge, &fe);
+            let kt = solver.tangent(&he, &ge, &fe, &de);
             let b: Vec<f64> = r.iter().map(|v| -v).collect();
             let solved = match step {
                 Step::Load(_) => {
@@ -1794,7 +2142,7 @@ pub fn nonlinear_frame(
                                     y.iter().zip(&z).map(|(a, b)| a + dl * b).collect();
                                 let u_try: Vec<f64> =
                                     u.iter().zip(&dx).map(|(a, b)| a + b).collect();
-                                let (r_try, _, _, _) = solver.residual(&u_try, lambda + dl);
+                                let (r_try, _, _, _, _) = solver.residual(&u_try, lambda + dl);
                                 let merit = r_try.iter().map(|v| v * v).sum::<f64>().sqrt();
                                 let score = match &arc_ref {
                                     Some((dir_u, dir_l)) => {
@@ -1841,7 +2189,7 @@ pub fn nonlinear_frame(
                 break;
             }
             let merit = |u: &[f64], lambda: f64| -> f64 {
-                let (r, _, _, _) = solver.residual(u, lambda);
+                let (r, _, _, _, _) = solver.residual(u, lambda);
                 let rnorm = r.iter().map(|v| v * v).sum::<f64>().sqrt();
                 let (g, _, _, _) = constraint(u, lambda);
                 (rnorm * rnorm + (weight * g) * (weight * g)).sqrt()
@@ -1860,7 +2208,7 @@ pub fn nonlinear_frame(
             }
             converged = converged_at(&u, lambda);
             if std::env::var("NL_DEBUG").is_ok() && saved_u[control_f] < -0.0209 {
-                let (r, he, _, _) = solver.residual(&u, lambda);
+                let (r, he, _, _, _) = solver.residual(&u, lambda);
                 eprintln!(
                     "  step={step:?} iter {iter} disp={:.6} lambda={:.2} theta={:.6} rnorm={:.3e} g={:.3e} dl={:.2} scale={step_scale}",
                     u[control_f],
@@ -2008,6 +2356,18 @@ pub fn nonlinear_frame(
             status
         })
         .collect();
+    result.device_status = solver
+        .device_eval(&u)
+        .iter()
+        .zip(&solver.devices)
+        .map(|(ev, d)| DeviceStatus {
+            deform: ev.deform,
+            force: ev.force,
+            peak_deform: d.peak_deform.max(ev.deform.abs()),
+            peak_force: d.peak_force.max(ev.force.abs()),
+            dissipated: d.state.dissipated + d.viscous_dissipated,
+        })
+        .collect();
     result.final_lambda = lambda;
     result.final_disp = u[control_f];
     result.final_state = NonlinearState {
@@ -2022,6 +2382,7 @@ pub fn nonlinear_frame(
             .iter()
             .map(|f| f.subs.iter().map(|sub| sub.states.clone()).collect())
             .collect(),
+        device_hysteresis: solver.devices.iter().map(|d| d.state).collect(),
     };
     Ok(result)
 }
@@ -2068,6 +2429,582 @@ pub fn nonlinear_stages(
         results.push(r);
     }
     Ok(results)
+}
+
+// ---------------------------------------------------------------------------
+// Nonlinear time history (F4)
+// ---------------------------------------------------------------------------
+
+/// Nonlinear time-history options (Newmark-beta + Newton per step).
+#[derive(Debug, Clone)]
+pub struct NonlinearThOptions {
+    pub dt: f64,
+    pub gamma: f64,
+    pub beta: f64,
+    /// Rayleigh `[alpha, beta]` of `C = alpha*M + beta*K_initial`
+    /// (initial tangent; fibre axial/bending damping follows the
+    /// initial fibre tangent, partial).
+    pub rayleigh: [f64; 2],
+    pub max_iterations: usize,
+    /// Relative residual tolerance (force scale of the step).
+    pub tolerance: f64,
+    /// Adaptive sub-stepping: a failed step is halved up to this
+    /// depth (excitation linearly interpolated).
+    pub max_substep_depth: usize,
+    /// Initial displacement (full vector; empty = initial_state /
+    /// zero).
+    pub initial_disp: Vec<f64>,
+    /// Initial velocity (full vector; empty = zero).
+    pub initial_vel: Vec<f64>,
+}
+
+impl Default for NonlinearThOptions {
+    fn default() -> Self {
+        Self {
+            dt: 0.01,
+            gamma: 0.5,
+            beta: 0.25,
+            rayleigh: [0.0, 0.0],
+            max_iterations: 25,
+            tolerance: 1.0e-8,
+            max_substep_depth: 5,
+            initial_disp: Vec::new(),
+            initial_vel: Vec::new(),
+        }
+    }
+}
+
+/// Nonlinear time-history result (histories at the input samples;
+/// sub-steps are not stored).
+#[derive(Debug, Clone, Default)]
+pub struct NonlinearThResult {
+    pub times: Vec<f64>,
+    pub disp: Vec<Vec<f64>>,
+    pub vel: Vec<Vec<f64>>,
+    pub accel: Vec<Vec<f64>>,
+    /// Base shear per global direction `r_d^T M a_abs` (N).
+    pub base_shear: Vec<[f64; 3]>,
+    pub peak_disp: f64,
+    pub peak_time: f64,
+    pub hinge_status: Vec<HingeStatus>,
+    pub device_status: Vec<DeviceStatus>,
+    /// Total dissipated energy (hinges + devices, J).
+    pub dissipated_total: f64,
+    pub iterations_total: usize,
+    /// Extra sub-steps taken by adaptive halving.
+    pub substeps: usize,
+    /// True when a step failed even at the minimum sub-step; the
+    /// histories then stop at the last converged sample.
+    pub failed: bool,
+    pub warnings: Vec<String>,
+    pub final_state: NonlinearState,
+}
+
+/// Nonlinear direct-integration time history: hinges with hysteresis,
+/// fibre elements, gap links and isolation/damping devices inside a
+/// Newmark-beta / Newton loop (F4, closes the F2/F3 partial that
+/// time history was linear-only).
+///
+/// `nl.pattern` is ignored (the excitation supplies the load);
+/// `nl.gravity` is a constant preload.  Massless augmented DOFs
+/// (hinge springs, fibre internal nodes) are carried in the Newton
+/// system (their tangent rows keep it non-singular).
+///
+/// Honest limits (partial): dense system capped like the static
+/// solver; frame members only; small-displacement stiffness;
+/// Rayleigh damping on the initial tangent; device deformation
+/// along one direction; no geometric nonlinearity.
+///
+/// # Errors
+/// [`FemError::InvalidInput`] for invalid options / assignments /
+/// oversized or massless systems.
+pub fn nonlinear_time_history(
+    model: &FrameModel3D,
+    mass: &super::MassInput,
+    exc: &super::ThExcitation,
+    nl: &NonlinearOptions,
+    opts: &NonlinearThOptions,
+) -> Result<NonlinearThResult, FemError> {
+    let n_dof = model.n_dof();
+    let series: &[f64] = match exc {
+        super::ThExcitation::Ground { accel, .. } => accel,
+        super::ThExcitation::Force { scale, .. } => scale,
+    };
+    if opts.dt.is_nan()
+        || opts.dt <= 0.0
+        || !opts.dt.is_finite()
+        || opts.beta.is_nan()
+        || opts.beta <= 0.0
+        || !opts.gamma.is_finite()
+        || opts.max_iterations == 0
+        || opts.tolerance.is_nan()
+        || opts.tolerance <= 0.0
+        || !(2..=200_000).contains(&series.len())
+        || series.iter().any(|v| !v.is_finite())
+    {
+        return Err(FemError::InvalidInput(
+            "nonlinear time history: need dt>0, beta>0, finite gamma, iterations>=1, tolerance>0, 2..=200000 finite samples"
+                .into(),
+        ));
+    }
+    for h in &nl.hinges {
+        h.backbone.validate()?;
+        if h.member >= model.n_members() || h.end > 1 || !(1..=2).contains(&h.axis) {
+            return Err(FemError::InvalidInput(
+                "nonlinear time history: hinge assignment out of range".into(),
+            ));
+        }
+    }
+    for (idx, d) in nl.devices.iter().enumerate() {
+        d.validate(idx, model.n_nodes())?;
+    }
+    for f in &nl.fibres {
+        f.section.validate()?;
+        if f.member >= model.n_members()
+            || !(2..=12).contains(&f.ip_count)
+            || !(1..=16).contains(&f.sub_elements)
+        {
+            return Err(FemError::InvalidInput(
+                "nonlinear time history: fibre assignment out of range".into(),
+            ));
+        }
+    }
+    nl.hysteresis.validate()?;
+
+    let mut warnings: Vec<String> = Vec::new();
+    let Assembled {
+        mut solver,
+        free,
+        prescribed,
+        g2f,
+        nf,
+        ..
+    } = assemble_solver(model, nl, false, &mut warnings)?;
+    warnings.push(
+        "nonlinear time history: dense Newmark/Newton, frame members only, small-displacement stiffness, Rayleigh on initial tangent (partial)"
+            .into(),
+    );
+
+    // Mass matrix restricted to free DOFs (augmented rows zero).
+    let m_full_sparse = model.mass_matrix(mass)?;
+    let (rp, cols, vals) = m_full_sparse.csr_data();
+    let mut m_mat = vec![vec![0.0; nf]; nf];
+    for (fi, &gi) in free.iter().enumerate() {
+        if gi >= n_dof {
+            continue;
+        }
+        for idx in rp[gi]..rp[gi + 1] {
+            if let Some(fj) = g2f[cols[idx]] {
+                m_mat[fi][fj] += vals[idx];
+            }
+        }
+    }
+    if m_mat.iter().flatten().all(|v| *v == 0.0) {
+        return Err(FemError::InvalidInput(
+            "nonlinear time history: zero mass".into(),
+        ));
+    }
+    // Influence vectors (free) for ground excitation / base shear.
+    let infl = model.influence_vectors();
+    let restrict = |full: &[f64]| -> Vec<f64> {
+        free.iter()
+            .map(|&g| full.get(g).copied().unwrap_or(0.0))
+            .collect()
+    };
+    let infl_free: [Vec<f64>; 3] = [restrict(&infl[0]), restrict(&infl[1]), restrict(&infl[2])];
+    let exc_force = |s: f64| -> (Vec<f64>, Vec<f64>) {
+        match exc {
+            super::ThExcitation::Ground { dir, .. } => {
+                let nrm = dir[0].hypot(dir[1]).hypot(dir[2]);
+                let d = if nrm > 0.0 {
+                    [dir[0] / nrm, dir[1] / nrm, dir[2] / nrm]
+                } else {
+                    [1.0, 0.0, 0.0]
+                };
+                let mut r = vec![0.0; nf];
+                for a in 0..3 {
+                    for i in 0..nf {
+                        r[i] += d[a] * infl_free[a][i];
+                    }
+                }
+                let mr = matvec(&m_mat, &r);
+                (
+                    mr.iter().map(|v| -v * s).collect(),
+                    r.iter().map(|v| v * s).collect(),
+                )
+            }
+            super::ThExcitation::Force { pattern, .. } => {
+                let p = restrict(pattern);
+                (p.iter().map(|v| v * s).collect(), vec![0.0; nf])
+            }
+        }
+    };
+
+    // Initial state.
+    let init = nl.initial_state.clone().unwrap_or_default();
+    let u0_full: Vec<f64> = if !opts.initial_disp.is_empty() {
+        (0..n_dof)
+            .map(|g| opts.initial_disp.get(g).copied().unwrap_or(0.0))
+            .collect()
+    } else if !init.displacement.is_empty() {
+        (0..n_dof)
+            .map(|g| init.displacement.get(g).copied().unwrap_or(prescribed[g]))
+            .collect()
+    } else {
+        prescribed[..n_dof].to_vec()
+    };
+    let mut u = vec![0.0; nf];
+    for (fi, &g) in free.iter().enumerate() {
+        if g < n_dof {
+            u[fi] = u0_full[g];
+        }
+    }
+    // Hinge augmented DOFs and fibre internal nodes from u0.
+    for (hi, h) in solver.hinges.iter().enumerate() {
+        if let Some(fi) = g2f[n_dof + hi] {
+            let rot: f64 = (0..3).map(|d| h.row[d] * u0_full[6 * h.node + 3 + d]).sum();
+            let theta = init.hinge_theta.get(hi).copied().unwrap_or(0.0);
+            u[fi] = rot - theta;
+        }
+    }
+    {
+        let mut base = n_dof + nl.hinges.len();
+        for f in &nl.fibres {
+            let m = &model.members[f.member];
+            for k in 1..f.sub_elements {
+                let w = k as f64 / f.sub_elements as f64;
+                for comp in 0..6 {
+                    if let Some(fi) = g2f[base + (k - 1) * 6 + comp] {
+                        u[fi] = (1.0 - w) * u0_full[6 * m.node_i + comp]
+                            + w * u0_full[6 * m.node_j + comp];
+                    }
+                }
+            }
+            base += (f.sub_elements - 1) * 6;
+        }
+    }
+    for (hi, h) in solver.hinges.iter_mut().enumerate() {
+        h.yielded = init.hinge_yielded.get(hi).copied().unwrap_or(false);
+        if let Some(st) = init.hinge_hysteresis.get(hi) {
+            h.state = *st;
+        }
+    }
+    for (fi, f) in solver.fibres.iter_mut().enumerate() {
+        if let Some(states) = init.fibre_states.get(fi) {
+            if states.len() == f.subs.len() {
+                for (sub, st) in f.subs.iter_mut().zip(states) {
+                    if st.len() == sub.states.len() {
+                        sub.states = st.clone();
+                    }
+                }
+            }
+        }
+    }
+    for (di, d) in solver.devices.iter_mut().enumerate() {
+        if let Some(st) = init.device_hysteresis.get(di) {
+            d.state = *st;
+            d.prev_deform = st.theta;
+            d.prev_force = st.moment;
+        }
+    }
+    solver.commit(&u);
+
+    let mut vel = vec![0.0; nf];
+    for (fi, &g) in free.iter().enumerate() {
+        if g < n_dof {
+            vel[fi] = opts.initial_vel.get(g).copied().unwrap_or(0.0);
+        }
+    }
+    // Rayleigh damping on the initial tangent.
+    let (_, he, ge, fe, de) = solver.residual(&u, 0.0);
+    let k_init = solver.tangent(&he, &ge, &fe, &de);
+    let mut c_mat = vec![vec![0.0; nf]; nf];
+    for i in 0..nf {
+        for j in 0..nf {
+            c_mat[i][j] = opts.rayleigh[0] * m_mat[i][j] + opts.rayleigh[1] * k_init[i][j];
+        }
+    }
+    // Initial acceleration from equilibrium (regularised on massless
+    // augmented rows).
+    let (f_exc0, _) = exc_force(series[0]);
+    let (r0, _, _, _, _) = solver.residual(&u, 0.0);
+    let cv0 = matvec(&c_mat, &vel);
+    let rhs0: Vec<f64> = (0..nf).map(|i| f_exc0[i] - r0[i] - cv0[i]).collect();
+    let mean_diag = (0..nf).map(|i| m_mat[i][i].abs()).sum::<f64>() / nf.max(1) as f64;
+    let mut m_reg = m_mat.clone();
+    for (i, row) in m_reg.iter_mut().enumerate() {
+        if row[i] == 0.0 {
+            row[i] = mean_diag.max(1.0) * 1.0e-9;
+        }
+    }
+    let mut accel = {
+        let mut a_mat = m_reg;
+        let mut b = rhs0;
+        gauss_solve(&mut a_mat, &mut b).unwrap_or_else(|| vec![0.0; nf])
+    };
+
+    let full = |x: &[f64]| -> Vec<f64> {
+        let mut out = prescribed[..n_dof].to_vec();
+        for (fi, &g) in free.iter().enumerate() {
+            if g < n_dof {
+                out[g] = x[fi];
+            }
+        }
+        out
+    };
+    let mut result = NonlinearThResult {
+        warnings,
+        ..Default::default()
+    };
+    let record = |result: &mut NonlinearThResult,
+                  t: f64,
+                  u: &[f64],
+                  vel: &[f64],
+                  accel: &[f64],
+                  ground: &[f64]| {
+        result.times.push(t);
+        let fu = full(u);
+        for &v in &fu {
+            if v.abs() > result.peak_disp {
+                result.peak_disp = v.abs();
+                result.peak_time = t;
+            }
+        }
+        result.disp.push(fu);
+        result.vel.push(full(vel));
+        result.accel.push(full(accel));
+        let a_abs: Vec<f64> = accel.iter().zip(ground).map(|(a, g)| a + g).collect();
+        let ma = matvec(&m_mat, &a_abs);
+        let mut bs = [0.0; 3];
+        for d in 0..3 {
+            bs[d] = infl_free[d].iter().zip(&ma).map(|(r, v)| r * v).sum();
+        }
+        result.base_shear.push(bs);
+    };
+    let (_, ground0) = exc_force(series[0]);
+    record(&mut result, 0.0, &u, &vel, &accel, &ground0);
+
+    // One Newmark step; returns false on Newton failure (state of
+    // solver history is only committed on success by the caller
+    // through `commit` inside).
+    #[allow(clippy::too_many_arguments)]
+    fn th_step(
+        solver: &mut Solver,
+        m_mat: &[Vec<f64>],
+        c_mat: &[Vec<f64>],
+        u: &mut Vec<f64>,
+        vel: &mut Vec<f64>,
+        accel: &mut Vec<f64>,
+        f_exc: &[f64],
+        dt: f64,
+        gamma: f64,
+        beta: f64,
+        max_iter: usize,
+        tol: f64,
+        iterations: &mut usize,
+    ) -> bool {
+        let nf = u.len();
+        let a0 = 1.0 / (beta * dt * dt);
+        let a1 = gamma / (beta * dt);
+        let a2 = 1.0 / (beta * dt);
+        let a3 = 1.0 / (2.0 * beta) - 1.0;
+        let a4 = gamma / beta - 1.0;
+        let a5 = dt * (gamma / (2.0 * beta) - 1.0);
+        let u_n = u.clone();
+        let v_n = vel.clone();
+        let acc_n = accel.clone();
+        // Predictor: constant acceleration extrapolation.
+        let mut u_t: Vec<f64> = (0..nf)
+            .map(|i| u_n[i] + dt * v_n[i] + 0.5 * dt * dt * acc_n[i])
+            .collect();
+        let force_scale = 1.0
+            + f_exc.iter().map(|v| v.abs()).sum::<f64>()
+            + solver.gravity.iter().map(|v| v.abs()).sum::<f64>();
+        // Relative to the first unbalanced residual of the step as
+        // well (free vibration has no external force scale).
+        let mut resid_scale: Option<f64> = None;
+        for _ in 0..max_iter {
+            *iterations += 1;
+            let acc_t: Vec<f64> = (0..nf)
+                .map(|i| a0 * (u_t[i] - u_n[i]) - a2 * v_n[i] - a3 * acc_n[i])
+                .collect();
+            let vel_t: Vec<f64> = (0..nf)
+                .map(|i| v_n[i] + dt * ((1.0 - gamma) * acc_n[i] + gamma * acc_t[i]))
+                .collect();
+            // Viscous device rate: v_dev = a1 * deform + offset.
+            if solver
+                .devices
+                .iter()
+                .any(|d| d.link.kind == DeviceKind::Viscous)
+            {
+                let offsets: Vec<f64> = solver
+                    .devices
+                    .iter()
+                    .map(|d| {
+                        let deform_n: f64 =
+                            d.c0 + d.a.iter().map(|&(fi, c)| c * u_n[fi]).sum::<f64>();
+                        let rate_n: f64 = d.a.iter().map(|&(fi, c)| c * v_n[fi]).sum();
+                        // Newmark: vel = a1*(u-u_n) - a4*v_n - a5*a_n.
+                        let acc_rate_n: f64 = d.a.iter().map(|&(fi, c)| c * acc_n[fi]).sum();
+                        -a1 * deform_n - a4 * rate_n - a5 * acc_rate_n
+                    })
+                    .collect();
+                solver.device_rate = Some((a1, offsets));
+            }
+            let (r_int, he, ge, fe, de) = solver.residual(&u_t, 0.0);
+            let ma = matvec(m_mat, &acc_t);
+            let cv = matvec(c_mat, &vel_t);
+            let resid: Vec<f64> = (0..nf)
+                .map(|i| ma[i] + cv[i] + r_int[i] - f_exc[i])
+                .collect();
+            let rnorm = resid.iter().map(|v| v * v).sum::<f64>().sqrt();
+            let scale = *resid_scale.get_or_insert_with(|| force_scale.max(rnorm));
+            if rnorm <= tol * scale {
+                *u = u_t;
+                *vel = vel_t;
+                *accel = acc_t;
+                solver.commit(u);
+                solver.device_rate = None;
+                return true;
+            }
+            let kt = solver.tangent(&he, &ge, &fe, &de);
+            let mut k_eff = vec![vec![0.0; nf]; nf];
+            for i in 0..nf {
+                for j in 0..nf {
+                    k_eff[i][j] = a0 * m_mat[i][j] + a1 * c_mat[i][j] + kt[i][j];
+                }
+            }
+            let mut rhs: Vec<f64> = resid.iter().map(|v| -v).collect();
+            let Some(dx) = gauss_solve(&mut k_eff, &mut rhs) else {
+                solver.device_rate = None;
+                return false;
+            };
+            if dx.iter().any(|v| !v.is_finite()) {
+                solver.device_rate = None;
+                return false;
+            }
+            for i in 0..nf {
+                u_t[i] += dx[i];
+            }
+        }
+        solver.device_rate = None;
+        false
+    }
+
+    let mut iterations = 0usize;
+    'samples: for step in 1..series.len() {
+        // Adaptive sub-stepping over [t_{n-1}, t_n].
+        let mut stack: Vec<(f64, f64, usize)> = vec![(series[step - 1], series[step], 0)];
+        // Process in order: use a queue of (s_start, s_end, depth, dt_frac)
+        let mut queue: Vec<(f64, f64, f64, usize)> =
+            vec![(series[step - 1], series[step], opts.dt, 0)];
+        let _ = &mut stack;
+        while let Some((s0, s1, dt, depth)) = queue.first().copied() {
+            queue.remove(0);
+            let (f_exc, _) = exc_force(s1);
+            let (u_save, v_save, a_save) = (u.clone(), vel.clone(), accel.clone());
+            let ok = th_step(
+                &mut solver,
+                &m_mat,
+                &c_mat,
+                &mut u,
+                &mut vel,
+                &mut accel,
+                &f_exc,
+                dt,
+                opts.gamma,
+                opts.beta,
+                opts.max_iterations,
+                opts.tolerance,
+                &mut iterations,
+            );
+            if ok {
+                if depth > 0 {
+                    result.substeps += 1;
+                }
+                continue;
+            }
+            u = u_save;
+            vel = v_save;
+            accel = a_save;
+            if depth >= opts.max_substep_depth {
+                result.failed = true;
+                result.warnings.push(format!(
+                    "nonlinear time history stopped at sample {step} (t = {:.6} s): Newton failed at minimum sub-step (partial)",
+                    step as f64 * opts.dt
+                ));
+                break 'samples;
+            }
+            let sm = 0.5 * (s0 + s1);
+            queue.insert(0, (sm, s1, dt / 2.0, depth + 1));
+            queue.insert(0, (s0, sm, dt / 2.0, depth + 1));
+        }
+        let (_, ground) = exc_force(series[step]);
+        record(
+            &mut result,
+            step as f64 * opts.dt,
+            &u,
+            &vel,
+            &accel,
+            &ground,
+        );
+    }
+    result.iterations_total = iterations;
+    result.hinge_status = solver
+        .hinge_eval(&u)
+        .iter()
+        .zip(&solver.hinges)
+        .map(|(ev, h)| HingeStatus {
+            member: h.assignment.member,
+            end: h.assignment.end,
+            axis: h.assignment.axis,
+            theta: ev.theta,
+            moment: ev.moment,
+            state: if ev.theta.abs() >= h.assignment.backbone.theta_y || h.yielded {
+                HingeState::Yielded
+            } else {
+                HingeState::Elastic
+            },
+            dissipated: h.state.dissipated,
+        })
+        .collect();
+    result.device_status = solver
+        .device_eval(&u)
+        .iter()
+        .zip(&solver.devices)
+        .map(|(ev, d)| DeviceStatus {
+            deform: ev.deform,
+            force: ev.force,
+            peak_deform: d.peak_deform.max(ev.deform.abs()),
+            peak_force: d.peak_force.max(ev.force.abs()),
+            dissipated: d.state.dissipated + d.viscous_dissipated,
+        })
+        .collect();
+    result.dissipated_total = result
+        .hinge_status
+        .iter()
+        .map(|h| h.dissipated)
+        .sum::<f64>()
+        + result
+            .device_status
+            .iter()
+            .map(|d| d.dissipated)
+            .sum::<f64>();
+    result.final_state = NonlinearState {
+        displacement: full(&u),
+        lambda: 0.0,
+        hinge_yielded: solver.hinges.iter().map(|h| h.yielded).collect(),
+        hinge_theta: solver.hinge_eval(&u).iter().map(|e| e.theta).collect(),
+        gap_active: solver.gap_eval(&u).iter().map(|e| e.active).collect(),
+        hinge_hysteresis: solver.hinges.iter().map(|h| h.state).collect(),
+        fibre_states: solver
+            .fibres
+            .iter()
+            .map(|f| f.subs.iter().map(|sub| sub.states.clone()).collect())
+            .collect(),
+        device_hysteresis: solver.devices.iter().map(|d| d.state).collect(),
+    };
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -2777,5 +3714,202 @@ mod tests {
         let mut bad = base.clone();
         bad.hysteresis.alpha = 5.0;
         assert!(nonlinear_frame(&model, &bad).is_err());
+    }
+    fn th_mass(m: f64) -> super::super::MassInput {
+        super::super::MassInput {
+            member_line_mass: Vec::new(),
+            consistent: false,
+            directions: [true; 3],
+            nodal: vec![(1, [m, m, m, 0.0, 0.0, 0.0])],
+        }
+    }
+
+    #[test]
+    fn nonlinear_th_elastic_matches_linear_direct() {
+        let model = cantilever();
+        let mass = th_mass(1000.0);
+        let dt = 0.005;
+        let accel: Vec<f64> = (0..400)
+            .map(|i| 2.0 * (2.0 * std::f64::consts::PI * 1.5 * i as f64 * dt).sin())
+            .collect();
+        let exc = super::super::ThExcitation::Ground {
+            dir: [0.0, 0.0, 1.0],
+            accel,
+        };
+        let lin = super::super::time_history_direct(
+            &model,
+            &mass,
+            &exc,
+            &super::super::TimeHistoryOptions {
+                dt,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let nl = nonlinear_time_history(
+            &model,
+            &mass,
+            &exc,
+            &NonlinearOptions::default(),
+            &NonlinearThOptions {
+                dt,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!nl.failed);
+        assert_eq!(nl.disp.len(), lin.disp.len());
+        let mut max_diff = 0.0f64;
+        for (a, b) in nl.disp.iter().zip(&lin.disp) {
+            for (x, y) in a.iter().zip(b) {
+                max_diff = max_diff.max((x - y).abs());
+            }
+        }
+        assert!(
+            max_diff < 1.0e-6 * lin.peak_disp.max(1.0e-9) + 1.0e-12,
+            "elastic nonlinear TH vs linear: max diff {max_diff}, peak {}",
+            lin.peak_disp
+        );
+    }
+
+    #[test]
+    fn nonlinear_th_bilinear_device_dissipates_and_caps_force() {
+        // Cantilever tip with a bilinear device to ground (vertical):
+        // free vibration from 0.05 m must decay and dissipate, peak
+        // device force near Qd + k2*D.
+        let model = cantilever();
+        let mass = th_mass(5000.0);
+        let device = DeviceLink {
+            node_i: 0,
+            node_j: 1,
+            direction: [0.0, 0.0, 1.0],
+            kind: DeviceKind::Bilinear,
+            k1: 11.0e6,
+            k2: 1.0e6,
+            qd: 100.0e3,
+            dy: 0.01,
+            ..Default::default()
+        };
+        let nl_opts = NonlinearOptions {
+            devices: vec![device],
+            ..Default::default()
+        };
+        let mut initial = vec![0.0; model.n_dof()];
+        initial[8] = 0.05;
+        let exc = super::super::ThExcitation::Ground {
+            dir: [0.0, 0.0, 1.0],
+            accel: vec![0.0; 2000],
+        };
+        let r = nonlinear_time_history(
+            &model,
+            &mass,
+            &exc,
+            &nl_opts,
+            &NonlinearThOptions {
+                dt: 0.002,
+                initial_disp: initial,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!r.failed, "warnings {:?}", r.warnings);
+        let d = r.device_status[0];
+        assert!(d.dissipated > 1000.0, "dissipated {}", d.dissipated);
+        assert!(
+            d.peak_force < 100.0e3 + 1.0e6 * 0.06,
+            "peak force {}",
+            d.peak_force
+        );
+        let late_peak = r.disp[1500..]
+            .iter()
+            .map(|u| u[8].abs())
+            .fold(0.0, f64::max);
+        assert!(late_peak < 0.02, "late amplitude {late_peak} did not decay");
+    }
+
+    #[test]
+    fn nonlinear_th_viscous_damper_decays_faster() {
+        let model = cantilever();
+        let mass = th_mass(5000.0);
+        let run = |with_damper: bool| {
+            let devices = if with_damper {
+                vec![DeviceLink {
+                    node_i: 0,
+                    node_j: 1,
+                    direction: [0.0, 0.0, 1.0],
+                    kind: DeviceKind::Viscous,
+                    c_damp: 300.0e3,
+                    alpha_exp: 1.0,
+                    ..Default::default()
+                }]
+            } else {
+                Vec::new()
+            };
+            let mut initial = vec![0.0; model.n_dof()];
+            initial[8] = 0.05;
+            nonlinear_time_history(
+                &model,
+                &mass,
+                &super::super::ThExcitation::Ground {
+                    dir: [0.0, 0.0, 1.0],
+                    accel: vec![0.0; 1000],
+                },
+                &NonlinearOptions {
+                    devices,
+                    ..Default::default()
+                },
+                &NonlinearThOptions {
+                    dt: 0.002,
+                    initial_disp: initial,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let plain = run(false);
+        let damped = run(true);
+        let late =
+            |r: &NonlinearThResult| r.disp[700..].iter().map(|u| u[8].abs()).fold(0.0, f64::max);
+        assert!(late(&damped) < 0.5 * late(&plain));
+        assert!(damped.device_status[0].dissipated > 0.0);
+    }
+
+    #[test]
+    fn nonlinear_th_fibre_ground_motion_runs() {
+        let model = cantilever();
+        let mass = th_mass(2000.0);
+        let dt = 0.005;
+        let accel: Vec<f64> = (0..600)
+            .map(|i| {
+                let t = i as f64 * dt;
+                3.0 * (2.0 * std::f64::consts::PI * 2.0 * t).sin() * (-t / 1.5).exp()
+            })
+            .collect();
+        let nl_opts = NonlinearOptions {
+            fibres: vec![FibreAssignment {
+                member: 0,
+                section: steel_rect_fibre(),
+                ip_count: 5,
+                sub_elements: 4,
+            }],
+            ..Default::default()
+        };
+        let r = nonlinear_time_history(
+            &model,
+            &mass,
+            &super::super::ThExcitation::Ground {
+                dir: [0.0, 0.0, 1.0],
+                accel,
+            },
+            &nl_opts,
+            &NonlinearThOptions {
+                dt,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!r.failed, "warnings {:?}", r.warnings);
+        assert!(r.peak_disp > 0.0 && r.peak_disp.is_finite());
+        assert!(r.disp.iter().flatten().all(|v| v.is_finite()));
     }
 }

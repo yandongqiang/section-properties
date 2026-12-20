@@ -15,14 +15,15 @@ use egui;
 use viewport_poc::analysis_round::{
     AnalysisRoundData, AnalysisRoundOutput, CaseType, GeneratedCombo, GroundSource,
     add_vehicle_preset, apply_combinations, generate_combinations, generate_lateral_case,
-    harmonic_csv, parse_record, pushover_csv, seismic_storey_forces, th_csv, vehicle_presets,
-    wind_storey_forces,
+    harmonic_csv, nonlinear_th_csv, parse_record, pushover_csv, seismic_storey_forces, th_csv,
+    vehicle_presets, wind_storey_forces,
 };
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::nonlinear::{
     FibrePreview, GapDef, HingeAssignDef, NonlinearSettings, fibre_preview, nonlinear_csv,
     nonlinear_report,
 };
+use viewport_poc::section_optimize::{OptimizeSettings, apply_proposal};
 
 use super::super::theme;
 use crate::ViewportApp;
@@ -44,11 +45,13 @@ pub enum AnalysisTool {
     /// Fibre section definition + M-phi / P-M / hysteresis preview
     /// (F2; ribbon + palette only).
     FibreSection,
+    /// Section optimisation to a target ratio (F4; ribbon + palette).
+    SectionOptimize,
 }
 
 impl AnalysisTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [AnalysisTool; 8] = [
+    pub const ALL: [AnalysisTool; 9] = [
         AnalysisTool::TimeHistory,
         AnalysisTool::Pushover,
         AnalysisTool::Harmonic,
@@ -57,6 +60,7 @@ impl AnalysisTool {
         AnalysisTool::VehicleLibrary,
         AnalysisTool::Nonlinear,
         AnalysisTool::FibreSection,
+        AnalysisTool::SectionOptimize,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -69,6 +73,7 @@ impl AnalysisTool {
             AnalysisTool::VehicleLibrary => "Vehicle Library (HL-93/LM1/AS 5100)",
             AnalysisTool::Nonlinear => "Nonlinear (Hinge/Gap/Arc-Length)",
             AnalysisTool::FibreSection => "Fibre Section (M-φ / P-M)",
+            AnalysisTool::SectionOptimize => "Section Optimization",
         }
     }
 }
@@ -80,6 +85,7 @@ pub enum AnalysisRequest {
     Harmonic,
     Pushover,
     Nonlinear,
+    Optimize,
 }
 
 pub struct AnalysisDraft {
@@ -87,6 +93,8 @@ pub struct AnalysisDraft {
     pub data: AnalysisRoundData,
     /// Nonlinear settings draft (persisted in `LoadsData::nonlinear`).
     pub nl: NonlinearSettings,
+    /// Section optimisation draft (F4, `LoadsData::optimize`).
+    pub opt: OptimizeSettings,
     pub csv_path: String,
     pub report_path: String,
     pub preview: Vec<GeneratedCombo>,
@@ -116,6 +124,7 @@ impl ViewportApp {
             tool,
             data: model.loads().analysis_round.clone(),
             nl: model.loads().nonlinear.clone(),
+            opt: model.loads().optimize.clone(),
             csv_path: std::env::temp_dir()
                 .join("analysis_result.csv")
                 .display()
@@ -139,14 +148,19 @@ fn apply_settings(app: &mut ViewportApp, d: &AnalysisDraft) -> bool {
     let Some(mut model) = app.project.model.clone() else {
         return false;
     };
-    if model.loads().analysis_round == d.data && model.loads().nonlinear == d.nl {
+    if model.loads().analysis_round == d.data
+        && model.loads().nonlinear == d.nl
+        && model.loads().optimize == d.opt
+    {
         return true;
     }
     let data = d.data.clone();
     let nl = d.nl.clone();
+    let opt = d.opt.clone();
     if let Err(e) = model.edit_loads(|loads| {
         loads.analysis_round = data;
         loads.nonlinear = nl;
+        loads.optimize = opt;
     }) {
         app.messages.push(AppMessage::error(e.message()));
         return false;
@@ -521,6 +535,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         (false, false, false, false, false, false);
     let (mut preview, mut apply_combos, mut gen_lateral, mut add_vehicle) =
         (false, false, false, false);
+    let mut apply_opt = false;
     let tool = d.tool;
     let cases: Vec<(u32, String)> = app
         .project
@@ -540,6 +555,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 AnalysisTool::TimeHistory
                 | AnalysisTool::Pushover
                 | AnalysisTool::Harmonic
+                | AnalysisTool::SectionOptimize
                 | AnalysisTool::Nonlinear => {
                     if theme::footer_button(ui, tr("Run (background)"), true, true) {
                         run = true;
@@ -551,6 +567,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         && ui.button(tr("Export report (Markdown)")).clicked()
                     {
                         export_report = true;
+                    }
+                    if tool == AnalysisTool::SectionOptimize
+                        && ui.button(tr("Apply proposal")).clicked()
+                    {
+                        apply_opt = true;
                     }
                 }
                 AnalysisTool::AutoCombo => {
@@ -608,12 +629,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             match d.tool {
                 AnalysisTool::TimeHistory => {
                     ui.label(theme::small(tr(
-                        "Newmark-β direct integration (Rayleigh damping anchored at modes 1–2) or modal superposition. Ground acceleration from the built-in synthetic record or an imported CSV/txt file (1 column accel, or time+accel). Linear only — material nonlinearity is not modelled (partial).",
+                        "Newmark-β direct integration (Rayleigh damping anchored at modes 1–2), modal superposition, or nonlinear direct integration (F4: hinge hysteresis / fibre elements / gap links / isolation-damping devices from the Nonlinear settings, gravity preload, adaptive sub-stepping). Ground acceleration from the built-in synthetic record or an imported CSV/txt file (1 column accel, or time+accel). Frame members only, small-displacement stiffness (partial).",
                     )));
                     let s = &mut d.data.th;
                     ui.horizontal_wrapped(|ui| {
                         ui.radio_value(&mut s.method, 0, tr("Direct Newmark"));
                         ui.radio_value(&mut s.method, 1, tr("Modal superposition"));
+                        ui.radio_value(&mut s.method, 2, tr("Nonlinear direct (F4)"));
                     });
                     ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Direction"));
@@ -637,6 +659,36 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     theme::num_range_row(ui, lw, "Damping ratio ζ", &mut s.zeta, 0.0..=0.5);
                     theme::int_range_row(ui, lw, "Modes (modal)", &mut s.n_modes, 1..=200);
                     theme::int_range_row(ui, lw, "Output node (0 = top)", &mut s.out_node, 0..=1_000_000);
+                    if let Some(AnalysisRoundOutput::NonlinearTimeHistory {
+                        output: out,
+                        node,
+                        dir,
+                    }) = &output
+                    {
+                        let result = &out.result;
+                        let series: Vec<[f64; 2]> = result
+                            .times
+                            .iter()
+                            .zip(&result.disp)
+                            .map(|(t, u)| [*t, u.get(6 * node + dir).copied().unwrap_or(0.0)])
+                            .collect();
+                        plot(ui, &series, None, None, "t (s)", "u (m)");
+                        ui.label(theme::small(out.summary()));
+                        for dev in &out.devices {
+                            ui.label(theme::small(trf!(
+                                "device {} {}: peak deform = {:.1} mm, peak force = {:.1} kN, dissipated = {:.1} J",
+                                "装置 {} {}：峰值变形 = {:.1} mm，峰值力 = {:.1} kN，耗能 = {:.1} J",
+                                dev.device_id,
+                                if dev.dir == 0 { "X" } else { "Y" },
+                                dev.peak_deform_mm,
+                                dev.peak_force_kn,
+                                dev.dissipated_j
+                            )));
+                        }
+                        for w in &out.warnings {
+                            ui.colored_label(ui.visuals().warn_fg_color, w);
+                        }
+                    }
                     if let Some(AnalysisRoundOutput::TimeHistory { result, node, dir, .. }) = &output {
                         let series: Vec<[f64; 2]> = result
                             .times
@@ -825,6 +877,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         );
                     });
                     theme::num_range_row(ui, lw, "Arc-length ψ (0 = auto)", &mut s.arc_length_scale, 0.0..=1.0e6);
+                    ui.checkbox(
+                        &mut s.use_devices,
+                        tr("Include isolation/damping devices as nonlinear links (F4)"),
+                    );
+                    theme::int_range_row(ui, lw, "Nonlinear TH sub-step depth", &mut s.th_substep_depth, 0..=10);
                     if s.control == 2 {
                         ui.label(theme::small(tr(
                             "Arc-length takes the set number of increments of ds in the displacement norm; the final displacement may differ from the target.",
@@ -1069,6 +1126,18 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 f.total_fibres
                             )));
                         }
+                        for dev in &out.devices {
+                            ui.label(theme::small(trf!(
+                                "device {} {}: deform = {:.2} mm, force = {:.1} kN, peak = {:.1} mm / {:.1} kN",
+                                "装置 {} {}：变形 = {:.2} mm，力 = {:.1} kN，峰值 = {:.1} mm / {:.1} kN",
+                                dev.device_id,
+                                if dev.dir == 0 { "X" } else { "Y" },
+                                dev.deform_mm,
+                                dev.force_kn,
+                                dev.peak_deform_mm,
+                                dev.peak_force_kn
+                            )));
+                        }
                         let diss: f64 = out.hinges.iter().map(|h| h.dissipated_j).sum();
                         if diss > 0.0 {
                             ui.label(theme::small(trf!(
@@ -1084,6 +1153,37 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 AnalysisTool::FibreSection => {
                     fibre_section_ui(ui, lw, &mut d);
+                }
+                AnalysisTool::SectionOptimize => {
+                    ui.label(theme::small(tr(
+                        "Discrete section optimisation (F4): members grouped by current section are resized from the model's section library by repeated analysis + GB 50017 steel check toward the target governing ratio (area power-law prediction, exponent editable). The result is a proposal — Apply proposal changes the assignments in one undo step. Steel only, no deflection/period constraints (partial).",
+                    )));
+                    let s = &mut d.opt;
+                    theme::num_range_row(ui, lw, "Target ratio", &mut s.target_ratio, 0.1..=1.0);
+                    theme::int_range_row(ui, lw, "Max iterations", &mut s.max_iterations, 1..=50);
+                    theme::num_range_row(ui, lw, "Prediction exponent", &mut s.exponent, 0.2..=3.0);
+                    ui.label(theme::small(tr(
+                        "Candidates: whole section library (add sections first for a richer ladder).",
+                    )));
+                    if let Some(AnalysisRoundOutput::Optimize { proposal: p }) = &output {
+                        ui.label(theme::small(p.summary()));
+                        for g in &p.groups {
+                            ui.label(theme::small(trf!(
+                                "{} member(s): {} → {}, ratio {:.3} → {:.3}, {:.0} → {:.0} kg",
+                                "{} 个单元：{} → {}，应力比 {:.3} → {:.3}，{:.0} → {:.0} kg",
+                                g.member_ids.len(),
+                                g.from_name,
+                                g.to_name,
+                                g.ratio_before,
+                                g.ratio_after,
+                                g.weight_before_kg,
+                                g.weight_after_kg
+                            )));
+                        }
+                        for w in &p.warnings {
+                            ui.colored_label(ui.visuals().warn_fg_color, w);
+                        }
+                    }
                 }
                 AnalysisTool::AutoCombo => {
                     ui.label(theme::small(tr(
@@ -1251,6 +1351,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if reset {
         if matches!(d.tool, AnalysisTool::Nonlinear | AnalysisTool::FibreSection) {
             d.nl = NonlinearSettings::default();
+        } else if d.tool == AnalysisTool::SectionOptimize {
+            d.opt = OptimizeSettings::default();
         } else {
             d.data = AnalysisRoundData::default();
         }
@@ -1315,6 +1417,31 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             }
         }
     }
+    if apply_opt {
+        match &app.analysis_round.output {
+            Some((_, AnalysisRoundOutput::Optimize { proposal })) => {
+                let proposal = (**proposal).clone();
+                if let Some(mut model) = app.project.model.clone() {
+                    match apply_proposal(&mut model, &proposal) {
+                        Ok(n) => {
+                            if app.commit_edit(model, tr("Section Optimization")) {
+                                d.message = Some(trf!(
+                                    "Proposal applied: {} member(s) resized",
+                                    "已应用建议：{} 个单元已调整截面",
+                                    n
+                                ));
+                                d.error = None;
+                            }
+                        }
+                        Err(e) => d.error = Some(e),
+                    }
+                }
+            }
+            _ => {
+                d.error = Some(tr("No optimisation proposal — run first").to_string());
+            }
+        }
+    }
     if export_csv {
         let text = match &app.analysis_round.output {
             Some((
@@ -1328,6 +1455,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             }
             Some((_, AnalysisRoundOutput::Pushover { result, .. })) => Some(pushover_csv(result)),
             Some((_, AnalysisRoundOutput::Nonlinear { output })) => Some(nonlinear_csv(output)),
+            Some((_, AnalysisRoundOutput::NonlinearTimeHistory { output, node, dir })) => {
+                Some(nonlinear_th_csv(output, *node, *dir))
+            }
+            Some((_, AnalysisRoundOutput::Optimize { .. })) => None,
             None => None,
         };
         match text {
@@ -1397,6 +1528,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             AnalysisTool::Harmonic => Some(AnalysisRequest::Harmonic),
             AnalysisTool::Pushover => Some(AnalysisRequest::Pushover),
             AnalysisTool::Nonlinear => Some(AnalysisRequest::Nonlinear),
+            AnalysisTool::SectionOptimize => Some(AnalysisRequest::Optimize),
             _ => None,
         };
         if let Some(req) = request {
@@ -1430,6 +1562,31 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
             // Show a dissipating Clough loop + fibre assignment.
             d.nl.hysteresis.model = 2;
             d.nl.fibre.assign_mode = 1;
+        }
+        return;
+    }
+    if scenario == "opt" {
+        app.load_preset(crate::model::PresetModel::Portal);
+        app.open_analysis_tool(AnalysisTool::SectionOptimize);
+        app.analysis_round.pin_right = true;
+        return;
+    }
+    if scenario == "nlth" {
+        app.load_preset(crate::model::PresetModel::NonlinearDemo);
+        app.open_analysis_tool(AnalysisTool::TimeHistory);
+        app.analysis_round.pin_right = true;
+        if let Some(d) = app.analysis_round.draft.as_mut() {
+            d.data.th.method = 2;
+            d.data.th.duration = 3.0;
+        }
+        if let Some(model) = app.project.model.clone() {
+            let mut m = model;
+            if let Some(d) = app.analysis_round.draft.as_ref() {
+                let _ = m.edit_loads(|l| l.analysis_round = d.data.clone());
+            }
+            if let Ok(out) = viewport_poc::analysis_round::run_time_history(&m, None) {
+                app.analysis_round.output = Some((m.revision(), out));
+            }
         }
         return;
     }

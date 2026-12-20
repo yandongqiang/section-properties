@@ -474,8 +474,10 @@ fn demo_tendon_stress_follows_the_jacking_stress() {
             .filter(|x| x.check == PscCheck::TendonStress && !x.ok())
             .count()
     };
-    assert_eq!(at(false, 0.75), 14);
-    assert_eq!(at(true, 0.75), 18);
+    // F4 station-varying losses: apex sigma_pc is above the mean,
+    // so l6 there is larger and fewer apexes fail (14 -> 10).
+    assert_eq!(at(false, 0.75), 10);
+    assert_eq!(at(true, 0.75), 12);
     assert_eq!(at(true, 0.72), 0);
 }
 

@@ -191,23 +191,41 @@ pub struct StageTendon {
     /// Remaining fraction of the transfer force vs days after stressing,
     /// piecewise linear (`(0, 1)` implied; constant after the last point).
     pub remaining: Vec<(f64, f64)>,
+    /// F4 station-varying time-dependent losses: per-span equivalent
+    /// load packets (their sum should equal `loads`) each with its
+    /// own remaining-fraction curve in `span_remaining`.  Empty =
+    /// uniform `remaining` over the whole tendon (pre-F4 behaviour).
+    pub span_loads: Vec<LoadPacket>,
+    pub span_remaining: Vec<Vec<(f64, f64)>>,
 }
 
 impl StageTendon {
+    /// Remaining fraction of span `i` (falls back to the uniform
+    /// curve when no per-span curve exists).
+    pub fn fraction_span(&self, i: usize, days: f64) -> f64 {
+        match self.span_remaining.get(i) {
+            Some(curve) if !curve.is_empty() => fraction_of(curve, days),
+            _ => self.fraction(days),
+        }
+    }
     /// Remaining force fraction `days` after stressing.
     pub fn fraction(&self, days: f64) -> f64 {
-        let mut prev = (0.0, 1.0);
-        for &(t, f) in &self.remaining {
-            if days <= t {
-                if t - prev.0 <= 0.0 {
-                    return f;
-                }
-                return prev.1 + (f - prev.1) * (days - prev.0) / (t - prev.0);
-            }
-            prev = (t, f);
-        }
-        prev.1
+        fraction_of(&self.remaining, days)
     }
+}
+
+fn fraction_of(remaining: &[(f64, f64)], days: f64) -> f64 {
+    let mut prev = (0.0, 1.0);
+    for &(t, f) in remaining {
+        if days <= t {
+            if t - prev.0 <= 0.0 {
+                return f;
+            }
+            return prev.1 + (f - prev.1) * (days - prev.0) / (t - prev.0);
+        }
+        prev = (t, f);
+    }
+    prev.1
 }
 
 /// One construction stage.
@@ -581,7 +599,7 @@ impl StagedModel {
         let mut bnd_active = vec![false; self.boundaries.len()];
         let mut pk_active = vec![false; self.packets.len()];
         // Tendons: stressing time and fraction already applied.
-        let mut tendon_state: Vec<Option<(f64, f64)>> = vec![None; self.tendons.len()];
+        let mut tendon_state: Vec<Option<(f64, Vec<f64>)>> = vec![None; self.tendons.len()];
         let mut total = StageResponse::zero(n_dof, nm);
         let mut by_src: Vec<StageResponse> =
             (0..5).map(|_| StageResponse::zero(n_dof, nm)).collect();
@@ -705,8 +723,15 @@ impl StagedModel {
             }
             for &t in &s.activate_tendons {
                 if tendon_state[t].is_none() {
-                    tendon_state[t] = Some((time, 1.0));
-                    append(&mut src[1], &self.tendons[t].loads);
+                    let n_span = self.tendons[t].span_loads.len().max(1);
+                    tendon_state[t] = Some((time, vec![1.0; n_span]));
+                    if self.tendons[t].span_loads.is_empty() {
+                        append(&mut src[1], &self.tendons[t].loads);
+                    } else {
+                        for span in &self.tendons[t].span_loads {
+                            append(&mut src[1], span);
+                        }
+                    }
                 }
             }
             let mods: Vec<f64> = (0..nm)
@@ -811,11 +836,22 @@ impl StagedModel {
                 }
                 for (ti, tsd) in tendon_state.iter_mut().enumerate() {
                     if let Some((ts, applied)) = tsd {
-                        let f = self.tendons[ti].fraction(tn - *ts);
-                        let d = f - *applied;
-                        if d != 0.0 {
-                            append(&mut src[1], &self.tendons[ti].loads.scaled(d));
-                            *applied = f;
+                        if self.tendons[ti].span_loads.is_empty() {
+                            let f = self.tendons[ti].fraction(tn - *ts);
+                            let d = f - applied[0];
+                            if d != 0.0 {
+                                append(&mut src[1], &self.tendons[ti].loads.scaled(d));
+                                applied[0] = f;
+                            }
+                        } else {
+                            for (si, span) in self.tendons[ti].span_loads.iter().enumerate() {
+                                let f = self.tendons[ti].fraction_span(si, tn - *ts);
+                                let d = f - applied[si];
+                                if d != 0.0 {
+                                    append(&mut src[1], &span.scaled(d));
+                                    applied[si] = f;
+                                }
+                            }
                         }
                     }
                 }

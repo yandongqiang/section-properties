@@ -411,6 +411,11 @@ pub struct TendonProperty {
     pub batches: u32,
     /// Appendix H divisor 2.
     pub es_divisor: f64,
+    /// F4: station-varying time-dependent losses (sigma_pc, concrete
+    /// age and relaxation evaluated per station/span, each span
+    /// carries its own remaining-force curve into the staged
+    /// solver).  `true` restores the pre-F4 uniform fraction.
+    pub uniform_time_losses: bool,
 }
 
 pub const ANCHOR_TYPES: [(AnchorType, &str); 8] = [
@@ -470,6 +475,7 @@ impl Default for TendonProperty {
             sigma_pc_permanent: false,
             batches: 1,
             es_divisor: ElasticShorteningParams::default().h_divisor,
+            uniform_time_losses: false,
         }
     }
 }
@@ -837,7 +843,8 @@ impl TendonData {
             let pe = mean_sig * 1e6 * prop.area; // N
             // σpc at the tendon level from prestress alone (partial) and,
             // optionally, the permanent loads (P9).
-            let mut sigma_pc = (pe / area + pe * mean_e2 / inertia) / 1e6;
+            let sigma_pc_prestress = (pe / area + pe * mean_e2 / inertia) / 1e6;
+            let mut sigma_pc = sigma_pc_prestress;
             if prop.sigma_pc_permanent {
                 if perm.is_none() {
                     perm = Some(permanent_forces(model, cs)?);
@@ -926,6 +933,63 @@ impl TendonData {
                 });
                 (l5, l6)
             };
+            // F4 station-varying time-dependent losses: sigma_pc,
+            // concrete age at stressing and relaxation follow the
+            // local eccentricity / section / cast time (the permanent
+            // -load share of sigma_pc stays the mean value, partial).
+            let permanent_share = sigma_pc - sigma_pc_prestress;
+            let member_at = |x: f64| -> usize {
+                geo.iter()
+                    .position(|&(_, xs, l)| x <= xs + l + 1e-9)
+                    .unwrap_or(geo.len() - 1)
+            };
+            let sigma_pc_at = |x: f64| -> f64 {
+                let (mi, _, _) = geo[member_at(x)];
+                let msec = model.members()[mi].section;
+                let (a_m, i_m) = (msec.area(), if p.axis == 1 { msec.iz() } else { msec.iy() });
+                let pe_x = (sig_at(x) - l4).max(0.0) * 1e6 * prop.area;
+                let e = prof.eval(x).y;
+                (pe_x / a_m + pe_x * e * e / i_m) / 1e6 + permanent_share
+            };
+            let time_loss_at = |days: f64, x: f64| -> (f64, f64) {
+                if prop.uniform_time_losses {
+                    return time_loss(days);
+                }
+                let (mi, _, _) = geo[member_at(x)];
+                let member = &model.members()[mi];
+                let age_x = (ts - cast.get(&member.id.0).copied().unwrap_or(-first_age)).max(1.0);
+                let sig_pe0_x = (sig_at(x) - l4).max(1.0);
+                let l5 = relax.strand_loss(
+                    sig_pe0_x,
+                    prop.fpk,
+                    if prop.overstress {
+                        JackingProcedure::Overstress
+                    } else {
+                        JackingProcedure::OneTime
+                    },
+                    if prop.low_relaxation {
+                        RelaxationClass::Low
+                    } else {
+                        RelaxationClass::Normal
+                    },
+                ) * relax.time_ratio_at(days);
+                let td_x = cs.member_td(model, member).map(|(t, _)| t);
+                let l6 = td_x.as_ref().map_or(0.0, |t| {
+                    let a = age_x + days;
+                    let eps = (t.shrinkage(a) - t.shrinkage(age_x)).max(0.0);
+                    l6p.loss(
+                        prop.ep,
+                        eps,
+                        alpha,
+                        sigma_pc_at(x),
+                        t.creep(a, age_x),
+                        rho,
+                        rho_ps,
+                        t.fcu_k,
+                    )
+                });
+                (l5, l6)
+            };
             let samples = [
                 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 40.0, 60.0, 90.0, 180.0, 365.0, 730.0, 1825.0,
                 3650.0, 10000.0, 36500.0,
@@ -937,8 +1001,8 @@ impl TendonData {
                     (d, ((sigma_pe0 - l5 - l6) / sigma_pe0).max(0.0))
                 })
                 .collect();
-            let (l5e, l6e) = time_loss((t_end - ts).max(0.0));
             for s in &res.stations {
+                let (l5e, l6e) = time_loss_at((t_end - ts).max(0.0), s.x);
                 let after_es = s.sigma_after_anchorage - l4;
                 rows.push(TendonLossRow {
                     tendon: p.name.clone(),
@@ -950,11 +1014,14 @@ impl TendonData {
                     losses: [s.loss_friction, s.loss_anchorage, l4, l5e, l6e].map(|v| v * 1e6),
                 });
             }
-            // Equivalent loads at the transfer force (after friction and
-            // anchorage); σl4 and the time-dependent losses through the
-            // remaining fraction (uniform along the tendon — partial).
+            // Equivalent loads at the transfer force (after friction,
+            // anchorage and elastic shortening).  F4: each span also
+            // gets its own packet + remaining-fraction curve from the
+            // station-varying losses at its midpoint (uniform mode
+            // keeps the single mean curve).
             let es_frac = sigma_pe0 / mean_sig.max(1.0);
             let mut spans = Vec::new();
+            let mut span_mids: Vec<f64> = Vec::new();
             for &(mi, xs, l) in &geo {
                 let (a, b) = (xs.max(x0), (xs + l).min(x1));
                 if b - a <= 1e-9 {
@@ -969,7 +1036,12 @@ impl TendonData {
                     ));
                 }
                 let e = [prof.eval(a).y, prof.eval((a + b) / 2.0).y, prof.eval(b).y];
-                let pw = [sig_at(a), sig_at(b)].map(|s| s * 1e6 * prop.area * es_frac);
+                let pw = if prop.uniform_time_losses {
+                    [sig_at(a), sig_at(b)].map(|s| s * 1e6 * prop.area * es_frac)
+                } else {
+                    [sig_at(a) - l4, sig_at(b) - l4].map(|s| s.max(0.0) * 1e6 * prop.area)
+                };
+                span_mids.push((a + b) / 2.0);
                 spans.push(TendonSpan {
                     member: mi,
                     dir: p.axis as usize,
@@ -979,7 +1051,35 @@ impl TendonData {
             }
             let loads = tendon_packet(base, &spans)
                 .map_err(|e| trf!("Tendon '{}': {e}", "钢束“{}”：{e}", p.name))?;
-            out.push(StageTendon { loads, remaining });
+            let (span_loads, span_remaining) = if prop.uniform_time_losses {
+                (Vec::new(), Vec::new())
+            } else {
+                let mut sl = Vec::new();
+                let mut sr = Vec::new();
+                for (span, &mid) in spans.iter().zip(&span_mids) {
+                    sl.push(
+                        tendon_packet(base, std::slice::from_ref(span))
+                            .map_err(|e| trf!("Tendon '{}': {e}", "钢束“{}”：{e}", p.name))?,
+                    );
+                    let sig_pe0_mid = (sig_at(mid) - l4).max(1.0);
+                    sr.push(
+                        samples
+                            .iter()
+                            .map(|&d| {
+                                let (l5, l6) = time_loss_at(d, mid);
+                                (d, ((sig_pe0_mid - l5 - l6) / sig_pe0_mid).max(0.0))
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                }
+                (sl, sr)
+            };
+            out.push(StageTendon {
+                loads,
+                remaining,
+                span_loads,
+                span_remaining,
+            });
             names.push(p.name.clone());
         }
         Ok((out, names, rows))

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use structural_analysis::stage::{
     ConstructionStage, LoadPacket, StageBoundary, StageControl, StageSource, StageTendon,
-    StagedModel, TimeDependentLaw,
+    StagedModel, TendonSpan, TimeDependentLaw, tendon_packet,
 };
 use structural_analysis::{FrameMemberLoad, FrameModel3D, FrameSection3D};
 
@@ -444,6 +444,7 @@ fn tendon_force_fraction_interpolates() {
     let t = StageTendon {
         loads: LoadPacket::default(),
         remaining: vec![(10.0, 0.9), (100.0, 0.8)],
+        ..Default::default()
     };
     assert_eq!(t.fraction(0.0), 1.0);
     assert!((t.fraction(5.0) - 0.95).abs() < 1e-12);
@@ -577,6 +578,7 @@ fn tendon_packet_is_self_equilibrated_with_friction_and_eccentric_ends() {
         tendons: vec![StageTendon {
             loads: pk,
             remaining: vec![],
+            ..Default::default()
         }],
         stages: vec![ConstructionStage {
             name: "PS".into(),
@@ -609,5 +611,78 @@ fn tendon_packet_is_self_equilibrated_with_friction_and_eccentric_ends() {
         (f[m[1]][5].abs() - 2900.0 * 0.5).abs() < 1e-6,
         "{:?}",
         f[m[1]]
+    );
+}
+
+#[test]
+fn tendon_span_remaining_fractions_act_per_span() {
+    // F4: per-span remaining curves scale each span packet
+    // independently in the time steps.
+    let build = |span_mode: bool| {
+        let mut base = FrameModel3D::new();
+        let (nodes, m) = chain(&mut base, &lin(0.0, 20.0, 2), sec());
+        let path: Vec<TendonSpan> = (0..2)
+            .map(|i| TendonSpan {
+                member: m[i],
+                dir: 1,
+                e: [-0.4, -0.5, -0.4],
+                p: [2000.0, 2000.0],
+            })
+            .collect();
+        let pk = tendon_packet(&base, &path).unwrap();
+        let (span_loads, span_remaining) = if span_mode {
+            (
+                path.iter()
+                    .map(|sp| tendon_packet(&base, std::slice::from_ref(sp)).unwrap())
+                    .collect(),
+                vec![vec![(100.0, 0.5)], vec![(100.0, 0.9)]],
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let mut bnd = planar(nodes.len());
+        bnd.push(fix(nodes[0], true, true, false));
+        bnd.push(fix(nodes[2], false, true, false));
+        let sm = StagedModel {
+            member_law: vec![None; m.len()],
+            tendons: vec![StageTendon {
+                loads: pk,
+                remaining: vec![(100.0, 0.7)],
+                span_loads,
+                span_remaining,
+            }],
+            stages: vec![ConstructionStage {
+                name: "PS".into(),
+                duration: 100.0,
+                activate_members: m.iter().map(|&k| (k, 7.0)).collect(),
+                activate_boundaries: (0..bnd.len()).collect(),
+                activate_tendons: vec![0],
+                ..Default::default()
+            }],
+            boundaries: bnd,
+            base,
+            ..Default::default()
+        };
+        let r = sm.analyze().unwrap();
+        let t = r.stage_total(0).unwrap().clone();
+        r.to_result(&t).member_end_forces
+    };
+    let uniform = build(false);
+    let spanned = build(true);
+    // Axial force in member 0 follows its span fraction (0.5 vs 0.7).
+    assert!(
+        (spanned[0][0] - 1000.0).abs() < 1.0,
+        "span0 axial {}",
+        spanned[0][0]
+    );
+    assert!(
+        (uniform[0][0] - 1400.0).abs() < 1.0,
+        "uniform axial {}",
+        uniform[0][0]
+    );
+    assert!(
+        (spanned[1][0] - 1800.0).abs() < 1.0,
+        "span1 {}",
+        spanned[1][0]
     );
 }
