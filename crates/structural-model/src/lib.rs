@@ -43,6 +43,7 @@ pub mod edit_model;
 pub mod free_mesh;
 pub mod ifc;
 pub mod ifc_import;
+pub mod isolation;
 pub mod loads;
 pub mod mesh_gen;
 pub mod mgt;

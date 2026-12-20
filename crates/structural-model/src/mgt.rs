@@ -513,6 +513,7 @@ pub fn export_mgt(model: &EditModel) -> (String, Vec<String>) {
     let n_boundary = b.point_springs.len()
         + b.general_springs.len()
         + b.elastic_links.len()
+        + b.seismic_devices.len()
         + b.rigid_links.len()
         + b.end_offsets.len()
         + b.node_axes.len();

@@ -513,3 +513,50 @@
 {"en": "extra (not a Civil NX command): CSV/TSV paste-or-file batch import with nodes/elements/sections/materials/nodal-loads templates (template save/copy), delimiter and header auto-detection, column mapping preview, GUI-editable length-unit scale and coincident-node tolerance, error-row report with skip-or-abort, dry-run preview counts, whole batch one undo step; partial: no xlsx (save as CSV or paste), header aliases not yet calibrated against a real PKPM/YJK/Excel sample", "zh": "扩展（非 Civil NX 命令）：CSV/TSV 粘贴或文件批量导入，含节点/单元/截面/材料/节点荷载模板（模板保存/复制）、分隔符与表头自动识别、列映射预览、长度单位比例与重合节点容差 GUI 可编辑、错误行报告（跳过或中止）、试运行预览计数、整批一步撤销；partial：不支持 xlsx（另存 CSV 或粘贴），表头别名尚未用真实 PKPM/YJK/Excel 样本校准"}
 {"en": "extra (not a Civil NX command): bounded IFC STEP import — IfcBeam/IfcColumn/IfcMember axis placement (local-placement chains) with rectangular/circular/I/hollow profiles creating sections, IfcPlate/IfcSlab/IfcWall plates, length unit from IfcSIUnit/conversion unit, material names from associations, skipped/unsupported report, preview before replace/merge, one undo step; own IFC export round-trips; partial: real profile outlines beyond the parametric set, property sets, openings, curved axes and analysis-view entities not imported, material elastic values are defaults by name, not yet calibrated against a real Revit export", "zh": "扩展（非 Civil NX 命令）：划界 IFC STEP 导入——IfcBeam/IfcColumn/IfcMember 轴线放置（局部放置链）+ 矩形/圆形/I 形/空心型材生成截面，IfcPlate/IfcSlab/IfcWall 板，长度单位取自 IfcSIUnit/换算单位，材料名取自关联，跳过/不支持报告，替换/合并前预览，一步撤销；自家 IFC 导出可往返；partial：参数化集合之外的真实型材轮廓、属性集、开洞、曲线轴线与分析视图实体不导入，材料弹性值为按名称的默认值，尚未用真实 Revit 导出校准"}
 {"en": "extra (not a Civil NX command): OpenAI-compatible chat (OpenAI/DeepSeek/Qwen/Kimi/Ollama presets), model-summary context preview, typed command batches previewed and confirmed before applying atomically as one undo step, queries auto-run, analysis-configuration and load-combination commands, result digest interpretation, multi-step plans approved then confirmed step by step, SSE streaming with fallback, import_table nodes/elements table command (DXF/IFC file import stays GUI-only); partial: plan steps cannot react to intermediate results, tool-calling best-effort, API key plaintext in local settings only", "zh": "扩展（非 Civil NX 命令）：OpenAI 兼容聊天（OpenAI/DeepSeek/通义/Kimi/Ollama 预置）、模型摘要上下文预览、类型化命令批预览确认后原子应用为一步撤销、查询自动运行、分析配置与荷载组合命令、结果摘要解读、多步计划批准后逐步确认、SSE 流式（可回退）、import_table 节点/单元表命令（DXF/IFC 文件导入仅 GUI）；partial：计划步骤不能对中间结果作出反应、工具调用尽力而为、API 密钥以明文存本机设置"}
+{"en": "Isolation / Damping Design", "zh": "隔震减震设计"}
+{"en": "Isolation / Damping Design: applied", "zh": "隔震减震设计：已应用"}
+{"en": "Device type", "zh": "装置类型"}
+{"en": "Lead-rubber bearing", "zh": "铅芯橡胶支座"}
+{"en": "Friction pendulum bearing", "zh": "摩擦摆支座"}
+{"en": "Viscous damper", "zh": "黏滞阻尼器"}
+{"en": "Metallic damper", "zh": "金属阻尼器"}
+{"en": "Initial stiffness k1 (N/m)", "zh": "初始刚度 k1 (N/m)"}
+{"en": "Post-yield stiffness k2 (N/m)", "zh": "屈服后刚度 k2 (N/m)"}
+{"en": "Characteristic strength Qd (N)", "zh": "特征强度 Qd (N)"}
+{"en": "Yield displacement dy (m)", "zh": "屈服位移 dy (m)"}
+{"en": "Friction pendulum radius R (m)", "zh": "摩擦摆半径 R (m)"}
+{"en": "Friction coefficient mu", "zh": "摩擦系数 μ"}
+{"en": "Device vertical load W (N)", "zh": "装置竖向荷载 W (N)"}
+{"en": "Viscous coefficient C", "zh": "黏滞系数 C"}
+{"en": "Viscous exponent alpha", "zh": "黏滞指数 α"}
+{"en": "Force cap f-max (N, 0 = none)", "zh": "力上限 f-max (N，0 = 无)"}
+{"en": "Total weight above isolation (N)", "zh": "隔震层以上总重力 (N)"}
+{"en": "Number of bearings", "zh": "支座数量"}
+{"en": "Bearing area (m2)", "zh": "支座面积 (m²)"}
+{"en": "Rubber thickness (m)", "zh": "橡胶总厚度 (m)"}
+{"en": "Design displacement (m)", "zh": "设计位移 (m)"}
+{"en": "Rare displacement (m, 0 = demand)", "zh": "罕遇位移 (m，0 = 需求值)"}
+{"en": "Fixed-base period (s)", "zh": "固定基础周期 (s)"}
+{"en": "Alpha-max (check level)", "zh": "αmax（验算水准）"}
+{"en": "Characteristic period Tg (s)", "zh": "特征周期 Tg (s)"}
+{"en": "Structural damping ratio", "zh": "结构阻尼比"}
+{"en": "Total uplift force (N)", "zh": "总上拔力 (N)"}
+{"en": "Performance drift demands (ratio)", "zh": "性能目标层间位移角需求（比值）"}
+{"en": "Frequent earthquake drift", "zh": "小震层间位移角"}
+{"en": "Moderate earthquake drift", "zh": "中震层间位移角"}
+{"en": "Rare earthquake drift", "zh": "大震层间位移角"}
+{"en": "Bridge bearing E1/E2", "zh": "桥梁支座 E1/E2"}
+{"en": "E1 displacement (m)", "zh": "E1 位移 (m)"}
+{"en": "E2 displacement (m)", "zh": "E2 位移 (m)"}
+{"en": "Bearing displacement capacity (m)", "zh": "支座位移能力 (m)"}
+{"en": "E1 force (N)", "zh": "E1 力 (N)"}
+{"en": "E2 force (N)", "zh": "E2 力 (N)"}
+{"en": "Bearing force capacity (N)", "zh": "支座承载力 (N)"}
+{"en": "Add device at lowest nodes", "zh": "在最低节点布置装置"}
+{"en": "Clear devices", "zh": "清除装置"}
+{"en": "Run isolation check", "zh": "运行隔震验算"}
+{"en": "Isolation / damping (GB 50011 / JGJ 297 style, partial): lead-rubber / friction-pendulum bearings, viscous and metallic dampers by equivalent linearisation; damping-reduction factor, bearing displacement / shear strain / pressure, performance levels and bridge E1/E2 bearing checks. Placed devices enter the linear solver at equivalent stiffness; the bilinear backbone is not yet in the nonlinear solver (partial).", "zh": "隔震减震（GB 50011 / JGJ 297 风格，partial）：铅芯橡胶/摩擦摆支座、黏滞与金属阻尼器等效线性化；减震系数、支座位移/剪应变/压应力、性能水准与桥梁 E1/E2 支座验算。已布置装置以等效刚度进入线性求解器；双线性骨干尚未进入非线性求解器（partial）。"}
+{"en": "F3 isolation/damping devices: lead-rubber / friction-pendulum bearings, viscous and metallic dampers placed between nodes, equivalent stiffness in the linear solver, bilinear parameters GUI-editable (partial: backbone not yet in the nonlinear solver)", "zh": "F3 减隔震装置：铅芯橡胶/摩擦摆支座、黏滞与金属阻尼器布置于节点间，以等效刚度进入线性求解器，双线性参数 GUI 可编辑（partial：骨干尚未进入非线性求解器）"}
+{"en": "F3 GB 50011 / JGJ 297 style isolation and damping (partial, all coefficients editable): LRB/FPS/viscous/metallic device parameters, equivalent-linearisation period and damping, damping-reduction factor beta, bearing displacement / rubber shear strain / pressure / tension, performance levels (frequent/moderate/rare drift), bridge bearing E1/E2 displacement and force; placed devices enter the solver at equivalent stiffness, bilinear backbone not yet in the nonlinear solver", "zh": "F3 GB 50011 / JGJ 297 风格隔震减震（partial，系数全可编辑）：铅芯橡胶/摩擦摆/黏滞/金属装置参数、等效线性化周期与阻尼、减震系数 β、支座位移/橡胶剪应变/压应力/拉应力、性能水准（小震/中震/大震位移角）、桥梁支座 E1/E2 位移与力；已布置装置以等效刚度进入求解器，双线性骨干尚未进入非线性求解器"}
+{"en": "GB 50011-2010 seismic design: parameters and grade, global checks (drift, shear coefficient, torsion indicator), capacity-design magnification (eta-c / eta-v / joint core), RC detailing and steel slenderness / plate limits. All table values are partial (secondary sources) and editable below; re-check against the printed standard. Performance-based summary and isolation/damping are in Isolation / Damping Design (F3, partial); masonry/timber and foundation seismic are not modelled.", "zh": "GB 50011-2010 抗震设计：参数与抗震等级、整体验算（层间位移角/剪重比/扭转指标）、强柱弱梁/强剪弱弯/节点核心区放大、混凝土构造与钢构件长细比/板件宽厚比限值。全部表格值均为 partial（二手来源），可在下方编辑；请对规范原文复核。性能水准汇总与隔震减震见隔震减震设计（F3，partial）；砌体/木结构抗震与地基抗震未建模。"}
+{"en": "GB 50011 global checks (inter-storey drift, minimum shear coefficient, torsion indicator, rare-earthquake elastoplastic drift demand), axial compression ratio, capacity-design adjusted forces eta-c/eta-v, joint core shear (simplified), RC detailing (stirrup spacing/diameter/volume ratio, longitudinal ratios, beam compression-zone ratio), steel slenderness and plate width-thickness; all table values partial. Performance-based summary and isolation/damping in Isolation / Damping Design (F3, partial); masonry/timber and foundation seismic not modelled", "zh": "GB 50011 整体验算（层间位移角、最小剪重比、扭转指标、罕遇地震弹塑性位移角需求）、轴压比、强柱弱梁/强剪弱弯调整内力、节点核心区受剪（简化）、混凝土构造（箍筋间距/直径/体积配箍率、纵筋率、梁受压区高度比）、钢长细比与板件宽厚比；全部表格值 partial。性能水准汇总与隔震减震见隔震减震设计（F3，partial）；砌体/木结构与地基抗震未建模"}

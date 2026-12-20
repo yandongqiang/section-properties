@@ -171,6 +171,20 @@ impl EditModel {
                 })
                 .map_err(build)?;
         }
+        for d in &b.seismic_devices {
+            // F3: equivalent-linear stiffness at the design
+            // displacement (partial: bilinear backbone is in the
+            // design check, not the nonlinear solver yet).
+            model
+                .add_link(Link3D::Elastic {
+                    node_i: idx(d.node_i)?,
+                    node_j: idx(d.node_j)?,
+                    k: d.solver_k(),
+                    ref_vec: [0.0, 0.0, 1.0],
+                    only: structural_analysis::SpringDirection::Linear,
+                })
+                .map_err(build)?;
+        }
         for r in &b.rigid_links {
             for &s in &r.slaves {
                 model

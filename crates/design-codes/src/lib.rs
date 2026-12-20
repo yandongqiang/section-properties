@@ -35,6 +35,7 @@ pub mod frame_length;
 pub mod gb50010;
 pub mod gb50011;
 pub mod gb50017;
+pub mod isolation;
 pub mod jtg_d60;
 pub mod materials;
 pub mod plate_rc;

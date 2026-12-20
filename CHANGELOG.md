@@ -11,6 +11,27 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+### 设计深化 F3（隔震减震）Design deepening F3 (isolation / damping)
+
+- **隔震减震验算**（partial）：Design › Seismic Design ›
+  `Isolation / Damping Design` 新命令（仅 Ribbon + 命令面板）；
+  铅芯橡胶支座 / 摩擦摆支座 / 黏滞阻尼器 / 金属阻尼器双线性
+  参数（k1/k2/Qd/dy、半径/摩擦系数、C/α/力上限）GUI 可编辑，
+  等效线性化周期与等效阻尼、减震系数 β、支座位移 / 橡胶
+  剪应变 / 竖向压应力 / 拉应力验算，性能水准（小震/中震/大震
+  层间位移角）与桥梁支座 E1/E2 位移与力验算；20 个系数全部
+  partial（二手来源，GB 50011 / JGJ 297 风格，无条文编号），
+  可编辑带重置与状态，Markdown 报告导出。
+- **减隔震装置单元**（partial）：Civil NX Seismic Device 接通——
+  装置布置于两节点间（最低节点一键布置），以设计位移处等效
+  刚度进入线性求解器（竖向刚度与转动系数可编辑）；双线性
+  骨干尚未进入非线性求解器，时程仍线性。
+- **基准**：LRB D=0.2 m 等效刚度 1.5e6 N/m、等效阻尼约
+  0.202、单圈耗能 76 kJ 与手算一致；摩擦摆周期
+  2π√(R/g)≈2.84 s；黏滞力 C·v^α 与封顶手算一致。
+  命令 319 → 320，注册表 136/245/164（545）→
+  136/247/163（546）。
+
 ### 非线性深化 F2（纤维 + 滞回）Nonlinear deepening F2 (fibre + hysteresis)
 
 - **纤维截面**（partial）：钢筋混凝土矩形/圆形、钢 I 形/箱形/

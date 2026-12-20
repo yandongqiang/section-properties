@@ -575,13 +575,13 @@ mod tests {
         for stage in WorkflowStage::ALL {
             assert!(stages.contains(&stage), "stage {stage:?} has a tab");
         }
-        // All 319 commands reachable through the palette registry.
-        assert_eq!(Command::ALL.len(), 319);
+        // All 320 commands reachable through the palette registry.
+        assert_eq!(Command::ALL.len(), 320);
         let located = Command::ALL
             .iter()
             .filter(|&&c| command_location(c).is_some())
             .count();
-        println!("commands with a Ribbon location: {located}/319");
+        println!("commands with a Ribbon location: {located}/320");
         assert!(
             located >= 250,
             "most commands carry a Ribbon location hint, got {located}"
@@ -698,6 +698,9 @@ mod tests {
         // + Hinge Hysteresis entries (both partial, extra) and
         // deepens Nonlinear / Pushover notes;
         // -> 136/245/164 (545).
+        // F3 design deepening wires Seismic Device (todo -> partial)
+        // and adds Isolation / Damping Design (partial, extra)
+        // -> 136/247/163 (546).
         // Rating's 10 placeholders carry a deferred/not-planned note
         // (yan decision 2026-12-14) but stay Todo: Status has no
         // deferred variant, so the counts above are unaffected.
