@@ -22,10 +22,12 @@
 
 use serde::{Deserialize, Serialize};
 use structural_analysis::{
-    ConcreteParams, ControlMode, FibreAssignment, FibreGeometry, FibreSection, FibreShape,
-    FrameSolver3D, GapKind, GapLink, HingeAssignment, HingeBackbone, HingeState, HysteresisModel,
-    HysteresisParams, NonlinearOptions, SteelModel, SteelParams, generate_section, hysteresis_loop,
-    moment_curvature, nonlinear_frame, nonlinear_stages, pm_interaction,
+    ConcreteParams, ControlMode, DeviceKind, DeviceLink, EigenOptions, FibreAssignment,
+    FibreGeometry, FibreSection, FibreShape, FrameModel3D, FrameSolver3D, GapKind, GapLink,
+    HingeAssignment, HingeBackbone, HingeState, HysteresisModel, HysteresisParams,
+    NonlinearOptions, NonlinearThOptions, NonlinearThResult, SteelModel, SteelParams, ThExcitation,
+    generate_section, hysteresis_loop, modal_analysis_with, moment_curvature, nonlinear_frame,
+    nonlinear_stages, nonlinear_time_history, pm_interaction, rayleigh_from_freqs,
 };
 
 use crate::edit_model::{EditModel, LoadCaseId, MemberId, NodalLoadSpec, NodeId};
@@ -323,6 +325,12 @@ pub struct NonlinearSettings {
     pub fibre: FibreSettings,
     /// Hinge hysteresis law (F2).
     pub hysteresis: HysteresisSettings,
+    /// F4: include seismic isolation/damping devices as nonlinear
+    /// links (two horizontal directions; vertical/rotational
+    /// equivalent springs stay linear-model only, partial).
+    pub use_devices: bool,
+    /// F4 nonlinear time history: adaptive sub-step depth.
+    pub th_substep_depth: u32,
 }
 
 impl Default for NonlinearSettings {
@@ -351,6 +359,8 @@ impl Default for NonlinearSettings {
             stage_cases: Vec::new(),
             fibre: FibreSettings::default(),
             hysteresis: HysteresisSettings::default(),
+            use_devices: true,
+            th_substep_depth: 5,
         }
     }
 }
@@ -416,6 +426,20 @@ pub struct NonlinearGapRow {
     pub friction_kn: f64,
 }
 
+/// Per-device-link result row (F4; two rows per seismic device,
+/// global X and Y).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NonlinearDeviceRow {
+    pub device_id: u32,
+    /// 0 = global X, 1 = global Y.
+    pub dir: usize,
+    pub deform_mm: f64,
+    pub force_kn: f64,
+    pub peak_deform_mm: f64,
+    pub peak_force_kn: f64,
+    pub dissipated_j: f64,
+}
+
 /// One construction stage's headline numbers (stage mode).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NonlinearStageRow {
@@ -446,6 +470,8 @@ pub struct NonlinearOutput {
     pub gaps: Vec<NonlinearGapRow>,
     /// Fibre element status (F2; empty when fibre is off).
     pub fibres: Vec<NonlinearFibreRow>,
+    /// Device link status (F4).
+    pub devices: Vec<NonlinearDeviceRow>,
     pub stages: Vec<NonlinearStageRow>,
     pub warnings: Vec<String>,
     /// Final full displacement vector (global DOF order).
@@ -519,11 +545,18 @@ pub fn run_nonlinear(model: &EditModel) -> Result<NonlinearOutput, String> {
     run_nonlinear_settings(model, &model.loads().nonlinear.clone())
 }
 
-/// Run with explicit settings (tests / demo).
-pub fn run_nonlinear_settings(
-    model: &EditModel,
-    s: &NonlinearSettings,
-) -> Result<NonlinearOutput, String> {
+struct BuiltNonlinear {
+    frame: FrameModel3D,
+    base: NonlinearOptions,
+    hinge_ids: Vec<u32>,
+    gap_defs: Vec<GapDef>,
+    fibre_ids: Vec<u32>,
+    device_meta: Vec<(u32, usize)>,
+    warnings: Vec<String>,
+    pattern_case: LoadCaseId,
+}
+
+fn build_nonlinear(model: &EditModel, s: &NonlinearSettings) -> Result<BuiltNonlinear, String> {
     let mut warnings: Vec<String> = Vec::new();
     let first_case = model
         .load_cases()
@@ -730,6 +763,75 @@ pub fn run_nonlinear_settings(
     };
     let control_dof = 6 * control + (s.control_dir.min(2)) as usize;
 
+    // Seismic devices (F4): two horizontal nonlinear links each.
+    // The linear model carries them as equivalent-stiffness links,
+    // which the nonlinear tangent ignores, so there is no double
+    // counting; vertical/rotational springs are not carried
+    // (partial, warned).
+    let mut devices: Vec<DeviceLink> = Vec::new();
+    let mut device_meta: Vec<(u32, usize)> = Vec::new();
+    if s.use_devices {
+        for d in &model.boundary().seismic_devices {
+            let (Some(ni), Some(nj)) = (
+                model.node_index(NodeId(d.node_i)),
+                model.node_index(NodeId(d.node_j)),
+            ) else {
+                warnings.push(trf!(
+                    "seismic device {}: node not found — skipped",
+                    "隔震/减震装置 {}：未找到节点——已跳过",
+                    d.id
+                ));
+                continue;
+            };
+            for dir in 0..2 {
+                let mut direction = [0.0; 3];
+                direction[dir] = 1.0;
+                let link = match d.kind {
+                    1 => DeviceLink {
+                        node_i: ni,
+                        node_j: nj,
+                        direction,
+                        kind: DeviceKind::Bilinear,
+                        k1: d.weight / d.radius.max(1.0e-9) + d.mu * d.weight / d.dy.max(1.0e-4),
+                        k2: d.weight / d.radius.max(1.0e-9),
+                        qd: d.mu * d.weight,
+                        dy: d.dy,
+                        ..Default::default()
+                    },
+                    2 => DeviceLink {
+                        node_i: ni,
+                        node_j: nj,
+                        direction,
+                        kind: DeviceKind::Viscous,
+                        c_damp: d.c_damp,
+                        alpha_exp: d.alpha_exp,
+                        f_max: d.f_max,
+                        ..Default::default()
+                    },
+                    _ => DeviceLink {
+                        node_i: ni,
+                        node_j: nj,
+                        direction,
+                        kind: DeviceKind::Bilinear,
+                        k1: d.k1,
+                        k2: d.k2,
+                        qd: d.qd,
+                        dy: d.dy,
+                        ..Default::default()
+                    },
+                };
+                devices.push(link);
+                device_meta.push((d.id, dir));
+            }
+        }
+        if !devices.is_empty() {
+            warnings.push(trf!(
+            "seismic devices act as horizontal nonlinear links; vertical/rotational equivalent springs are not in the nonlinear tangent (partial)",
+            "隔震/减震装置以水平非线性连接作用；竖向/转动等效弹簧不在非线性切线内（partial）"
+        ));
+        }
+    }
+
     let base = NonlinearOptions {
         pattern: Vec::new(),
         gravity,
@@ -749,7 +851,42 @@ pub fn run_nonlinear_settings(
         gaps,
         fibres,
         hysteresis: s.hysteresis.params(),
+        devices,
         initial_state: None,
+    };
+    Ok(BuiltNonlinear {
+        frame,
+        base,
+        hinge_ids,
+        gap_defs,
+        fibre_ids,
+        device_meta,
+        warnings,
+        pattern_case,
+    })
+}
+
+/// Run with explicit settings (tests / demo).
+pub fn run_nonlinear_settings(
+    model: &EditModel,
+    s: &NonlinearSettings,
+) -> Result<NonlinearOutput, String> {
+    let BuiltNonlinear {
+        frame,
+        base,
+        hinge_ids,
+        gap_defs,
+        fibre_ids,
+        device_meta,
+        mut warnings,
+        pattern_case,
+    } = build_nonlinear(model, s)?;
+    let resolve_case = |id: u32| -> Option<LoadCaseId> {
+        if id == u32::MAX {
+            None
+        } else {
+            model.load_case(LoadCaseId(id)).map(|c| c.id)
+        }
     };
 
     warnings.push(trf!(
@@ -891,6 +1028,23 @@ pub fn run_nonlinear_settings(
             total_fibres: f.total_fibres,
         })
         .collect();
+    let device_rows = last
+        .device_status
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let (device_id, dir) = device_meta.get(i).copied().unwrap_or((0, 0));
+            NonlinearDeviceRow {
+                device_id,
+                dir,
+                deform_mm: d.deform * 1000.0,
+                force_kn: d.force / 1000.0,
+                peak_deform_mm: d.peak_deform * 1000.0,
+                peak_force_kn: d.peak_force / 1000.0,
+                dissipated_j: d.dissipated,
+            }
+        })
+        .collect();
     Ok(NonlinearOutput {
         settings: s.clone(),
         curve,
@@ -905,9 +1059,112 @@ pub fn run_nonlinear_settings(
         hinges,
         gaps,
         fibres: fibre_rows,
+        devices: device_rows,
         stages: stage_rows,
         warnings,
         final_displacements: last.final_state.displacement.clone(),
+    })
+}
+
+/// Nonlinear time-history output bundle (F4).
+#[derive(Debug, Clone)]
+pub struct NonlinearThOutput {
+    pub result: NonlinearThResult,
+    pub devices: Vec<NonlinearDeviceRow>,
+    pub warnings: Vec<String>,
+}
+
+impl NonlinearThOutput {
+    pub fn summary(&self) -> String {
+        trf!(
+            "Nonlinear time history: peak |u| = {:.4} m at {:.2} s, dissipated {:.1} kJ, {} iterations{}{}",
+            "非线性时程：峰值 |u| = {:.4} m（{:.2} s），耗能 {:.1} kJ，{} 次迭代{}{}",
+            self.result.peak_disp,
+            self.result.peak_time,
+            self.result.dissipated_total / 1000.0,
+            self.result.iterations_total,
+            if self.result.substeps > 0 {
+                trf!(", {} sub-steps", "，{} 个子步", self.result.substeps)
+            } else {
+                String::new()
+            },
+            if self.result.failed {
+                trf!(" (stopped: no convergence)", "（已停止：不收敛）")
+            } else {
+                String::new()
+            }
+        )
+    }
+}
+
+/// Run nonlinear time history (F4) with the stored nonlinear
+/// settings (hinges / fibre / gaps / devices / gravity preload)
+/// under a ground-acceleration record along global `dir` (0/1/2).
+pub fn run_nonlinear_th(
+    model: &EditModel,
+    dt: f64,
+    accel: Vec<f64>,
+    dir: usize,
+    gamma: f64,
+    beta: f64,
+    zeta: f64,
+) -> Result<NonlinearThOutput, String> {
+    let s = model.loads().nonlinear.clone();
+    let built = build_nonlinear(model, &s)?;
+    let mass = model.mass_input()?;
+    let solver = FrameSolver3D::from_model(&built.frame).map_err(|e| format!("{e}"))?;
+    let rayleigh = match modal_analysis_with(&solver, &mass, 2, EigenOptions::default()) {
+        Ok(m) if m.omega.len() >= 2 => rayleigh_from_freqs(zeta, m.omega[0], m.omega[1]),
+        Ok(m) if m.omega.len() == 1 => rayleigh_from_freqs(zeta, m.omega[0], m.omega[0]),
+        _ => [0.0, 0.0],
+    };
+    let mut d = [0.0; 3];
+    d[dir.min(2)] = 1.0;
+    let exc = ThExcitation::Ground { dir: d, accel };
+    let result = nonlinear_time_history(
+        &built.frame,
+        &mass,
+        &exc,
+        &built.base,
+        &NonlinearThOptions {
+            dt,
+            gamma,
+            beta,
+            rayleigh,
+            max_iterations: s.max_iterations.max(1) as usize,
+            tolerance: s.tolerance,
+            max_substep_depth: s.th_substep_depth.min(10) as usize,
+            ..Default::default()
+        },
+    )
+    .map_err(|e| format!("{e}"))?;
+    let devices = result
+        .device_status
+        .iter()
+        .enumerate()
+        .map(|(i, dev)| {
+            let (device_id, dir) = built.device_meta.get(i).copied().unwrap_or((0, 0));
+            NonlinearDeviceRow {
+                device_id,
+                dir,
+                deform_mm: dev.deform * 1000.0,
+                force_kn: dev.force / 1000.0,
+                peak_deform_mm: dev.peak_deform * 1000.0,
+                peak_force_kn: dev.peak_force / 1000.0,
+                dissipated_j: dev.dissipated,
+            }
+        })
+        .collect();
+    let mut warnings = built.warnings;
+    for w in &result.warnings {
+        if !warnings.contains(w) {
+            warnings.push(w.clone());
+        }
+    }
+    Ok(NonlinearThOutput {
+        result,
+        devices,
+        warnings,
     })
 }
 

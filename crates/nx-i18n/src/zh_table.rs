@@ -12205,15 +12205,67 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Clear devices", "清除装置"),
     ("Run isolation check", "运行隔震验算"),
     (
-        "Isolation / damping (GB 50011 / JGJ 297 style, partial): lead-rubber / friction-pendulum bearings, viscous and metallic dampers by equivalent linearisation; damping-reduction factor, bearing displacement / shear strain / pressure, performance levels and bridge E1/E2 bearing checks. Placed devices enter the linear solver at equivalent stiffness; the bilinear backbone is not yet in the nonlinear solver (partial).",
-        "隔震减震（GB 50011 / JGJ 297 风格，partial）：铅芯橡胶/摩擦摆支座、黏滞与金属阻尼器等效线性化；减震系数、支座位移/剪应变/压应力、性能水准与桥梁 E1/E2 支座验算。已布置装置以等效刚度进入线性求解器；双线性骨干尚未进入非线性求解器（partial）。",
+        "Isolation / damping (GB 50011 / JGJ 297 style, partial): lead-rubber / friction-pendulum bearings, viscous and metallic dampers by equivalent linearisation; damping-reduction factor, bearing displacement / shear strain / pressure, performance levels and bridge E1/E2 bearing checks. Placed devices enter the linear solver at equivalent stiffness and the nonlinear solver / nonlinear time history as bilinear/viscous links (F4, partial).",
+        "隔震减震（GB 50011 / JGJ 297 风格，partial）：铅芯橡胶/摩擦摆支座、黏滞与金属阻尼器等效线性化；减震系数、支座位移/剪应变/压应力、性能水准与桥梁 E1/E2 支座验算。已布置装置以等效刚度进入线性求解器，并以双线性/黏滞连接进入非线性求解器与非线性时程（F4，partial）。",
     ),
     (
-        "F3 isolation/damping devices: lead-rubber / friction-pendulum bearings, viscous and metallic dampers placed between nodes, equivalent stiffness in the linear solver, bilinear parameters GUI-editable (partial: backbone not yet in the nonlinear solver)",
-        "F3 减隔震装置：铅芯橡胶/摩擦摆支座、黏滞与金属阻尼器布置于节点间，以等效刚度进入线性求解器，双线性参数 GUI 可编辑（partial：骨干尚未进入非线性求解器）",
+        "F3 isolation/damping devices: lead-rubber / friction-pendulum bearings, viscous and metallic dampers placed between nodes, equivalent stiffness in the linear solver, bilinear/viscous links in the nonlinear solver and nonlinear time history (F4), parameters GUI-editable (partial: horizontal links only)",
+        "F3 减隔震装置：铅芯橡胶/摩擦摆支座、黏滞与金属阻尼器布置于节点间，以等效刚度进入线性求解器，以双线性/黏滞连接进入非线性求解器与非线性时程（F4），参数 GUI 可编辑（partial：仅水平连接）",
     ),
     (
-        "F3 GB 50011 / JGJ 297 style isolation and damping (partial, all coefficients editable): LRB/FPS/viscous/metallic device parameters, equivalent-linearisation period and damping, damping-reduction factor beta, bearing displacement / rubber shear strain / pressure / tension, performance levels (frequent/moderate/rare drift), bridge bearing E1/E2 displacement and force; placed devices enter the solver at equivalent stiffness, bilinear backbone not yet in the nonlinear solver",
-        "F3 GB 50011 / JGJ 297 风格隔震减震（partial，系数全可编辑）：铅芯橡胶/摩擦摆/黏滞/金属装置参数、等效线性化周期与阻尼、减震系数 β、支座位移/橡胶剪应变/压应力/拉应力、性能水准（小震/中震/大震位移角）、桥梁支座 E1/E2 位移与力；已布置装置以等效刚度进入求解器，双线性骨干尚未进入非线性求解器",
+        "F3 GB 50011 / JGJ 297 style isolation and damping (partial, all coefficients editable): LRB/FPS/viscous/metallic device parameters, equivalent-linearisation period and damping, damping-reduction factor beta, bearing displacement / rubber shear strain / pressure / tension, performance levels (frequent/moderate/rare drift), bridge bearing E1/E2 displacement and force; placed devices enter the linear solver at equivalent stiffness and the nonlinear solver/time history as bilinear/viscous links (F4)",
+        "F3 GB 50011 / JGJ 297 风格隔震减震（partial，系数全可编辑）：铅芯橡胶/摩擦摆/黏滞/金属装置参数、等效线性化周期与阻尼、减震系数 β、支座位移/橡胶剪应变/压应力/拉应力、性能水准（小震/中震/大震位移角）、桥梁支座 E1/E2 位移与力；已布置装置以等效刚度进入线性求解器，并以双线性/黏滞连接进入非线性求解器与时程（F4）",
     ),
+    ("Section Optimization", "截面优化"),
+    ("Apply proposal", "应用建议"),
+    ("Nonlinear direct (F4)", "非线性直积 (F4)"),
+    (
+        "Include isolation/damping devices as nonlinear links (F4)",
+        "隔震/减震装置作为非线性连接计入 (F4)",
+    ),
+    (
+        "No optimisation proposal — run first",
+        "尚无优化建议——请先运行",
+    ),
+    (
+        "Candidates: whole section library (add sections first for a richer ladder).",
+        "候选：整个截面库（先添加截面以获得更丰富的梯队）。",
+    ),
+    (
+        "Uniform time-dependent losses along the tendon (off = station-varying σpc/age/relaxation per span, F4)",
+        "钢束时变损失沿程均匀（关 = 按分段的沿程 σpc/龄期/松弛，F4）",
+    ),
+    (
+        "Newmark-β direct integration (Rayleigh damping anchored at modes 1–2), modal superposition, or nonlinear direct integration (F4: hinge hysteresis / fibre elements / gap links / isolation-damping devices from the Nonlinear settings, gravity preload, adaptive sub-stepping). Ground acceleration from the built-in synthetic record or an imported CSV/txt file (1 column accel, or time+accel). Frame members only, small-displacement stiffness (partial).",
+        "Newmark-β 直接积分（Rayleigh 阻尼锚定 1–2 阶模态）、振型叠加，或非线性直接积分（F4：铰滞回/纤维单元/间隙连接/隔震减震装置取自非线性设置，重力预载，自适应子步）。地面加速度取自内置合成记录或导入的 CSV/txt 文件（1 列加速度，或时间+加速度）。仅框架单元、小位移刚度（partial）。",
+    ),
+    (
+        "Discrete section optimisation (F4): members grouped by current section are resized from the model's section library by repeated analysis + GB 50017 steel check toward the target governing ratio (area power-law prediction, exponent editable). The result is a proposal — Apply proposal changes the assignments in one undo step. Steel only, no deflection/period constraints (partial).",
+        "离散截面优化（F4）：按当前截面分组的单元，从模型截面库中通过反复分析 + GB 50017 钢结构验算向目标控制应力比调整（面积幂律预测，指数可编辑）。结果为建议——“应用建议”以一步撤销更改赋截面。仅钢构件，无挠度/周期约束（partial）。",
+    ),
+    (
+        "F4 nonlinear time history: Newmark-beta + Newton with hinge hysteresis, fibre elements, gap links and isolation/damping device links (bilinear LRB/FPS/metallic, velocity-power viscous), gravity preload, adaptive sub-stepping, dissipated energy (extra, partial: frame only, small displacement, Rayleigh on initial tangent)",
+        "F4 非线性时程：Newmark-β + Newton，含铰滞回、纤维单元、间隙连接与隔震/减震装置连接（双线性铅芯橡胶/摩擦摆/金属、速度幂律黏滞），重力预载，自适应子步，耗能统计（extra，partial：仅框架、小位移、初始切线 Rayleigh 阻尼）",
+    ),
+    (
+        "F4 discrete section optimisation: steel members grouped by section resized from the section library by iterated analysis + GB 50017 check to a target ratio, proposal preview and one-undo apply (extra, partial: steel only, area power-law prediction)",
+        "F4 离散截面优化：钢构件按截面分组，从截面库迭代分析 + GB 50017 验算调整至目标应力比，建议预览、一步撤销应用（extra，partial：仅钢构件、面积幂律预测）",
+    ),
+    (
+        "analysis round: Newmark-β / modal / nonlinear direct (F4), synthetic or imported record, plot + CSV (partial: frame only)",
+        "分析轮：Newmark-β / 振型叠加 / 非线性直积（F4），合成或导入记录，曲线 + CSV（partial：仅框架）",
+    ),
+    (
+        "JTG 3362 §6.2.6 / 6.2.7: σl5 with Table C.3.1 development, σl6 with σpc from prestress alone (partial); F4 station-varying σpc/age/relaxation per span with per-span remaining-force curves in the staged solver (uniform mode kept as an option); shown in the Tendon Loss table",
+        "JTG 3362 §6.2.6 / 6.2.7：σl5 按表 C.3.1 发展，σl6 的 σpc 仅计预应力（partial）；F4 按分段沿程 σpc/龄期/松弛，施工阶段求解器内每段独立剩余力曲线（保留均匀模式选项）；见钢束损失表",
+    ),
+    (
+        "tendons are stressed in the stage that lists them (σcon from the property); equivalent loads with friction, anchorage set, elastic shortening; time-dependent losses over the stages, station-varying per span since F4",
+        "钢束在其所列阶段张拉（σcon 取自属性）；等效荷载含摩擦、锚固回缩、弹性压缩；时变损失随阶段发展，F4 起按分段沿程变化",
+    ),
+    ("Nonlinear Time History (F4)", "非线性时程 (F4)"),
+    ("Target ratio", "目标应力比"),
+    ("Max iterations", "最大迭代数"),
+    ("Prediction exponent", "预测指数"),
+    ("Nonlinear TH sub-step depth", "非线性时程子步深度"),
 ];

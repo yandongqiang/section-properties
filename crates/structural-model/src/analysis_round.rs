@@ -23,7 +23,7 @@ use structural_analysis::{
 
 use crate::edit_model::{ComboTerm, EditModel, LoadCaseId, NodalLoadSpec, NodeId};
 use crate::moving::{Vehicle, VehicleKind};
-use crate::nonlinear::NonlinearOutput;
+use crate::nonlinear::{NonlinearOutput, NonlinearThOutput, run_nonlinear_th};
 use nx_i18n::trf;
 
 // ---------------------------------------------------------------------------
@@ -44,7 +44,8 @@ pub enum GroundSource {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThSettings {
-    /// 0 = direct Newmark, 1 = modal superposition.
+    /// 0 = direct Newmark, 1 = modal superposition,
+    /// 2 = nonlinear direct (F4: hinges/fibre/gaps/devices).
     pub method: u8,
     /// Excitation direction 0/1/2 = X/Y/Z.
     pub dir: u8,
@@ -451,6 +452,14 @@ pub enum AnalysisRoundOutput {
     Nonlinear {
         output: Box<NonlinearOutput>,
     },
+    NonlinearTimeHistory {
+        output: Box<NonlinearThOutput>,
+        node: usize,
+        dir: usize,
+    },
+    Optimize {
+        proposal: Box<crate::section_optimize::OptimizeProposal>,
+    },
     Pushover {
         result: Box<PushoverResult>,
         /// Capacity spectrum (Sd m, Sa g) and performance point.
@@ -486,6 +495,8 @@ impl AnalysisRoundOutput {
                     .collect::<Vec<_>>()
             ),
             AnalysisRoundOutput::Nonlinear { output } => output.summary(),
+            AnalysisRoundOutput::NonlinearTimeHistory { output, .. } => output.summary(),
+            AnalysisRoundOutput::Optimize { proposal } => proposal.summary(),
             AnalysisRoundOutput::Pushover {
                 result,
                 performance,
@@ -541,6 +552,14 @@ pub fn run_time_history(
         }
     }
     let dir = (s.dir.min(2)) as usize;
+    if s.method == 2 {
+        let output = run_nonlinear_th(model, dt, accel, dir, s.gamma, s.beta, s.zeta)?;
+        return Ok(AnalysisRoundOutput::NonlinearTimeHistory {
+            output: Box::new(output),
+            node: node_index(model, s.out_node),
+            dir,
+        });
+    }
     let mut d = [0.0; 3];
     d[dir] = 1.0;
     let exc = ThExcitation::Ground { dir: d, accel };
@@ -832,6 +851,41 @@ pub fn th_csv(result: &TimeHistoryResult, node: usize, dir: usize) -> String {
         ));
     }
     out
+}
+
+/// CSV of a nonlinear time-history output (F4).
+pub fn nonlinear_th_csv(out: &NonlinearThOutput, node: usize, dir: usize) -> String {
+    let r = &out.result;
+    let mut s = String::from(
+        "time_s,disp_m,vel_m_s,accel_m_s2,base_shear_x_N,base_shear_y_N,base_shear_z_N\n",
+    );
+    for i in 0..r.times.len() {
+        let dof = 6 * node + dir;
+        s.push_str(&format!(
+            "{:.6},{:.8e},{:.8e},{:.8e},{:.3},{:.3},{:.3}\n",
+            r.times[i],
+            r.disp[i].get(dof).copied().unwrap_or(0.0),
+            r.vel[i].get(dof).copied().unwrap_or(0.0),
+            r.accel[i].get(dof).copied().unwrap_or(0.0),
+            r.base_shear[i][0],
+            r.base_shear[i][1],
+            r.base_shear[i][2]
+        ));
+    }
+    s.push_str("\ndevice_id,dir,deform_mm,force_kN,peak_deform_mm,peak_force_kN,dissipated_J\n");
+    for d in &out.devices {
+        s.push_str(&format!(
+            "{},{},{:.3},{:.3},{:.3},{:.3},{:.1}\n",
+            d.device_id,
+            d.dir,
+            d.deform_mm,
+            d.force_kn,
+            d.peak_deform_mm,
+            d.peak_force_kn,
+            d.dissipated_j
+        ));
+    }
+    s
 }
 
 /// CSV of a harmonic output (selected node/direction amplitude/phase).

@@ -725,6 +725,7 @@ impl EditModel {
                 .into_iter()
                 .map(|t| StageTendon {
                     remaining: Vec::new(),
+                    span_remaining: Vec::new(),
                     ..t
                 })
                 .collect()

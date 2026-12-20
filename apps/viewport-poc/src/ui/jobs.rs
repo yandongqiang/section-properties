@@ -318,6 +318,16 @@ impl ViewportApp {
                                 Some(super::nx::analysis::AnalysisRequest::Pushover) => {
                                     viewport_poc::analysis_round::run_pushover(&model)?
                                 }
+                                Some(super::nx::analysis::AnalysisRequest::Optimize) => {
+                                    viewport_poc::analysis_round::AnalysisRoundOutput::Optimize {
+                                        proposal: Box::new(
+                                            viewport_poc::section_optimize::optimize_sections(
+                                                &model,
+                                                &model.loads().optimize.clone(),
+                                            )?,
+                                        ),
+                                    }
+                                }
                                 Some(super::nx::analysis::AnalysisRequest::Nonlinear) => {
                                     viewport_poc::analysis_round::AnalysisRoundOutput::Nonlinear {
                                         output: Box::new(viewport_poc::nonlinear::run_nonlinear(

@@ -338,6 +338,12 @@ pub struct LoadsData {
         skip_serializing_if = "crate::wizards::GeneralWizardData::is_default"
     )]
     pub wizards: crate::wizards::GeneralWizardData,
+    /// F4 section optimisation settings.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::section_optimize::OptimizeSettings::is_default"
+    )]
+    pub optimize: crate::section_optimize::OptimizeSettings,
     /// Precamber control + ordinate rows (round 2).
     #[serde(
         default,
