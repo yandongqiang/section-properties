@@ -14,12 +14,27 @@
 //! export / external IFC validator.  MXT, Merge data file, Print,
 //! Import Analysis Result, Dynamic Report and Convert Meta Files stay
 //! placeholders.
+//!
+//! MODELING M4a (2026-12-20): DXF import expands real drawing
+//! entities (LWPOLYLINE/POLYLINE bulge, ARC/CIRCLE, INSERT one level)
+//! with `$INSUNITS` conversion, a preview report (nothing skipped
+//! silently), GUI-editable merge tolerance / arc segments and a
+//! persisted layer mapping; **DXF Underlay** adds the drawing as a
+//! read-only tracing layer (path + transform in the project file,
+//! not in the model or undo stack) whose endpoints / mid-points /
+//! intersections feed direct-modeling snap.  Partial: no real
+//! PKPM/YJK/AutoCAD sample has calibrated the import yet; DWG is not
+//! read (the dialog says save as DXF).
 
 use crate::ui::dock::DockableWindow;
 use egui;
 
 use viewport_poc::app_state::{AnalysisStatus, AppMessage};
-use viewport_poc::dxf_model::{DxfOptions, export_dxf, import_dxf};
+use viewport_poc::dxf_model::{
+    DEFAULT_ARC_SEGMENTS, DEFAULT_INTERSECTION_CAP, DEFAULT_MERGE_TOL_MM, DXF_DEFAULTS_STATUS,
+    DxfImportOptions, DxfOptions, DxfPreview, LayerKind, LayerMapping, UnderlayRef, UnderlaySnap,
+    export_dxf, import_dxf_with, preview_dxf, underlay_segments, underlay_snap_points,
+};
 use viewport_poc::ifc::export_ifc;
 use viewport_poc::mgt::{export_mgt, import_mgt, merge_models};
 use viewport_poc::results_export::{self, Delimiter, ResultTable};
@@ -39,6 +54,8 @@ pub enum IoTool {
     ExportMgt,
     ImportDxf,
     ExportDxf,
+    /// DXF underlay tracing layer (M4a; Ribbon + palette only).
+    DxfUnderlay,
     ExportIfc,
     ResultsCsv,
     DesignTables,
@@ -48,11 +65,12 @@ pub enum IoTool {
 
 impl IoTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [IoTool; 9] = [
+    pub const ALL: [IoTool; 10] = [
         IoTool::ImportMgt,
         IoTool::ExportMgt,
         IoTool::ImportDxf,
         IoTool::ExportDxf,
+        IoTool::DxfUnderlay,
         IoTool::ExportIfc,
         IoTool::ResultsCsv,
         IoTool::DesignTables,
@@ -66,6 +84,7 @@ impl IoTool {
             IoTool::ExportMgt => "Export MGT File",
             IoTool::ImportDxf => "Import DXF File",
             IoTool::ExportDxf => "Export DXF File",
+            IoTool::DxfUnderlay => "DXF Underlay (Tracing)",
             IoTool::ExportIfc => "Export IFC File",
             IoTool::ResultsCsv => "Results CSV Export",
             IoTool::DesignTables => "Design Result Tables",
@@ -77,7 +96,7 @@ impl IoTool {
     fn default_file(self) -> &'static str {
         match self {
             IoTool::ImportMgt | IoTool::ExportMgt => "model.mgt",
-            IoTool::ImportDxf | IoTool::ExportDxf => "model.dxf",
+            IoTool::ImportDxf | IoTool::ExportDxf | IoTool::DxfUnderlay => "model.dxf",
             IoTool::ExportIfc => "model.ifc",
             IoTool::ResultsCsv => "results.csv",
             IoTool::DesignTables => "design_results.csv",
@@ -89,7 +108,7 @@ impl IoTool {
     fn extension(self) -> &'static str {
         match self {
             IoTool::ImportMgt | IoTool::ExportMgt => "mgt",
-            IoTool::ImportDxf | IoTool::ExportDxf => "dxf",
+            IoTool::ImportDxf | IoTool::ExportDxf | IoTool::DxfUnderlay => "dxf",
             IoTool::ExportIfc => "ifc",
             IoTool::ResultsCsv | IoTool::DesignTables | IoTool::ExcelReport => "csv",
             IoTool::MctShell => "mct",
@@ -127,12 +146,30 @@ pub struct IoDraft {
     pub inc_design: bool,
     /// MCT shell command text.
     pub shell_text: String,
+    /// DXF (M4a): assumed unit when the file has no `$INSUNITS`
+    /// (`true` = mm, the default; `false` = m).
+    pub dxf_assumed_mm: bool,
+    /// DXF merge tolerance (mm, GUI-editable; persisted on use).
+    pub dxf_tol_mm: f64,
+    /// DXF arc discretisation (segments per full circle).
+    pub dxf_arc_segments: u32,
+    /// DXF underlay intersection snap-point cap.
+    pub dxf_intersection_cap: usize,
+    /// Last DXF preview and the path it was computed for.
+    pub dxf_preview: Option<DxfPreview>,
+    pub dxf_preview_path: String,
+    /// Mapping kinds the preview counts were computed with (stale
+    /// counts are flagged when the user edits a kind afterwards).
+    pub dxf_preview_kinds: Vec<(String, LayerKind)>,
+    /// Layer mapping rows being edited (seeded from the persisted
+    /// table + the previewed layers; persisted on import).
+    pub dxf_mappings: Vec<LayerMapping>,
     pub error: Option<String>,
     pub message: Option<String>,
 }
 
 impl IoDraft {
-    fn new(tool: IoTool) -> Self {
+    fn new(tool: IoTool, prefs: &viewport_poc::dxf_model::DxfPrefs) -> Self {
         IoDraft {
             tool,
             path: std::env::temp_dir()
@@ -155,25 +192,88 @@ impl IoDraft {
             shell_text:
                 "; MCT commands, e.g.\n*USE-STLD, DL\n*CONLOAD\n   2, 0, 0, -10000, 0, 0, 0,\n"
                     .into(),
+            dxf_assumed_mm: true,
+            dxf_tol_mm: prefs.tol_mm,
+            dxf_arc_segments: prefs.arc_segments,
+            dxf_intersection_cap: prefs.intersection_cap,
+            dxf_preview: None,
+            dxf_preview_path: String::new(),
+            dxf_preview_kinds: Vec::new(),
+            dxf_mappings: prefs.mappings.clone(),
             error: None,
             message: None,
         }
     }
+
+    /// Import options from the draft values.
+    fn dxf_options(&self) -> DxfImportOptions {
+        DxfImportOptions {
+            tol_m: self.dxf_tol_mm / 1000.0,
+            arc_segments: self.dxf_arc_segments,
+            assumed_scale: if self.dxf_assumed_mm { 0.001 } else { 1.0 },
+            mappings: self.dxf_mappings.clone(),
+        }
+    }
+}
+
+/// Runtime cache of one loaded underlay (the project file stores only
+/// the [`UnderlayRef`]; segments are re-read from the drawing).
+#[derive(Debug, Clone, PartialEq)]
+pub enum UnderlayStatus {
+    Ok,
+    /// File not found / unreadable: shown invalid, never an error.
+    Missing,
+    Error(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct LoadedUnderlay {
+    pub path: String,
+    pub unit_scale: f64,
+    pub arc_segments: u32,
+    pub intersection_cap: usize,
+    /// Raw segments in metres (transform not applied).
+    pub segments: Vec<([f64; 3], [f64; 3])>,
+    /// Snap points in model coordinates (transform applied; rebuilt
+    /// when the transform edits).
+    pub snap_world: Vec<([f64; 3], UnderlaySnap)>,
+    pub intersections_capped: bool,
+    pub status: UnderlayStatus,
+    /// Transform the `snap_world` points were built with.
+    transform_key: (u64, u64, u64, u64, u64),
+}
+
+fn transform_key(r: &UnderlayRef) -> (u64, u64, u64, u64, u64) {
+    (
+        r.offset[0].to_bits() ^ r.offset[1].to_bits().rotate_left(21),
+        r.offset[2].to_bits(),
+        r.scale.to_bits(),
+        r.rotation_deg.to_bits(),
+        r.unit_scale.to_bits(),
+    )
 }
 
 #[derive(Default)]
 pub struct IoState {
     pub draft: Option<IoDraft>,
     pub pin_right: bool,
+    /// Loaded underlay linework cache, synced with
+    /// `snapview.named.underlays` (the persisted references).
+    pub underlays: Vec<LoadedUnderlay>,
 }
 
 impl ViewportApp {
     pub(crate) fn open_io_tool(&mut self, tool: IoTool) {
-        if self.project.model.is_none() && tool != IoTool::ImportMgt && tool != IoTool::ImportDxf {
+        if self.project.model.is_none()
+            && !matches!(
+                tool,
+                IoTool::ImportMgt | IoTool::ImportDxf | IoTool::DxfUnderlay
+            )
+        {
             self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         }
-        let mut draft = IoDraft::new(tool);
+        let mut draft = IoDraft::new(tool, &self.dxf_prefs.clone());
         // Solid / beam section stress tables default on only when the
         // model actually has solids.
         draft.inc_solid = self
@@ -330,12 +430,309 @@ fn commit_import(
     }
 }
 
+impl ViewportApp {
+    /// Persist the draft's DXF values (tolerance / arc segments /
+    /// intersection cap / layer mapping) into the local settings.
+    fn persist_dxf_prefs(&mut self, d: &IoDraft) {
+        let prefs = viewport_poc::dxf_model::DxfPrefs {
+            tol_mm: d.dxf_tol_mm,
+            arc_segments: d.dxf_arc_segments,
+            mappings: d.dxf_mappings.clone(),
+            intersection_cap: d.dxf_intersection_cap,
+        }
+        .sanitized();
+        if prefs != self.dxf_prefs {
+            self.dxf_prefs = prefs;
+            self.persist_settings();
+        }
+    }
+
+    /// Sync the underlay linework cache with the persisted references
+    /// (`snapview.named.underlays`).  Missing files become `Missing`
+    /// entries (shown invalid in the dialog, never an error); the
+    /// model and undo stack are untouched.
+    pub(crate) fn sync_underlays(&mut self) {
+        let cap = self.dxf_prefs.intersection_cap;
+        // Fast path (called every frame): nothing changed and every
+        // underlay loaded — keep the cache as is instead of deep
+        // cloning the linework.  A missing file keeps retrying, so
+        // restoring it recovers without reopening the project.
+        let unchanged = self.io.underlays.len() == self.snapview.named.underlays.len()
+            && self
+                .snapview
+                .named
+                .underlays
+                .iter()
+                .zip(self.io.underlays.iter())
+                .all(|(r, u)| {
+                    u.path == r.path
+                        && u.unit_scale == r.unit_scale
+                        && u.arc_segments == r.arc_segments
+                        && u.intersection_cap == cap
+                        && u.transform_key == transform_key(r)
+                        && u.status == UnderlayStatus::Ok
+                });
+        if unchanged {
+            return;
+        }
+        let refs = self.snapview.named.underlays.clone();
+        let mut next: Vec<LoadedUnderlay> = Vec::with_capacity(refs.len());
+        for r in &refs {
+            let cached = self.io.underlays.iter().find(|u| {
+                u.path == r.path
+                    && u.unit_scale == r.unit_scale
+                    && u.arc_segments == r.arc_segments
+                    && u.intersection_cap == cap
+                    && u.status != UnderlayStatus::Missing
+            });
+            let mut loaded = match cached {
+                Some(u) => u.clone(),
+                None => load_underlay(r, cap),
+            };
+            if loaded.transform_key != transform_key(r) {
+                rebuild_underlay_snap(&mut loaded, r);
+            }
+            next.push(loaded);
+        }
+        self.io.underlays = next;
+    }
+
+    /// Underlay snap candidates near the cursor (M4a), for
+    /// `snap::resolve_ext`.  Only visible, successfully loaded
+    /// underlays contribute.
+    pub(crate) fn underlay_snap_candidates(
+        &self,
+        cursor: [f64; 2],
+        screen: [f64; 2],
+        radius: f64,
+    ) -> Vec<structural_model::snap::UnderlayCandidate> {
+        let mut out = Vec::new();
+        if self.io.underlays.is_empty() {
+            return out;
+        }
+        let pr = self.camera.projector(screen[0], screen[1]);
+        for (r, loaded) in self
+            .snapview
+            .named
+            .underlays
+            .iter()
+            .zip(self.io.underlays.iter())
+        {
+            if !r.visible || loaded.status != UnderlayStatus::Ok {
+                continue;
+            }
+            for (world, kind) in &loaded.snap_world {
+                if let Some(s) = pr.project(*world)
+                    && (s.x - cursor[0]).abs() <= radius
+                    && (s.y - cursor[1]).abs() <= radius
+                {
+                    out.push(structural_model::snap::UnderlayCandidate {
+                        screen: [s.x, s.y],
+                        world: *world,
+                        kind: *kind,
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
+fn load_underlay(r: &UnderlayRef, cap: usize) -> LoadedUnderlay {
+    let mut loaded = LoadedUnderlay {
+        path: r.path.clone(),
+        unit_scale: r.unit_scale,
+        arc_segments: r.arc_segments,
+        intersection_cap: cap,
+        segments: Vec::new(),
+        snap_world: Vec::new(),
+        intersections_capped: false,
+        status: UnderlayStatus::Missing,
+        transform_key: (0, 0, 0, 0, 0),
+    };
+    match std::fs::read_to_string(&r.path) {
+        Ok(text) => {
+            // The stored unit scale wins over the file/assumption so a
+            // reload never silently changes size: pass it as the
+            // assumption and, when the file declares its own unit,
+            // rescale from that to the stored scale.
+            let (segs, preview) = underlay_segments(&text, r.unit_scale, r.arc_segments);
+            let factor = if preview.unit_from_file && preview.unit_scale > 0.0 {
+                r.unit_scale / preview.unit_scale
+            } else {
+                1.0
+            };
+            loaded.segments = segs
+                .into_iter()
+                .map(|(a, b)| {
+                    (
+                        [a[0] * factor, a[1] * factor, a[2] * factor],
+                        [b[0] * factor, b[1] * factor, b[2] * factor],
+                    )
+                })
+                .collect();
+            loaded.status = UnderlayStatus::Ok;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            loaded.status = UnderlayStatus::Missing;
+        }
+        Err(e) => {
+            loaded.status = UnderlayStatus::Error(e.to_string());
+        }
+    }
+    rebuild_underlay_snap(&mut loaded, r);
+    loaded
+}
+
+fn rebuild_underlay_snap(loaded: &mut LoadedUnderlay, r: &UnderlayRef) {
+    let transformed: Vec<([f64; 3], [f64; 3])> = loaded
+        .segments
+        .iter()
+        .map(|(a, b)| (r.transform(*a), r.transform(*b)))
+        .collect();
+    let (points, capped) = underlay_snap_points(&transformed, loaded.intersection_cap);
+    loaded.snap_world = points;
+    loaded.intersections_capped = capped;
+    loaded.transform_key = transform_key(r);
+}
+
+/// Draw the visible underlays under the model overlays (M4a).
+/// Painter linework with the per-underlay opacity; a very large
+/// drawing is drawn in full (frame rate on real hardware is
+/// unverified — partial, stated in the dialog).
+pub fn draw_underlays(
+    app: &ViewportApp,
+    rect: egui::Rect,
+    painter: &egui::Painter,
+    w: f64,
+    h: f64,
+) {
+    if app.snapview.named.underlays.is_empty() {
+        return;
+    }
+    // The cache is synced every frame in `show_windows` (the viewport
+    // holds an immutable scene borrow here).
+    let pr = app.camera.projector(w, h);
+    for (r, loaded) in app
+        .snapview
+        .named
+        .underlays
+        .iter()
+        .zip(app.io.underlays.iter())
+    {
+        if !r.visible || loaded.status != UnderlayStatus::Ok {
+            continue;
+        }
+        let alpha = (r.opacity.clamp(0.0, 1.0) * 255.0) as u8;
+        let colour = egui::Color32::from_rgba_unmultiplied(110, 175, 230, alpha);
+        let stroke = egui::Stroke::new(1.0_f32, colour);
+        let mut shapes = Vec::with_capacity(loaded.segments.len());
+        for (a, b) in &loaded.segments {
+            if let (Some(pa), Some(pb)) = (pr.project(r.transform(*a)), pr.project(r.transform(*b)))
+            {
+                shapes.push(egui::Shape::line_segment(
+                    [
+                        egui::pos2(rect.min.x + pa.x as f32, rect.min.y + pa.y as f32),
+                        egui::pos2(rect.min.x + pb.x as f32, rect.min.y + pb.y as f32),
+                    ],
+                    stroke,
+                ));
+            }
+        }
+        painter.add(egui::Shape::Vec(shapes));
+    }
+}
+
+/// Compute the DXF preview for the draft path and seed mapping rows
+/// for every layer in the file (saved mappings win).
+fn compute_dxf_preview(app: &ViewportApp, d: &mut IoDraft) {
+    let text = match std::fs::read_to_string(&d.path) {
+        Ok(t) => t,
+        Err(e) => {
+            d.error = Some(trf!("read failed: {e}", "读取失败：{e}"));
+            d.dxf_preview = None;
+            return;
+        }
+    };
+    let preview = preview_dxf(&text, &d.dxf_options());
+    for layer in preview.layers() {
+        if !d
+            .dxf_mappings
+            .iter()
+            .any(|m| m.layer.eq_ignore_ascii_case(&layer))
+        {
+            d.dxf_mappings.push(LayerMapping {
+                kind: if layer.eq_ignore_ascii_case("TRUSS") {
+                    LayerKind::Truss
+                } else {
+                    LayerKind::Beam
+                },
+                layer,
+                section: None,
+                material: None,
+            });
+        }
+    }
+    let _ = app;
+    d.error = None;
+    d.dxf_preview_path = d.path.clone();
+    d.dxf_preview_kinds = d
+        .dxf_mappings
+        .iter()
+        .map(|m| (m.layer.clone(), m.kind))
+        .collect();
+    d.dxf_preview = Some(preview);
+}
+
 pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
+    if !app.snapview.named.underlays.is_empty() {
+        app.sync_underlays();
+    }
     let Some(mut d) = app.io.draft.take() else {
         return;
     };
     let mut open = true;
     let (mut action, mut close, mut browse) = (false, false, false);
+    let mut preview_clicked = false;
+    // Library names for the layer-mapping combos (M4a).
+    let (section_names, material_names): (Vec<String>, Vec<String>) = app
+        .project
+        .model
+        .as_ref()
+        .map(|m| {
+            (
+                m.sections().iter().map(|x| x.name.clone()).collect(),
+                m.materials().iter().map(|x| x.name.clone()).collect(),
+            )
+        })
+        .unwrap_or_default();
+    // Underlay rows are edited on a clone and written back after the
+    // window (the closure cannot borrow the app).
+    let mut underlay_refs = app.snapview.named.underlays.clone();
+    let underlay_status: Vec<String> = app
+        .io
+        .underlays
+        .iter()
+        .map(|u| match &u.status {
+            UnderlayStatus::Ok => {
+                if u.intersections_capped {
+                    trf!(
+                        "{} segments; intersection snap capped at {} (partial)",
+                        "{} 条线段；交点捕捉已达上限 {}（partial）",
+                        u.segments.len(),
+                        u.intersection_cap
+                    )
+                } else {
+                    trf!("{} segments", "{} 条线段", u.segments.len())
+                }
+            }
+            UnderlayStatus::Missing => {
+                tr("file missing — underlay invalid (not drawn)").to_string()
+            }
+            UnderlayStatus::Error(e) => trf!("read error: {e}", "读取错误：{e}"),
+        })
+        .collect();
+    let mut underlay_remove: Option<usize> = None;
     let mut open_table: Option<TableKind> = None;
     let model_info = app.project.model.as_ref().map(|m| {
         trf!(
@@ -353,6 +750,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         let (_, escape) = theme::footer_row(ui, |ui| {
             let verb = match tool {
                 IoTool::ImportMgt | IoTool::ImportDxf => tr("Import"),
+                IoTool::DxfUnderlay => tr("Add underlay"),
                 IoTool::MctShell => tr("Execute"),
                 IoTool::DesignTables => tr("Export CSV"),
                 _ => tr("Export"),
@@ -394,7 +792,23 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         "MIDAS Civil text command subset: units, nodes, materials, VALUE sections, thickness, beam/truss/plate elements, constraints, end releases, static load cases with nodal/beam loads and self weight, load combinations. Partial: the dialect is not yet calibrated against a real Civil NX export (send a sample .mct/.mgt to calibrate); springs/links/stages/tendons/design data are not carried and are reported on export.",
                     )));
                 }
-                IoTool::ImportDxf | IoTool::ExportDxf => {
+                IoTool::ImportDxf => {
+                    ui.horizontal_wrapped(|ui| {
+                        theme::status_badge_label(ui, DXF_DEFAULTS_STATUS);
+                        ui.label(theme::small(tr(
+                            "DXF drawing import: LINE / LWPOLYLINE / POLYLINE (bulge arcs) / ARC / CIRCLE / INSERT blocks (one level) become members per the layer mapping below; $INSUNITS is converted to metres. Text, dimensions, hatches, splines and nested blocks are counted in the preview, never silently skipped. Supports and loads are not in a drawing. DWG is not read — save as DXF in CAD first.",
+                        )));
+                    });
+                }
+                IoTool::DxfUnderlay => {
+                    ui.horizontal_wrapped(|ui| {
+                        theme::status_badge_label(ui, DXF_DEFAULTS_STATUS);
+                        ui.label(theme::small(tr(
+                            "DXF underlay (tracing): the drawing linework is shown as a read-only reference layer — not part of the model, not in the undo stack. Direct modeling (M) snaps to its endpoints, mid-points and intersections. The project file stores only the path and transform; a missing file is shown invalid. Text/dimensions/hatches are not drawn. DWG is not read — save as DXF in CAD first.",
+                        )));
+                    });
+                }
+                IoTool::ExportDxf => {
                     ui.label(theme::small(tr(
                         "Whole-model wireframe DXF (metres): POINT nodes, LINE members on BEAMS/TRUSS layers, 3DFACE plates. Import merges line endpoints and gives members steel default properties; supports and loads are not in a wireframe DXF.",
                     )));
@@ -478,6 +892,25 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                 });
             }
+            if d.tool == IoTool::ImportDxf {
+                dxf_import_section(
+                    ui,
+                    &mut d,
+                    &section_names,
+                    &material_names,
+                    &mut preview_clicked,
+                );
+            }
+            if d.tool == IoTool::DxfUnderlay {
+                underlay_section(
+                    ui,
+                    &mut d,
+                    &mut underlay_refs,
+                    &underlay_status,
+                    &mut underlay_remove,
+                    &mut preview_clicked,
+                );
+            }
             if d.tool.is_import() {
                 ui.horizontal_wrapped(|ui| {
                     ui.radio_value(&mut d.merge, false, tr("Replace current model"));
@@ -507,6 +940,18 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         Some(footer),
     );
 
+    if preview_clicked {
+        compute_dxf_preview(app, &mut d);
+    }
+    if let Some(i) = underlay_remove
+        && i < underlay_refs.len()
+    {
+        underlay_refs.remove(i);
+    }
+    if underlay_refs != app.snapview.named.underlays {
+        app.snapview.named.underlays = underlay_refs;
+        app.sync_underlays();
+    }
     if let Some(kind) = open_table {
         app.open_table(kind);
     }
@@ -523,6 +968,299 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if open && !close {
         app.io.draft = Some(d);
     }
+}
+
+/// Shared DXF value rows: assumed unit, merge tolerance, arc
+/// segments (+ intersection cap for the underlay).  Every value is
+/// GUI-editable with a reset and its verification status.
+fn dxf_value_rows(ui: &mut egui::Ui, d: &mut IoDraft, underlay: bool) {
+    let lw = theme::form_label_width(ui);
+    let from_file = d
+        .dxf_preview
+        .as_ref()
+        .filter(|_| d.dxf_preview_path == d.path)
+        .filter(|p| p.unit_from_file);
+    if let Some(p) = from_file {
+        theme::form_row(ui, lw, tr("Units"), |ui| {
+            ui.label(theme::small(trf!(
+                "{} from $INSUNITS {} — converted to metres (×{})",
+                "{}（来自 $INSUNITS {}）— 已换算为米（×{}）",
+                p.unit_name,
+                p.insunits.unwrap_or(0),
+                p.unit_scale
+            )));
+        });
+    } else {
+        theme::form_row(ui, lw, tr("Assumed units"), |ui| {
+            ui.radio_value(&mut d.dxf_assumed_mm, true, tr("mm (default)"));
+            ui.radio_value(&mut d.dxf_assumed_mm, false, tr("m"));
+            ui.label(theme::small(tr("used only when the file has no $INSUNITS")));
+        });
+    }
+    if !underlay {
+        theme::form_row(ui, lw, tr("Merge tolerance (mm)"), |ui| {
+            ui.add(
+                egui::DragValue::new(&mut d.dxf_tol_mm)
+                    .range(0.0..=1000.0)
+                    .speed(0.1),
+            );
+            if theme::reset_button(ui, d.dxf_tol_mm != DEFAULT_MERGE_TOL_MM) {
+                d.dxf_tol_mm = DEFAULT_MERGE_TOL_MM;
+            }
+            theme::status_badge_label(ui, DXF_DEFAULTS_STATUS);
+        });
+    }
+    theme::form_row(ui, lw, tr("Arc segments (full circle)"), |ui| {
+        ui.add(
+            egui::DragValue::new(&mut d.dxf_arc_segments)
+                .range(4..=720)
+                .speed(1.0),
+        );
+        if theme::reset_button(ui, d.dxf_arc_segments != DEFAULT_ARC_SEGMENTS) {
+            d.dxf_arc_segments = DEFAULT_ARC_SEGMENTS;
+        }
+        theme::status_badge_label(ui, DXF_DEFAULTS_STATUS);
+    });
+    if underlay {
+        theme::form_row(ui, lw, tr("Intersection snap cap"), |ui| {
+            ui.add(
+                egui::DragValue::new(&mut d.dxf_intersection_cap)
+                    .range(0..=1_000_000)
+                    .speed(100.0),
+            );
+            if theme::reset_button(ui, d.dxf_intersection_cap != DEFAULT_INTERSECTION_CAP) {
+                d.dxf_intersection_cap = DEFAULT_INTERSECTION_CAP;
+            }
+            theme::status_badge_label(ui, DXF_DEFAULTS_STATUS);
+        });
+    }
+}
+
+/// Preview summary lines (entities, segments, skipped, warnings).
+fn dxf_preview_lines(ui: &mut egui::Ui, d: &IoDraft) {
+    let Some(p) = &d.dxf_preview else {
+        ui.label(theme::small(tr(
+            "Preview first to see entity/layer counts, the skipped list and the layer mapping table.",
+        )));
+        return;
+    };
+    if d.dxf_preview_path != d.path {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            tr("Path changed — preview again before importing."),
+        );
+        return;
+    }
+    let kinds_stale = d.dxf_mappings.iter().any(|m| {
+        d.dxf_preview_kinds
+            .iter()
+            .find(|(l, _)| l.eq_ignore_ascii_case(&m.layer))
+            .is_some_and(|(_, k)| *k != m.kind)
+    });
+    if kinds_stale {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            tr("Layer mapping changed — preview again to update the counts."),
+        );
+    }
+    let entities: Vec<String> = p
+        .entity_counts
+        .iter()
+        .map(|(k, n)| format!("{k} ×{n}"))
+        .collect();
+    ui.label(theme::small(trf!(
+        "Entities: {}",
+        "实体：{}",
+        entities.join(", ")
+    )));
+    ui.label(theme::small(trf!(
+        "Will create {} member segment(s) ({} from arc discretisation), {} point(s); {} block(s) expanded, {} nested block(s) skipped (partial)",
+        "将生成 {} 条杆件线段（其中弧离散 {} 条）、{} 个点；展开块 {} 个，跳过嵌套块 {} 个（partial）",
+        p.segments,
+        p.arc_segments_created,
+        p.points,
+        p.inserts_expanded,
+        p.nested_inserts_skipped
+    )));
+    if !p.skipped.is_empty() {
+        let skipped: Vec<String> = p.skipped.iter().map(|(k, n)| format!("{k} ×{n}")).collect();
+        ui.label(theme::small(trf!(
+            "Skipped (not imported): {}",
+            "跳过（不导入）：{}",
+            skipped.join(", ")
+        )));
+    }
+    for w in &p.warnings {
+        ui.label(theme::small(w.clone()));
+    }
+}
+
+fn dxf_import_section(
+    ui: &mut egui::Ui,
+    d: &mut IoDraft,
+    section_names: &[String],
+    material_names: &[String],
+    preview_clicked: &mut bool,
+) {
+    dxf_value_rows(ui, d, false);
+    ui.horizontal(|ui| {
+        if ui.button(tr("Preview")).clicked() {
+            *preview_clicked = true;
+        }
+        ui.label(theme::small(tr(
+            "Tolerance, arc segments and the layer mapping are saved to the local settings on import and reused across projects.",
+        )));
+    });
+    dxf_preview_lines(ui, d);
+    // Layer mapping table (only layers of the previewed file).
+    let Some(p) = d
+        .dxf_preview
+        .clone()
+        .filter(|_| d.dxf_preview_path == d.path)
+    else {
+        return;
+    };
+    ui.separator();
+    ui.label(theme::small(tr(
+        "Layer mapping — section/material names resolve against the open model's library; unresolved names keep the steel default and are reported.",
+    )));
+    egui::Grid::new("nx_dxf_layer_map")
+        .num_columns(5)
+        .spacing([8.0, 4.0])
+        .show(ui, |ui| {
+            ui.label(theme::small(tr("Layer")));
+            ui.label(theme::small(tr("Segments")));
+            ui.label(theme::small(tr("Kind")));
+            ui.label(theme::small(tr("Section")));
+            ui.label(theme::small(tr("Material")));
+            ui.end_row();
+            for (layer, count) in &p.layer_counts {
+                let Some(m) = d
+                    .dxf_mappings
+                    .iter_mut()
+                    .find(|m| m.layer.eq_ignore_ascii_case(layer))
+                else {
+                    continue;
+                };
+                ui.label(theme::small(layer.clone()));
+                ui.label(theme::small(count.to_string()));
+                egui::ComboBox::from_id_salt(("dxf_kind", layer))
+                    .selected_text(tr(m.kind.label()))
+                    .width(92.0)
+                    .show_ui(ui, |ui| {
+                        for kind in LayerKind::ALL {
+                            ui.selectable_value(&mut m.kind, kind, tr(kind.label()));
+                        }
+                    });
+                name_combo(ui, ("dxf_sec", layer), &mut m.section, section_names);
+                name_combo(ui, ("dxf_mat", layer), &mut m.material, material_names);
+                ui.end_row();
+            }
+        });
+}
+
+/// Section/material name combo: "(steel default)" plus library names;
+/// a mapped name missing from the library stays visible.
+fn name_combo(
+    ui: &mut egui::Ui,
+    salt: (&str, &String),
+    value: &mut Option<String>,
+    names: &[String],
+) {
+    let current = value
+        .clone()
+        .unwrap_or_else(|| tr("(steel default)").to_string());
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(current)
+        .width(118.0)
+        .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(value.is_none(), tr("(steel default)"))
+                .clicked()
+            {
+                *value = None;
+            }
+            if let Some(v) = value.clone()
+                && !names.iter().any(|n| n.eq_ignore_ascii_case(&v))
+            {
+                let _ = ui.selectable_label(true, format!("{v} {}", tr("(not in library)")));
+            }
+            for n in names {
+                if ui
+                    .selectable_label(
+                        value.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(n)),
+                        n,
+                    )
+                    .clicked()
+                {
+                    *value = Some(n.clone());
+                }
+            }
+        });
+}
+
+fn underlay_section(
+    ui: &mut egui::Ui,
+    d: &mut IoDraft,
+    refs: &mut [UnderlayRef],
+    status: &[String],
+    remove: &mut Option<usize>,
+    preview_clicked: &mut bool,
+) {
+    dxf_value_rows(ui, d, true);
+    ui.horizontal(|ui| {
+        if ui.button(tr("Preview")).clicked() {
+            *preview_clicked = true;
+        }
+        ui.label(theme::small(tr(
+            "Add underlay uses the file path above; the transform is edited per underlay below and saved in the project file.",
+        )));
+    });
+    dxf_preview_lines(ui, d);
+    if refs.is_empty() {
+        ui.label(theme::small(tr("No underlay in this project yet.")));
+        return;
+    }
+    ui.separator();
+    for (i, r) in refs.iter_mut().enumerate() {
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut r.visible, tr("Show"));
+            ui.label(theme::small(r.path.clone()));
+            if ui.small_button(tr("Remove")).clicked() {
+                *remove = Some(i);
+            }
+        });
+        if let Some(s) = status.get(i) {
+            ui.label(theme::small(s.clone()));
+        }
+        let lw = theme::form_label_width(ui);
+        theme::form_row(ui, lw, tr("Opacity"), |ui| {
+            ui.add(egui::Slider::new(&mut r.opacity, 0.0..=1.0).fixed_decimals(2));
+            if theme::reset_button(ui, r.opacity != UnderlayRef::DEFAULT_OPACITY) {
+                r.opacity = UnderlayRef::DEFAULT_OPACITY;
+            }
+        });
+        theme::form_row(ui, lw, tr("Offset (m)"), |ui| {
+            for v in &mut r.offset {
+                ui.add(egui::DragValue::new(v).speed(0.1));
+            }
+            if theme::reset_button(ui, r.offset != [0.0; 3]) {
+                r.offset = [0.0; 3];
+            }
+        });
+        theme::form_row(ui, lw, tr("Scale / rotation (°)"), |ui| {
+            ui.add(egui::DragValue::new(&mut r.scale).speed(0.01));
+            ui.add(egui::DragValue::new(&mut r.rotation_deg).speed(1.0));
+            if theme::reset_button(ui, r.scale != 1.0 || r.rotation_deg != 0.0) {
+                r.scale = 1.0;
+                r.rotation_deg = 0.0;
+            }
+            theme::status_badge_label(ui, DXF_DEFAULTS_STATUS);
+        });
+    }
+    ui.label(theme::small(tr(
+        "Snap to underlay endpoints / mid-points / intersections is toggled in Snap Settings (F9 master switch). A large drawing is drawn in full; frame rate on real hardware is unverified (partial).",
+    )));
 }
 
 fn run_action(app: &mut ViewportApp, d: &mut IoDraft) {
@@ -594,17 +1332,73 @@ fn run_action(app: &mut ViewportApp, d: &mut IoDraft) {
                 }
             };
             let parsed = if d.tool == IoTool::ImportMgt {
-                import_mgt(&text)
+                import_mgt(&text).map(|(m, r)| (m, r, None))
             } else {
-                import_dxf(&text, 1.0e-6)
+                let (materials, sections) = app
+                    .project
+                    .model
+                    .as_ref()
+                    .map(|m| (m.materials().to_vec(), m.sections().to_vec()))
+                    .unwrap_or_default();
+                import_dxf_with(&text, &d.dxf_options(), &materials, &sections)
+                    .map(|(m, r, p)| (m, r, Some(p)))
             };
             match parsed {
-                Ok((model, report)) => {
+                Ok((model, report, preview)) => {
+                    if let Some(p) = preview {
+                        d.dxf_preview = Some(p);
+                        d.dxf_preview_path = d.path.clone();
+                        app.persist_dxf_prefs(d);
+                    }
                     let summary = report.summary();
                     commit_import(app, d, model, &summary, &report.warnings);
                 }
                 Err(e) => d.error = Some(e),
             }
+        }
+        IoTool::DxfUnderlay => {
+            let text = match std::fs::read_to_string(&d.path) {
+                Ok(t) => t,
+                Err(e) => {
+                    d.error = Some(trf!("read failed: {e}", "读取失败：{e}"));
+                    return;
+                }
+            };
+            let preview = preview_dxf(&text, &d.dxf_options());
+            if preview.segments == 0 && preview.points == 0 {
+                d.error = Some(
+                    tr("No linework found in this DXF (text/dimensions/hatches are not drawn)")
+                        .into(),
+                );
+                d.dxf_preview = Some(preview);
+                d.dxf_preview_path = d.path.clone();
+                return;
+            }
+            // Tracing needs a model to draw into; an empty one loses
+            // nothing (created before the reference is stored, since
+            // New resets the project views).
+            if app.project.model.is_none() {
+                app.do_new();
+            }
+            let reference =
+                UnderlayRef::new(d.path.clone(), preview.unit_scale, d.dxf_arc_segments);
+            app.snapview.named.underlays.push(reference);
+            app.persist_dxf_prefs(d);
+            app.sync_underlays();
+            d.dxf_preview = Some(preview);
+            d.dxf_preview_path = d.path.clone();
+            d.error = None;
+            d.message = Some(trf!(
+                "Underlay added: {} ({} segments)",
+                "已添加底图：{}（{} 条线段）",
+                d.path,
+                app.io.underlays.last().map_or(0, |u| u.segments.len())
+            ));
+            app.messages.push(AppMessage::info(trf!(
+                "DXF underlay added: {} — modeling mode (M) snaps to it",
+                "已添加 DXF 底图：{} — 建模模式（M）可捕捉底图",
+                d.path
+            )));
         }
         IoTool::ResultsCsv | IoTool::ExcelReport => {
             let mut tables = match analysis_tables(app, d) {
@@ -670,13 +1464,288 @@ fn run_action(app: &mut ViewportApp, d: &mut IoDraft) {
     }
 }
 
-/// `NX_IO_DEMO=import|export|results|design|shell` (debug builds only)
-/// stages a screenshot on the portal frame.
+/// Sample plan drawing (mm, $INSUNITS 4) for the M4a demos: beam
+/// rectangle, column block inserts, a circle, axis lines, text and a
+/// dimension (both reported as skipped).
+#[cfg(debug_assertions)]
+const DEMO_PLAN_DXF: &str = "\
+  0
+SECTION
+  2
+HEADER
+  9
+$INSUNITS
+ 70
+4
+  0
+ENDSEC
+\
+  0
+SECTION
+  2
+BLOCKS
+\
+  0
+BLOCK
+  8
+0
+  2
+COLUMN
+ 10
+0.0
+ 20
+0.0
+ 30
+0.0
+\
+  0
+LWPOLYLINE
+  8
+0
+ 90
+4
+ 70
+1
+ 10
+-250.0
+ 20
+-250.0
+ 10
+250.0
+ 20
+-250.0
+ 10
+250.0
+ 20
+250.0
+ 10
+-250.0
+ 20
+250.0
+\
+  0
+ENDBLK
+  8
+0
+  0
+ENDSEC
+\
+  0
+SECTION
+  2
+ENTITIES
+\
+  0
+LWPOLYLINE
+  8
+BEAM
+ 90
+4
+ 70
+1
+ 10
+0.0
+ 20
+0.0
+ 10
+8000.0
+ 20
+0.0
+ 10
+8000.0
+ 20
+6000.0
+ 10
+0.0
+ 20
+6000.0
+\
+  0
+LINE
+  8
+BEAM
+ 10
+4000.0
+ 20
+0.0
+ 30
+0.0
+ 11
+4000.0
+ 21
+6000.0
+ 31
+0.0
+\
+  0
+INSERT
+  8
+COLUMN
+  2
+COLUMN
+ 10
+0.0
+ 20
+0.0
+ 30
+0.0
+\
+  0
+INSERT
+  8
+COLUMN
+  2
+COLUMN
+ 10
+8000.0
+ 20
+0.0
+ 30
+0.0
+\
+  0
+INSERT
+  8
+COLUMN
+  2
+COLUMN
+ 10
+8000.0
+ 20
+6000.0
+ 30
+0.0
+\
+  0
+INSERT
+  8
+COLUMN
+  2
+COLUMN
+ 10
+0.0
+ 20
+6000.0
+ 30
+0.0
+\
+  0
+CIRCLE
+  8
+BEAM
+ 10
+4000.0
+ 20
+3000.0
+ 30
+0.0
+ 40
+1000.0
+\
+  0
+LINE
+  8
+AXIS
+ 10
+-1000.0
+ 20
+3000.0
+ 30
+0.0
+ 11
+9000.0
+ 21
+3000.0
+ 31
+0.0
+\
+  0
+TEXT
+  8
+NOTE
+ 10
+1000.0
+ 20
+6500.0
+  1
+PLAN
+\
+  0
+DIMENSION
+  8
+DIM
+ 10
+0.0
+ 20
+-800.0
+\
+  0
+ENDSEC
+  0
+EOF
+";
+
+/// `NX_IO_DEMO=import|export|results|design|shell|dxfimport|underlay`
+/// (debug builds only) stages a screenshot on the portal frame; the
+/// M4a scenarios stage the DXF import preview / underlay tracing.
 #[cfg(debug_assertions)]
 pub(crate) fn apply_demo(app: &mut ViewportApp) {
     let Ok(scenario) = std::env::var("NX_IO_DEMO") else {
         return;
     };
+    if scenario == "dxfimport" || scenario == "underlay" {
+        let path = std::env::temp_dir().join("apus-demo-plan.dxf");
+        let _ = std::fs::write(&path, DEMO_PLAN_DXF);
+        if scenario == "dxfimport" {
+            app.load_preset(crate::model::PresetModel::Portal);
+            app.open_io_tool(IoTool::ImportDxf);
+            if let Some(d) = app.io.draft.as_mut() {
+                d.path = path.display().to_string();
+                d.confirm = true;
+            }
+            if let Some(mut d) = app.io.draft.take() {
+                compute_dxf_preview(app, &mut d);
+                // Stage the mapping the way a user would set it.
+                for m in &mut d.dxf_mappings {
+                    match m.layer.as_str() {
+                        "COLUMN" => m.kind = LayerKind::Column,
+                        "AXIS" => m.kind = LayerKind::Ignore,
+                        _ => {}
+                    }
+                }
+                compute_dxf_preview(app, &mut d);
+                app.io.draft = Some(d);
+            }
+        } else {
+            app.do_new();
+            app.snapview.named.underlays.push(UnderlayRef::new(
+                path.display().to_string(),
+                0.001,
+                36,
+            ));
+            app.sync_underlays();
+            app.open_io_tool(IoTool::DxfUnderlay);
+            if let Some(mut d) = app.io.draft.take() {
+                d.path = path.display().to_string();
+                compute_dxf_preview(app, &mut d);
+                app.io.draft = Some(d);
+            }
+            app.camera.frame([-2.0, -1.0, 0.0], [8.0, 6.0, 0.0]);
+            // Tracing: beam chain started at the plan corner, cursor
+            // snapped to the opposite underlay endpoint.
+            app.start_draw(super::super::draw::DrawTool::Beam);
+            app.draw_place(structural_model::snap::SnapResult {
+                point: [0.0, 0.0, 0.0],
+                kind: structural_model::snap::SnapKind::Underlay(UnderlaySnap::Endpoint),
+            });
+            app.draw.demo_hover = Some(structural_model::snap::SnapResult {
+                point: [8.0, 0.0, 0.0],
+                kind: structural_model::snap::SnapKind::Underlay(UnderlaySnap::Endpoint),
+            });
+        }
+        app.io.pin_right = true;
+        return;
+    }
     app.load_preset(crate::model::PresetModel::Portal);
     let tool = match scenario.as_str() {
         "import" => IoTool::ImportMgt,
@@ -695,6 +1764,50 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn underlay_add_missing_and_not_in_undo() {
+        let mut app = ViewportApp::new(
+            viewport_poc::persistence::AppSettings::default(),
+            std::env::temp_dir().join("viewport-poc-unused-settings.json"),
+            None,
+        );
+        let path = std::env::temp_dir().join("apus-test-underlay.dxf");
+        std::fs::write(
+            &path,
+            "  0\nSECTION\n  2\nENTITIES\n  0\nLINE\n  8\nW\n 10\n0.0\n 20\n0.0\n 30\n0.0\n 11\n4000.0\n 21\n0.0\n 31\n0.0\n  0\nENDSEC\n  0\nEOF\n",
+        )
+        .unwrap();
+        app.open_io_tool(IoTool::DxfUnderlay);
+        let mut d = app.io.draft.take().unwrap();
+        d.path = path.display().to_string();
+        run_action(&mut app, &mut d);
+        assert!(d.error.is_none(), "{:?}", d.error);
+        assert_eq!(app.snapview.named.underlays.len(), 1);
+        assert_eq!(app.io.underlays.len(), 1);
+        assert_eq!(app.io.underlays[0].status, UnderlayStatus::Ok);
+        assert_eq!(app.io.underlays[0].segments.len(), 1);
+        // mm assumed (no $INSUNITS): 4000 mm → 4 m.
+        assert!((app.io.underlays[0].segments[0].1[0] - 4.0).abs() < 1e-12);
+        // Not in the model, not in the undo stack.
+        assert_eq!(app.project.model.as_ref().unwrap().n_members(), 0);
+        assert!(!app.history.can_undo());
+        // Missing file: invalid entry, no error, no segments.
+        app.snapview.named.underlays.push(UnderlayRef::new(
+            "/nonexistent/apus-missing-plan.dxf".into(),
+            0.001,
+            36,
+        ));
+        app.sync_underlays();
+        assert_eq!(app.io.underlays.len(), 2);
+        assert_eq!(app.io.underlays[1].status, UnderlayStatus::Missing);
+        assert!(app.io.underlays[1].segments.is_empty());
+        // Snap candidates come from the loaded underlay only.
+        let cands = app.underlay_snap_candidates([0.0, 0.0], [800.0, 600.0], 1.0e9);
+        assert!(!cands.is_empty());
+        assert!(cands.iter().all(|c| c.world[0] <= 4.0 + 1e-9));
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn tool_labels_and_files() {

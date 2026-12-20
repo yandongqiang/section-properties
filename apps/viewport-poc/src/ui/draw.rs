@@ -831,6 +831,19 @@ pub fn viewport_overlay(
                 stroke,
             );
         }
+        SnapKind::Underlay(_) => {
+            // Diamond: underlay endpoint / mid-point / intersection.
+            let s = 8.0;
+            painter.add(egui::Shape::closed_line(
+                vec![
+                    cursor + egui::vec2(0.0, -s),
+                    cursor + egui::vec2(s, 0.0),
+                    cursor + egui::vec2(0.0, s),
+                    cursor + egui::vec2(-s, 0.0),
+                ],
+                stroke,
+            ));
+        }
         SnapKind::Free => {
             painter.circle_stroke(cursor, 4.0, egui::Stroke::new(1.5_f32, pal.help));
         }

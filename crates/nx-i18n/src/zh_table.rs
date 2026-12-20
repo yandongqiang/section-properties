@@ -11673,4 +11673,86 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "buckling analysis needs reference-load terms (terms)",
         "屈曲分析需要参考荷载 terms",
     ),
+    (
+        "file missing — underlay invalid (not drawn)",
+        "文件缺失 — 底图失效（不绘制）",
+    ),
+    ("Add underlay", "添加底图"),
+    ("Units", "单位"),
+    ("Assumed units", "假定单位"),
+    ("mm (default)", "毫米（默认）"),
+    (
+        "used only when the file has no $INSUNITS",
+        "仅当文件无 $INSUNITS 时使用",
+    ),
+    ("Merge tolerance (mm)", "合并容差（mm）"),
+    ("Arc segments (full circle)", "弧离散段数（整圆）"),
+    ("Intersection snap cap", "交点捕捉上限"),
+    (
+        "Path changed — preview again before importing.",
+        "路径已更改 — 导入前请重新预览。",
+    ),
+    ("Layer", "图层"),
+    ("Segments", "线段数"),
+    ("(steel default)", "（钢默认）"),
+    ("(not in library)", "（不在库中）"),
+    ("No underlay in this project yet.", "本项目尚无底图。"),
+    ("Opacity", "不透明度"),
+    ("Offset (m)", "偏移（m）"),
+    ("Scale / rotation (°)", "缩放 / 旋转（°）"),
+    (
+        "No linework found in this DXF (text/dimensions/hatches are not drawn)",
+        "该 DXF 中无可绘制线条（文字/标注/填充不绘制）",
+    ),
+    ("DXF underlay snap", "DXF 底图捕捉"),
+    ("Ignore", "忽略"),
+    ("Underlay endpoint", "底图端点"),
+    ("Underlay mid-point", "底图中点"),
+    ("Underlay intersection", "底图交点"),
+    ("DXF Underlay (Tracing)", "DXF 底图（描图）"),
+    ("DXF Underlay", "DXF 底图"),
+    (
+        "DXF drawing import: LINE / LWPOLYLINE / POLYLINE (bulge arcs) / ARC / CIRCLE / INSERT blocks (one level) become members per the layer mapping below; $INSUNITS is converted to metres. Text, dimensions, hatches, splines and nested blocks are counted in the preview, never silently skipped. Supports and loads are not in a drawing. DWG is not read — save as DXF in CAD first.",
+        "DXF 图纸导入：LINE / LWPOLYLINE / POLYLINE（bulge 弧段）/ ARC / CIRCLE / INSERT 块（展开一层）按下方图层映射生成杆件；$INSUNITS 自动换算为米。文字、标注、填充、样条与嵌套块在预览中计数明示，绝不静默跳过。支承与荷载不在图纸中。DWG 不读取 — 请先在 CAD 中另存为 DXF。",
+    ),
+    (
+        "DXF underlay (tracing): the drawing linework is shown as a read-only reference layer — not part of the model, not in the undo stack. Direct modeling (M) snaps to its endpoints, mid-points and intersections. The project file stores only the path and transform; a missing file is shown invalid. Text/dimensions/hatches are not drawn. DWG is not read — save as DXF in CAD first.",
+        "DXF 底图（描图）：图纸线条作为只读参考层显示 — 不进模型、不进撤销栈。直接建模（M）可捕捉其端点、中点与交点。项目文件仅存路径与变换；文件缺失时明示失效。文字/标注/填充不绘制。DWG 不读取 — 请先在 CAD 中另存为 DXF。",
+    ),
+    (
+        "Preview first to see entity/layer counts, the skipped list and the layer mapping table.",
+        "先预览查看实体/图层计数、跳过清单与图层映射表。",
+    ),
+    (
+        "Tolerance, arc segments and the layer mapping are saved to the local settings on import and reused across projects.",
+        "容差、弧段数与图层映射在导入时存入本机设置，跨项目复用。",
+    ),
+    (
+        "Layer mapping — section/material names resolve against the open model's library; unresolved names keep the steel default and are reported.",
+        "图层映射 — 截面/材料按名称在当前模型库中解析；解析不到的名称保留钢默认并在报告中明示。",
+    ),
+    (
+        "Add underlay uses the file path above; the transform is edited per underlay below and saved in the project file.",
+        "添加底图使用上方文件路径；变换在下方逐个底图编辑并存入项目文件。",
+    ),
+    (
+        "Snap to underlay endpoints / mid-points / intersections is toggled in Snap Settings (F9 master switch). A large drawing is drawn in full; frame rate on real hardware is unverified (partial).",
+        "底图端点/中点/交点捕捉在捕捉设置中开关（F9 总开关）。大图纸整图绘制；真机帧率未验证（partial）。",
+    ),
+    (
+        "MGT/MCT text command subset (units/nodes/materials/VALUE sections/elements/constraints/loads/combinations) and DXF drawing import (LINE/LWPOLYLINE/POLYLINE bulge/ARC/CIRCLE/INSERT one level, $INSUNITS conversion, preview report with explicit skipped list, layer mapping to beam/column/truss/ignore with section/material names, GUI-editable merge tolerance and arc segments); replace or merge with confirmation, one undo step. Partial: MGT dialect not yet calibrated against a real Civil NX export, DXF import not yet calibrated against a real PKPM/YJK/AutoCAD sample, nested blocks and OCS-extruded entities skipped and reported, DWG not read (save as DXF); MXT and other Civil import formats not supported",
+        "MGT/MCT 文本命令子集（单位/节点/材料/VALUE 截面/单元/约束/荷载/组合）与 DXF 图纸导入（LINE/LWPOLYLINE/POLYLINE bulge/ARC/CIRCLE/INSERT 一层、$INSUNITS 换算、预览报告明示跳过清单、图层映射梁/柱/桁架/忽略+截面材料名称、合并容差与弧段数 GUI 可编辑）；替换或合并需确认、一步撤销。Partial：MGT 方言未用真实 Civil NX 导出校准，DXF 导入未用真实 PKPM/YJK/AutoCAD 样本校准，嵌套块与 OCS 拉伸实体跳过并报告，DWG 不读取（另存 DXF）；MXT 等其他 Civil 导入格式不支持",
+    ),
+    (
+        "extra (not a Civil NX command): DXF drawing as a read-only tracing layer (path + offset/scale/rotation/opacity in the project file, not in the model or undo stack, missing file shown invalid); direct modeling snaps to underlay endpoints/mid-points/intersections; partial: linework only (no text/dimensions/hatches), large-drawing frame rate unverified on real hardware",
+        "扩展（非 Civil NX 命令）：DXF 图纸作只读描图底图（路径+偏移/缩放/旋转/不透明度存项目文件，不进模型与撤销栈，文件缺失明示失效）；直接建模捕捉底图端点/中点/交点；partial：仅线条（无文字/标注/填充），大图纸真机帧率未验证",
+    ),
+    (
+        "Priority: node / end-point > DXF underlay end-point/intersection > mid-point > underlay mid-point > axis / grid > free point. The point grid lies on the x-y plane of the active coordinate system (origin at the UCS origin); the default 1 m spacing matches the ground grid. Direct modeling (M) draws on its own XY / XZ / YZ work plane with the same snap toggles and capture radius.",
+        "优先级：节点/端点 > DXF 底图端点/交点 > 中点 > 底图中点 > 轴线/网格 > 自由点。点网格位于当前坐标系 x-y 平面（原点在 UCS 原点）；默认 1 m 间距与地面网格一致。直接建模（M）在其 XY / XZ / YZ 工作平面上绘制，共用同一套捕捉开关与捕获半径。",
+    ),
+    (
+        "Layer mapping changed — preview again to update the counts.",
+        "图层映射已更改 — 重新预览以更新计数。",
+    ),
 ];

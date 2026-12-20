@@ -392,6 +392,7 @@ impl ViewportApp {
                 axis: false,
                 midpoint: false,
                 grid: false,
+                underlay: false,
                 ..prefs
             };
         }
@@ -474,7 +475,12 @@ impl ViewportApp {
             let (o, d) = self.camera.screen_ray(cursor[0], cursor[1], w, h);
             snap::ray_work_plane(o, d, &ucs)
         };
-        let resolved = snap::resolve(cursor, &nodes, &mids, plane_hit, &ucs, &prefs);
+        let underlay = if prefs.enabled && prefs.underlay && !nodes_only {
+            self.underlay_snap_candidates(cursor, screen, prefs.aperture_px)
+        } else {
+            Vec::new()
+        };
+        let resolved = snap::resolve_ext(cursor, &nodes, &mids, &underlay, plane_hit, &ucs, &prefs);
         // Round 3: defined grid lines snap free/grid points in plan.
         if prefs.enabled
             && prefs.grid
@@ -564,6 +570,9 @@ pub fn describe(app: &ViewportApp, r: &SnapResult) -> String {
         SnapKind::Grid => trf!("Grid {xyz}", "网格 {xyz}"),
         SnapKind::Axis => trf!("Axis {xyz}", "轴线 {xyz}"),
         SnapKind::Free => trf!("Free {xyz}", "自由点 {xyz}"),
+        SnapKind::Underlay(k) => {
+            trf!("{} {xyz}", "{} {xyz}", tr(k.label()))
+        }
     }
 }
 
@@ -750,6 +759,18 @@ pub fn viewport_overlay(
             painter.line_segment([p + egui::vec2(-s, -s), p + egui::vec2(s, s)], stroke);
             painter.line_segment([p + egui::vec2(-s, s), p + egui::vec2(s, -s)], stroke);
         }
+        SnapKind::Underlay(_) => {
+            let s = 8.0;
+            painter.add(egui::Shape::closed_line(
+                vec![
+                    p + egui::vec2(0.0, -s),
+                    p + egui::vec2(s, 0.0),
+                    p + egui::vec2(0.0, s),
+                    p + egui::vec2(-s, 0.0),
+                ],
+                stroke,
+            ));
+        }
         SnapKind::Free => {
             painter.circle_stroke(p, 4.0, egui::Stroke::new(1.5_f32, pal.help));
         }
@@ -900,6 +921,14 @@ fn snap_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                     p.grid = def.grid;
                 }
                 ui.end_row();
+                ui.add_enabled_ui(p.enabled, |ui| {
+                    ui.checkbox(&mut p.underlay, tr("DXF underlay snap"))
+                });
+                ui.label("");
+                if theme::reset_button(ui, p.underlay != def.underlay) {
+                    p.underlay = def.underlay;
+                }
+                ui.end_row();
                 ui.label(tr("Grid spacing dx"));
                 ui.add(unit_drag(&mut p.grid_dx, units, Quantity::Length).range(1e-6..=1e6).speed(0.01 * units.factor(Quantity::Length)));
                 if theme::reset_button(ui, p.grid_dx != def.grid_dx) {
@@ -921,7 +950,7 @@ fn snap_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
             });
             ui.add_space(4.0);
             ui.add(egui::Label::new(theme::small(tr(
-                "Priority: node / end-point > mid-point > axis / grid > free point. The point grid lies on the x-y plane of the active coordinate system (origin at the UCS origin); the default 1 m spacing matches the ground grid. Direct modeling (M) draws on its own XY / XZ / YZ work plane with the same snap toggles and capture radius.",
+                "Priority: node / end-point > DXF underlay end-point/intersection > mid-point > underlay mid-point > axis / grid > free point. The point grid lies on the x-y plane of the active coordinate system (origin at the UCS origin); the default 1 m spacing matches the ground grid. Direct modeling (M) draws on its own XY / XZ / YZ work plane with the same snap toggles and capture radius.",
             )).color(ui.visuals().weak_text_color())).wrap());
             ui.add(egui::Label::new(theme::small(trf!(
                 "Civil NX snap types (node / element / point grid, status-bar toggles): verified-secondary. Default states and spacing: {}.",

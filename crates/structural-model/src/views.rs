@@ -116,6 +116,11 @@ pub struct ProjectViews {
     /// older files load with defaults).
     #[serde(skip_serializing_if = "crate::free_mesh::FreeMeshSettings::is_default")]
     pub free_mesh: crate::free_mesh::FreeMeshSettings,
+    /// DXF underlay references (MODELING M4a): path + transform only,
+    /// read-only tracing layer, not part of the model / undo stack.
+    /// Additive: older files load with none, empty is not written.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub underlays: Vec<crate::dxf_model::UnderlayRef>,
 }
 
 impl ProjectViews {
@@ -127,6 +132,7 @@ impl ProjectViews {
             && self.capture.is_default()
             && self.mesh_quality.is_default()
             && self.free_mesh.is_default()
+            && self.underlays.is_empty()
     }
 
     /// Legend of a result mode (default when never edited).
@@ -230,6 +236,12 @@ impl ProjectViews {
             .collect();
         self.capture = self.capture.sanitized();
         self.mesh_quality = self.mesh_quality.sanitized();
+        self.underlays = self
+            .underlays
+            .into_iter()
+            .filter(|u| !u.path.trim().is_empty())
+            .map(|u| u.sanitized())
+            .collect();
         self
     }
 }

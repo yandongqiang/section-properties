@@ -19,6 +19,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::dxf_model::UnderlaySnap;
 use crate::ucs::Ucs;
 
 pub type Vec2 = [f64; 2];
@@ -49,6 +50,10 @@ pub struct SnapPrefs {
     pub grid_dy: f64,
     /// Capture radius for node / mid-point snap (screen points).
     pub aperture_px: f64,
+    /// DXF underlay snap (M4a): endpoints / mid-points / intersections
+    /// of the reference linework.  Additive settings field — absent in
+    /// older files → on (the struct-level serde default).
+    pub underlay: bool,
 }
 
 impl SnapPrefs {
@@ -81,7 +86,13 @@ impl SnapPrefs {
 
     /// Any individual snap switched on (and the master switch on)?
     pub fn any_active(&self) -> bool {
-        self.enabled && (self.node || self.endpoint || self.axis || self.midpoint || self.grid)
+        self.enabled
+            && (self.node
+                || self.endpoint
+                || self.axis
+                || self.midpoint
+                || self.grid
+                || self.underlay)
     }
 }
 
@@ -97,6 +108,7 @@ impl Default for SnapPrefs {
             grid_dx: Self::DEFAULT_GRID,
             grid_dy: Self::DEFAULT_GRID,
             aperture_px: Self::DEFAULT_APERTURE,
+            underlay: true,
         }
     }
 }
@@ -114,6 +126,8 @@ pub enum SnapKind {
     Axis,
     /// The free cursor point on the work plane (no snap applied).
     Free,
+    /// A DXF underlay point (M4a tracing).
+    Underlay(UnderlaySnap),
 }
 
 impl SnapKind {
@@ -124,6 +138,7 @@ impl SnapKind {
             SnapKind::Grid => "Grid",
             SnapKind::Axis => "Axis",
             SnapKind::Free => "Free",
+            SnapKind::Underlay(k) => k.label(),
         }
     }
 }
@@ -141,6 +156,14 @@ pub struct Candidate {
     pub id: u32,
     pub screen: Vec2,
     pub world: Vec3,
+}
+
+/// An underlay snap candidate projected to the screen (M4a).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UnderlayCandidate {
+    pub screen: Vec2,
+    pub world: Vec3,
+    pub kind: UnderlaySnap,
 }
 
 /// Round the work-plane point `p` (global) to the nearest point-grid
@@ -193,6 +216,25 @@ fn nearest(cursor: Vec2, cands: &[Candidate], radius: f64) -> Option<Candidate> 
     best.map(|(_, c)| c)
 }
 
+fn nearest_underlay(
+    cursor: Vec2,
+    cands: &[UnderlayCandidate],
+    radius: f64,
+    midpoints_only: bool,
+) -> Option<UnderlayCandidate> {
+    let mut best: Option<(f64, UnderlayCandidate)> = None;
+    for c in cands {
+        if (c.kind == UnderlaySnap::Midpoint) != midpoints_only {
+            continue;
+        }
+        let d = (c.screen[0] - cursor[0]).hypot(c.screen[1] - cursor[1]);
+        if d <= radius && best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, *c));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
 /// Resolve the point under the cursor.
 ///
 /// Priority (when the master switch is on): a **node** within the capture
@@ -208,6 +250,22 @@ pub fn resolve(
     ucs: &Ucs,
     prefs: &SnapPrefs,
 ) -> Option<SnapResult> {
+    resolve_ext(cursor, nodes, midpoints, &[], plane_hit, ucs, prefs)
+}
+
+/// [`resolve`] plus DXF underlay candidates (M4a).  Priority: node,
+/// then underlay endpoint/intersection, then element mid-point, then
+/// underlay mid-point, then grid/axis/free — tracing a drawing beats
+/// the grid, but an existing node always wins so chains connect.
+pub fn resolve_ext(
+    cursor: Vec2,
+    nodes: &[Candidate],
+    midpoints: &[Candidate],
+    underlay: &[UnderlayCandidate],
+    plane_hit: Option<Vec3>,
+    ucs: &Ucs,
+    prefs: &SnapPrefs,
+) -> Option<SnapResult> {
     if prefs.enabled {
         if (prefs.node || prefs.endpoint)
             && let Some(c) = nearest(cursor, nodes, prefs.aperture_px)
@@ -217,12 +275,28 @@ pub fn resolve(
                 kind: SnapKind::Node(c.id),
             });
         }
+        if prefs.underlay
+            && let Some(c) = nearest_underlay(cursor, underlay, prefs.aperture_px, false)
+        {
+            return Some(SnapResult {
+                point: c.world,
+                kind: SnapKind::Underlay(c.kind),
+            });
+        }
         if prefs.midpoint
             && let Some(c) = nearest(cursor, midpoints, prefs.aperture_px)
         {
             return Some(SnapResult {
                 point: c.world,
                 kind: SnapKind::Midpoint(c.id),
+            });
+        }
+        if prefs.underlay
+            && let Some(c) = nearest_underlay(cursor, underlay, prefs.aperture_px, true)
+        {
+            return Some(SnapResult {
+                point: c.world,
+                kind: SnapKind::Underlay(c.kind),
             });
         }
         if let Some(p) = plane_hit {
@@ -420,6 +494,81 @@ mod tests {
         // Old settings JSON without the new fields defaults them on.
         let p: SnapPrefs = serde_json::from_str(r#"{"node":false}"#).unwrap();
         assert!(!p.node && p.endpoint && p.axis);
+    }
+
+    #[test]
+    fn underlay_priority_node_then_endpoint_then_midpoint() {
+        let ucs = Ucs::default();
+        let prefs = SnapPrefs::default();
+        let uc = |x: f64, kind: UnderlaySnap| UnderlayCandidate {
+            screen: [x, 0.0],
+            world: [x, 0.0, 0.0],
+            kind,
+        };
+        // Node beats a closer underlay endpoint.
+        let r = resolve_ext(
+            [0.0, 0.0],
+            &[c(7, [5.0, 0.0], [5.0, 0.0, 0.0])],
+            &[],
+            &[uc(1.0, UnderlaySnap::Endpoint)],
+            Some([0.0, 0.0, 0.0]),
+            &ucs,
+            &prefs,
+        )
+        .unwrap();
+        assert_eq!(r.kind, SnapKind::Node(7));
+        // Underlay endpoint beats element mid-point and grid.
+        let r = resolve_ext(
+            [0.0, 0.0],
+            &[],
+            &[c(3, [2.0, 0.0], [2.0, 0.0, 0.0])],
+            &[uc(4.0, UnderlaySnap::Intersection)],
+            Some([0.0, 0.0, 0.0]),
+            &ucs,
+            &prefs,
+        )
+        .unwrap();
+        assert_eq!(r.kind, SnapKind::Underlay(UnderlaySnap::Intersection));
+        // Element mid-point beats underlay mid-point; underlay
+        // mid-point beats grid.  Toggle off → grid.
+        let r = resolve_ext(
+            [0.0, 0.0],
+            &[],
+            &[c(3, [6.0, 0.0], [6.0, 0.0, 0.0])],
+            &[uc(1.0, UnderlaySnap::Midpoint)],
+            Some([0.0, 0.0, 0.0]),
+            &ucs,
+            &prefs,
+        )
+        .unwrap();
+        assert_eq!(r.kind, SnapKind::Midpoint(3));
+        let r = resolve_ext(
+            [0.0, 0.0],
+            &[],
+            &[],
+            &[uc(1.0, UnderlaySnap::Midpoint)],
+            Some([0.0, 0.0, 0.0]),
+            &ucs,
+            &prefs,
+        )
+        .unwrap();
+        assert_eq!(r.kind, SnapKind::Underlay(UnderlaySnap::Midpoint));
+        let off = SnapPrefs {
+            underlay: false,
+            ..prefs
+        };
+        let r = resolve_ext(
+            [0.0, 0.0],
+            &[],
+            &[],
+            &[uc(1.0, UnderlaySnap::Endpoint)],
+            Some([0.2, 0.0, 0.0]),
+            &ucs,
+            &off,
+        )
+        .unwrap();
+        // Falls through to grid/axis (the point lies on the axis).
+        assert_eq!(r.kind, SnapKind::Axis);
     }
 
     #[test]
