@@ -12,7 +12,7 @@ publish = false
 
 [dependencies]
 nx-i18n = { path = "../nx-i18n" }
-section-properties = { path = "../section-properties", version = "0.5" }
+section-properties = { path = "../section-properties", version = "0.6" }
 structural-analysis = { path = "../structural-analysis" }
 design-codes = { path = "../design-codes" }
 serde = { version = "1", features = ["derive"] }
