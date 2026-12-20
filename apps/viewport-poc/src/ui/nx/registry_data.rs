@@ -25,10 +25,12 @@ pub const FILE_MENU: NxTab = tab(
                     done("Save", C::Save),
                     done("Save As", C::SaveAs),
                     todo("Save Current Stage As", 7),
-                    part("Import", C::Io(Io::ImportMgt), 9, "MGT/MCT text command subset (units/nodes/materials/VALUE sections/elements/constraints/loads/combinations) and wireframe DXF; replace or merge with confirmation, one undo step. Partial: MGT dialect not yet calibrated against a real Civil NX export; MXT and other Civil import formats not supported").sub(&[
+                    part("Import", C::Io(Io::ImportMgt), 9, "MGT/MCT text command subset (units/nodes/materials/VALUE sections/elements/constraints/loads/combinations) and DXF drawing import (LINE/LWPOLYLINE/POLYLINE bulge/ARC/CIRCLE/INSERT one level, $INSUNITS conversion, preview report with explicit skipped list, layer mapping to beam/column/truss/ignore with section/material names, GUI-editable merge tolerance and arc segments); replace or merge with confirmation, one undo step. Partial: MGT dialect not yet calibrated against a real Civil NX export, DXF import not yet calibrated against a real PKPM/YJK/AutoCAD sample, nested blocks and OCS-extruded entities skipped and reported, DWG not read (save as DXF); MXT and other Civil import formats not supported").sub(&[
                         "MGT/MCT File",
                         "AutoCAD DXF File",
+                        "DXF Underlay (Tracing)",
                     ]),
+                    part("DXF Underlay", C::Io(Io::DxfUnderlay), 9, "extra (not a Civil NX command): DXF drawing as a read-only tracing layer (path + offset/scale/rotation/opacity in the project file, not in the model or undo stack, missing file shown invalid); direct modeling snaps to underlay endpoints/mid-points/intersections; partial: linework only (no text/dimensions/hatches), large-drawing frame rate unverified on real hardware"),
                     part("Export", C::Io(Io::ExportMgt), 9, "Gen MGT (subset, partial dialect), whole-model wireframe DXF with optional deformed layer, IFC4 STEP (rectangular profiles, no property sets, no external validator). MXT and Frame Section for Solid/Plate not supported").sub(&[
                         "Gen MGT File",
                         "MXT File (for FEA/GTS)",
@@ -1404,6 +1406,7 @@ pub const TABS: &[NxTab] = &[
 pub const SUB_COMMANDS: &[(&str, &str, Command)] = &[
     ("Import", "MGT/MCT File", C::Io(Io::ImportMgt)),
     ("Import", "AutoCAD DXF File", C::Io(Io::ImportDxf)),
+    ("Import", "DXF Underlay (Tracing)", C::Io(Io::DxfUnderlay)),
     ("Export", "Gen MGT File", C::Io(Io::ExportMgt)),
     ("Export", "AutoCAD DXF File", C::Io(Io::ExportDxf)),
     ("Export", "IFC File", C::Io(Io::ExportIfc)),

@@ -362,6 +362,15 @@ pub struct AppSettings {
     /// until then.  Hand-edited values snap to the nearest step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_scale: Option<f32>,
+    /// DXF import preferences (MODELING M4a): merge tolerance, arc
+    /// discretisation and the layer mapping table (cross-project
+    /// reuse, deliberately not in the project file).  Additive:
+    /// absent → defaults; written only when they differ.
+    #[serde(
+        default,
+        skip_serializing_if = "structural_model::dxf_model::DxfPrefs::is_default"
+    )]
+    pub dxf: structural_model::dxf_model::DxfPrefs,
 }
 
 impl AppSettings {
@@ -375,6 +384,7 @@ impl AppSettings {
         self.param = self.param.sanitized();
         self.ai = self.ai.sanitized();
         self.nav = self.nav.sanitized();
+        self.dxf = self.dxf.sanitized();
         self
     }
 
@@ -416,6 +426,7 @@ impl Default for AppSettings {
             ai: Default::default(),
             nav: Default::default(),
             font_scale: None,
+            dxf: Default::default(),
         }
     }
 }
@@ -734,11 +745,44 @@ mod tests {
             ai: Default::default(),
             nav: Default::default(),
             font_scale: Some(1.25),
+            dxf: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
         assert!(warning.is_none());
         assert_eq!(loaded, settings);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn dxf_prefs_settings_round_trip_and_additive() {
+        use structural_model::dxf_model::{DxfPrefs, LayerKind, LayerMapping};
+        let path = std::env::temp_dir().join("test_settings_dxf.json");
+        let _ = std::fs::remove_file(&path);
+        // Defaults are not written (older files stay byte-identical).
+        save_settings(&path, &AppSettings::default()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("\"dxf\""), "{text}");
+        let mut settings = AppSettings::default();
+        settings.dxf = DxfPrefs {
+            tol_mm: 2.0,
+            arc_segments: 48,
+            mappings: vec![LayerMapping {
+                layer: "BEAM".into(),
+                kind: LayerKind::Beam,
+                section: Some("H300".into()),
+                material: Some("Q355".into()),
+            }],
+            intersection_cap: 5000,
+        };
+        save_settings(&path, &settings).unwrap();
+        let (loaded, warning) = load_settings_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded.dxf, settings.dxf);
+        // A settings file written before M4a loads with defaults.
+        std::fs::write(&path, "{\"dark_mode\": true}").unwrap();
+        let (loaded, _) = load_settings_or_default(&path);
+        assert_eq!(loaded.dxf, DxfPrefs::default());
         let _ = std::fs::remove_file(&path);
     }
 
@@ -807,6 +851,7 @@ mod tests {
             ai: Default::default(),
             nav: Default::default(),
             font_scale: None,
+            dxf: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -968,6 +1013,7 @@ mod tests {
                 ai: Default::default(),
                 nav: Default::default(),
                 font_scale: None,
+                dxf: Default::default(),
             },
         )
         .unwrap();
@@ -1137,6 +1183,7 @@ mod tests {
                 ai: Default::default(),
                 nav: Default::default(),
                 font_scale: None,
+                dxf: Default::default(),
             },
         )
         .unwrap();

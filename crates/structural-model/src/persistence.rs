@@ -2051,6 +2051,43 @@ mod tests {
     }
 
     #[test]
+    fn dxf_underlay_ref_in_project_round_trip() {
+        use crate::dxf_model::UnderlayRef;
+        use crate::views::ProjectViews;
+        let model = sample_model();
+        let plain = serialize_project(&model).unwrap();
+        assert!(!plain.contains("underlays"));
+        // Older file (no underlays key) loads with none.
+        assert!(
+            deserialize_loaded_project(&plain)
+                .unwrap()
+                .views
+                .underlays
+                .is_empty()
+        );
+        let mut views = ProjectViews::default();
+        views.underlays.push(UnderlayRef {
+            offset: [1.0, 2.0, 3.0],
+            scale: 0.5,
+            rotation_deg: 30.0,
+            opacity: 0.4,
+            ..UnderlayRef::new("drawings/plan.dxf".into(), 0.001, 48)
+        });
+        let json = serialize_project_full(&model, None, &views).unwrap();
+        assert!(json.contains("\"underlays\""));
+        // Path + transform only: no drawing content is embedded.
+        assert!(!json.contains("LWPOLYLINE"));
+        let back = deserialize_loaded_project(&json).unwrap();
+        assert_eq!(back.views.underlays, views.underlays);
+        assert_eq!(back.model.fingerprint(), model.fingerprint());
+        // A missing underlay file is not a load error (the GUI marks
+        // it invalid); hand-edited junk values are sanitised.
+        let bad = json.replace("0.4", "9.0");
+        let back = deserialize_loaded_project(&bad).unwrap();
+        assert_eq!(back.views.underlays[0].opacity, 1.0);
+    }
+
+    #[test]
     fn cs_view_options_and_legends_round_trip_and_defaults_are_not_written() {
         use crate::result_view::{
             CsViewOptions, InactiveStyle, LegendSettings, OutOfRange, StageResultSource,

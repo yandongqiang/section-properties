@@ -1523,6 +1523,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
         // ── Snap marker / zoom-window rectangle (snap & views round) ──
         if !clean {
+            super::nx::io::draw_underlays(app, rect, &painter, w, h);
             super::nx::snapview::viewport_overlay(app, &response, rect, &painter, &pal);
             // M1: work plane / rubber band / readout + modeling panel.
             super::draw::viewport_overlay(app, rect, &painter, &pal);

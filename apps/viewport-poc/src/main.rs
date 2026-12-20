@@ -281,6 +281,9 @@ struct ViewportApp {
     /// Parametric-drive preferences (MODELING M3, persisted in
     /// `AppSettings::param`).
     param_prefs: structural_model::storey::ParamPrefs,
+    /// DXF import preferences (MODELING M4a, persisted in
+    /// `AppSettings::dxf`): merge tolerance, arc segments, layer map.
+    dxf_prefs: structural_model::dxf_model::DxfPrefs,
     /// Direct modeling (M1): modeling/selection mode, draw tool,
     /// in-progress chain / polygon, work plane + defaults (persisted
     /// in `AppSettings::draw`).

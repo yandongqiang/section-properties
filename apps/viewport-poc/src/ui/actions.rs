@@ -180,6 +180,7 @@ impl ViewportApp {
             results_view: Default::default(),
             snap_prefs: settings.snap.sanitized(),
             param_prefs: settings.param.sanitized(),
+            dxf_prefs: settings.dxf.sanitized(),
             draw: super::draw::DrawUi::new(settings.draw.sanitized()),
             capture: {
                 let mut c = super::nx::capture::CaptureUi::default();
@@ -223,6 +224,7 @@ impl ViewportApp {
             view: self.view_prefs,
             snap: self.snap_prefs,
             param: self.param_prefs,
+            dxf: self.dxf_prefs.clone(),
             draw: self.draw.prefs,
             capture_dir: (!self.capture.folder.trim().is_empty())
                 .then(|| self.capture.folder.clone()),
