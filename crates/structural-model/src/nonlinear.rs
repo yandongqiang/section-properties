@@ -22,8 +22,10 @@
 
 use serde::{Deserialize, Serialize};
 use structural_analysis::{
-    ControlMode, FrameSolver3D, GapKind, GapLink, HingeAssignment, HingeBackbone, HingeState,
-    NonlinearOptions, nonlinear_frame, nonlinear_stages,
+    ConcreteParams, ControlMode, FibreAssignment, FibreGeometry, FibreSection, FibreShape,
+    FrameSolver3D, GapKind, GapLink, HingeAssignment, HingeBackbone, HingeState, HysteresisModel,
+    HysteresisParams, NonlinearOptions, SteelModel, SteelParams, generate_section, hysteresis_loop,
+    moment_curvature, nonlinear_frame, nonlinear_stages, pm_interaction,
 };
 
 use crate::edit_model::{EditModel, LoadCaseId, MemberId, NodalLoadSpec, NodeId};
@@ -87,6 +89,194 @@ impl Default for GapDef {
     }
 }
 
+/// Fibre section definition + assignment (F2).  GUI units
+/// (mm / MPa / GPa); defaults partial, every value editable.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FibreSettings {
+    /// 0 = off, 1 = all members, 2 = selected `member_ids`.
+    pub assign_mode: u8,
+    pub member_ids: Vec<u32>,
+    /// 0 RC rectangle, 1 RC circle, 2 steel I, 3 steel box, 4 steel tube.
+    pub shape: u8,
+    /// Depth (local y) / diameter (mm).
+    pub depth_mm: f64,
+    /// Width (local z) (mm).
+    pub width_mm: f64,
+    /// Cover to rebar centroid (mm).
+    pub cover_mm: f64,
+    /// Flange / wall thickness (mm).
+    pub flange_t_mm: f64,
+    /// Web / side-wall thickness (mm).
+    pub web_t_mm: f64,
+    pub bar_dia_mm: f64,
+    pub bars_layer: u32,
+    pub bars_side: u32,
+    pub bars_ring: u32,
+    pub grid_y: u32,
+    pub grid_z: u32,
+    /// Gauss-Lobatto points per sub-element.
+    pub ip_count: u32,
+    /// Internal sub-elements per member.
+    pub sub_elements: u32,
+    // Concrete (partial defaults).
+    pub fck_mpa: f64,
+    pub ec_gpa: f64,
+    pub eps_c0: f64,
+    pub eps_cu: f64,
+    pub ft_mpa: f64,
+    /// Confinement factor K >= 1 (Mander-lite, partial).
+    pub confinement: f64,
+    pub concrete_residual: f64,
+    pub tension_factor: f64,
+    // Steel (partial defaults).
+    pub fy_mpa: f64,
+    pub es_gpa: f64,
+    pub hardening_ratio: f64,
+    /// 0 bilinear kinematic, 1 Menegotto-Pinto.
+    pub steel_model: u8,
+    pub mp_r0: f64,
+    pub mp_a1: f64,
+    /// M-phi preview: axial force (kN, tension +), phi max (1/m),
+    /// axis 1 = y / 2 = z.
+    pub mphi_axial_kn: f64,
+    pub mphi_phi_max: f64,
+    pub mphi_axis: u8,
+}
+
+impl Default for FibreSettings {
+    fn default() -> Self {
+        Self {
+            assign_mode: 0,
+            member_ids: Vec::new(),
+            shape: 0,
+            depth_mm: 600.0,
+            width_mm: 300.0,
+            cover_mm: 40.0,
+            flange_t_mm: 16.0,
+            web_t_mm: 10.0,
+            bar_dia_mm: 20.0,
+            bars_layer: 3,
+            bars_side: 0,
+            bars_ring: 8,
+            grid_y: 20,
+            grid_z: 6,
+            ip_count: 5,
+            sub_elements: 4,
+            fck_mpa: 30.0,
+            ec_gpa: 30.0,
+            eps_c0: 0.002,
+            eps_cu: 0.0035,
+            ft_mpa: 2.0,
+            confinement: 1.0,
+            concrete_residual: 0.2,
+            tension_factor: 10.0,
+            fy_mpa: 400.0,
+            es_gpa: 200.0,
+            hardening_ratio: 0.01,
+            steel_model: 0,
+            mp_r0: 20.0,
+            mp_a1: 0.0,
+            mphi_axial_kn: 0.0,
+            mphi_phi_max: 0.06,
+            mphi_axis: 2,
+        }
+    }
+}
+
+impl FibreSettings {
+    /// Build the fibre section (SI) from these settings.
+    pub fn build_section(&self) -> Result<FibreSection, String> {
+        let shape = match self.shape {
+            1 => FibreShape::RcCircle,
+            2 => FibreShape::SteelI,
+            3 => FibreShape::SteelBox,
+            4 => FibreShape::SteelTube,
+            _ => FibreShape::RcRectangle,
+        };
+        let g = FibreGeometry {
+            shape,
+            depth: self.depth_mm / 1000.0,
+            width: self.width_mm / 1000.0,
+            cover: self.cover_mm / 1000.0,
+            flange_t: self.flange_t_mm / 1000.0,
+            web_t: self.web_t_mm / 1000.0,
+            bar_dia: self.bar_dia_mm / 1000.0,
+            bars_layer: self.bars_layer as usize,
+            bars_side: self.bars_side as usize,
+            bars_ring: self.bars_ring as usize,
+            grid_y: self.grid_y.max(1) as usize,
+            grid_z: self.grid_z.max(1) as usize,
+        };
+        let concrete = ConcreteParams {
+            fck: self.fck_mpa * 1.0e6,
+            ec: self.ec_gpa * 1.0e9,
+            eps_c0: self.eps_c0,
+            eps_cu: self.eps_cu,
+            ft: self.ft_mpa * 1.0e6,
+            confinement: self.confinement,
+            residual_ratio: self.concrete_residual,
+            tension_ultimate_factor: self.tension_factor,
+        };
+        let steel = SteelParams {
+            fy: self.fy_mpa * 1.0e6,
+            es: self.es_gpa * 1.0e9,
+            hardening_ratio: self.hardening_ratio,
+            model: if self.steel_model == 1 {
+                SteelModel::MenegottoPinto
+            } else {
+                SteelModel::BilinearKinematic
+            },
+            mp_r0: self.mp_r0,
+            mp_a1: self.mp_a1,
+        };
+        generate_section(&g, concrete, steel).map_err(|e| format!("{e}"))
+    }
+}
+
+/// Hinge hysteresis settings (F2; defaults partial).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HysteresisSettings {
+    /// 0 backbone, 1 bilinear kinematic, 2 Clough, 3 Takeda.
+    pub model: u8,
+    /// Unloading stiffness degradation exponent alpha.
+    pub alpha: f64,
+    /// Takeda pinching point ratios.
+    pub pinch_theta: f64,
+    pub pinch_moment: f64,
+    /// Preview loop amplitude as a multiple of theta_y.
+    pub loop_amplitude_ratio: f64,
+}
+
+impl Default for HysteresisSettings {
+    fn default() -> Self {
+        Self {
+            model: 0,
+            alpha: 0.4,
+            pinch_theta: 0.5,
+            pinch_moment: 0.25,
+            loop_amplitude_ratio: 4.0,
+        }
+    }
+}
+
+impl HysteresisSettings {
+    pub fn params(&self) -> HysteresisParams {
+        HysteresisParams {
+            model: match self.model {
+                1 => HysteresisModel::BilinearKinematic,
+                2 => HysteresisModel::Clough,
+                3 => HysteresisModel::Takeda,
+                _ => HysteresisModel::Backbone,
+            },
+            alpha: self.alpha,
+            pinch_theta: self.pinch_theta,
+            pinch_moment: self.pinch_moment,
+        }
+    }
+}
+
 /// Nonlinear settings (persisted in `LoadsData::nonlinear`).
 /// Backbone defaults are partial; every value is GUI-editable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -129,6 +319,10 @@ pub struct NonlinearSettings {
     /// stage's pattern — see `nonlinear_stages`).
     pub stage_mode: bool,
     pub stage_cases: Vec<u32>,
+    /// Fibre section definition + assignment (F2).
+    pub fibre: FibreSettings,
+    /// Hinge hysteresis law (F2).
+    pub hysteresis: HysteresisSettings,
 }
 
 impl Default for NonlinearSettings {
@@ -155,6 +349,8 @@ impl Default for NonlinearSettings {
             gaps: Vec::new(),
             stage_mode: false,
             stage_cases: Vec::new(),
+            fibre: FibreSettings::default(),
+            hysteresis: HysteresisSettings::default(),
         }
     }
 }
@@ -192,6 +388,19 @@ pub struct NonlinearHingeRow {
     pub moment_knm: f64,
     /// "elastic" / "yielded" / "ultimate" / "residual".
     pub state: &'static str,
+    /// Dissipated hysteresis energy (J; F2).
+    pub dissipated_j: f64,
+}
+
+/// Per-fibre-element result row (model ids, GUI units; F2).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NonlinearFibreRow {
+    pub member_id: u32,
+    pub max_curvature: f64,
+    pub max_moment_knm: f64,
+    pub axial_kn: f64,
+    pub yielded_fibres: usize,
+    pub total_fibres: usize,
 }
 
 /// Per-gap result row (model ids, GUI units).
@@ -235,6 +444,8 @@ pub struct NonlinearOutput {
     pub mechanism: bool,
     pub hinges: Vec<NonlinearHingeRow>,
     pub gaps: Vec<NonlinearGapRow>,
+    /// Fibre element status (F2; empty when fibre is off).
+    pub fibres: Vec<NonlinearFibreRow>,
     pub stages: Vec<NonlinearStageRow>,
     pub warnings: Vec<String>,
     /// Final full displacement vector (global DOF order).
@@ -244,6 +455,25 @@ pub struct NonlinearOutput {
 impl NonlinearOutput {
     pub fn summary(&self) -> String {
         let yielded = self.hinges.iter().filter(|h| h.state != "elastic").count();
+        if !self.fibres.is_empty() {
+            let fy: usize = self.fibres.iter().map(|f| f.yielded_fibres).sum();
+            let ft: usize = self.fibres.iter().map(|f| f.total_fibres).sum();
+            return trf!(
+                "Nonlinear (fibre): {} fibre elements ({}/{} fibres yielded), peak λ = {:.3} at {:.3} m, final λ = {:.3}{}",
+                "非线性（纤维）：{} 个纤维单元（{}/{} 根纤维屈服），峰值 λ = {:.3}（位移 {:.3} m），最终 λ = {:.3}{}",
+                self.fibres.len(),
+                fy,
+                ft,
+                self.peak_lambda,
+                self.peak_disp,
+                self.final_lambda,
+                if self.mechanism {
+                    trf!(" (stopped: mechanism)", "（已停止：机构）")
+                } else {
+                    String::new()
+                }
+            );
+        }
         trf!(
             "Nonlinear: {} hinges ({} yielded), peak λ = {:.3} at {:.3} m, final λ = {:.3}{}",
             "非线性：{} 个铰（{} 个屈服），峰值 λ = {:.3}（位移 {:.3} m），最终 λ = {:.3}{}",
@@ -422,6 +652,71 @@ pub fn run_nonlinear_settings(
         gap_defs.push(*g);
     }
 
+    // Fibre elements (F2).  Members with end releases are skipped
+    // (the fibre element has no release condensation, partial);
+    // hinges on fibre members are dropped (one nonlinearity per
+    // member).
+    let mut fibres: Vec<FibreAssignment> = Vec::new();
+    let mut fibre_ids: Vec<u32> = Vec::new();
+    if s.fibre.assign_mode != 0 {
+        let section = s.fibre.build_section()?;
+        let wanted: Vec<usize> = if s.fibre.assign_mode == 1 {
+            (0..model.members().len()).collect()
+        } else {
+            let mut v = Vec::new();
+            for id in &s.fibre.member_ids {
+                match model.member_index(MemberId(*id)) {
+                    Some(mi) => v.push(mi),
+                    None => warnings.push(trf!(
+                        "fibre assignment: member {} not found — skipped",
+                        "纤维指定：未找到单元 {}——已跳过",
+                        id
+                    )),
+                }
+            }
+            v
+        };
+        let mut skipped_release = 0usize;
+        for mi in wanted {
+            if fibres.iter().any(|f: &FibreAssignment| f.member == mi) {
+                continue;
+            }
+            if model.members()[mi].releases.iter().any(|r| *r) {
+                skipped_release += 1;
+                continue;
+            }
+            fibres.push(FibreAssignment {
+                member: mi,
+                section: section.clone(),
+                ip_count: s.fibre.ip_count.clamp(2, 12) as usize,
+                sub_elements: s.fibre.sub_elements.clamp(1, 16) as usize,
+            });
+            fibre_ids.push(model.members()[mi].id.0);
+        }
+        if skipped_release > 0 {
+            warnings.push(trf!(
+                "{} member(s) with end releases skipped for fibre assignment (partial)",
+                "已跳过 {} 个带杆端释放的单元的纤维指定（partial）",
+                skipped_release
+            ));
+        }
+        if !fibres.is_empty() {
+            let before = hinges.len();
+            let kept: Vec<usize> = (0..hinges.len())
+                .filter(|&i| !fibres.iter().any(|f| f.member == hinges[i].member))
+                .collect();
+            if kept.len() < before {
+                warnings.push(trf!(
+                    "{} hinge(s) on fibre members dropped (one nonlinearity per member)",
+                    "已移除纤维单元上的 {} 个铰（每单元一种非线性）",
+                    before - kept.len()
+                ));
+                hinges = kept.iter().map(|&i| hinges[i]).collect();
+                hinge_ids = kept.iter().map(|&i| hinge_ids[i]).collect();
+            }
+        }
+    }
+
     let control = if s.control_node != 0 {
         model.node_index(NodeId(s.control_node)).ok_or_else(|| {
             trf!(
@@ -452,6 +747,8 @@ pub fn run_nonlinear_settings(
         arc_length_scale: s.arc_length_scale,
         hinges,
         gaps,
+        fibres,
+        hysteresis: s.hysteresis.params(),
         initial_state: None,
     };
 
@@ -561,6 +858,7 @@ pub fn run_nonlinear_settings(
                 HingeState::Ultimate => "ultimate",
                 HingeState::Residual => "residual",
             },
+            dissipated_j: h.dissipated,
         })
         .collect();
     let gaps = last
@@ -580,6 +878,19 @@ pub fn run_nonlinear_settings(
             }
         })
         .collect();
+    let fibre_rows = last
+        .fibre_status
+        .iter()
+        .enumerate()
+        .map(|(i, f)| NonlinearFibreRow {
+            member_id: fibre_ids.get(i).copied().unwrap_or(0),
+            max_curvature: f.max_curvature,
+            max_moment_knm: f.max_moment / 1000.0,
+            axial_kn: f.axial / 1000.0,
+            yielded_fibres: f.yielded_fibres,
+            total_fibres: f.total_fibres,
+        })
+        .collect();
     Ok(NonlinearOutput {
         settings: s.clone(),
         curve,
@@ -593,6 +904,7 @@ pub fn run_nonlinear_settings(
         mechanism: last.mechanism,
         hinges,
         gaps,
+        fibres: fibre_rows,
         stages: stage_rows,
         warnings,
         final_displacements: last.final_state.displacement.clone(),
@@ -619,6 +931,21 @@ pub fn nonlinear_csv(out: &NonlinearOutput) -> String {
         ));
     }
     s.push_str("\ngap,node_i,node_j,kind,active,force_kN,closure_mm,friction_kN\n");
+    if !out.fibres.is_empty() {
+        s.push_str("\nfibre,member_id,max_curvature_1_m,max_moment_kNm,axial_kN,yielded_fibres,total_fibres\n");
+        for (i, f) in out.fibres.iter().enumerate() {
+            s.push_str(&format!(
+                "{},{},{:.8e},{:.4},{:.4},{},{}\n",
+                i + 1,
+                f.member_id,
+                f.max_curvature,
+                f.max_moment_knm,
+                f.axial_kn,
+                f.yielded_fibres,
+                f.total_fibres
+            ));
+        }
+    }
     for (i, g) in out.gaps.iter().enumerate() {
         s.push_str(&format!(
             "{},{},{},{},{},{:.4},{:.4},{:.4}\n",
@@ -672,6 +999,39 @@ pub fn nonlinear_report(s: &NonlinearSettings, out: &NonlinearOutput) -> String 
         s.theta_u,
         s.residual_ratio
     ));
+    if s.fibre.assign_mode != 0 {
+        r.push_str(&trf!(
+            "- Fibre section (partial defaults): shape {}, depth {:.0} mm, width {:.0} mm, grid {}x{}, {} Gauss-Lobatto points x {} sub-elements, concrete fck = {:.1} MPa / eps_cu = {:.4} / confinement K = {:.2}, steel fy = {:.0} MPa / hardening {:.3}{}\n",
+            "- 纤维截面（partial 默认值）：形状 {}，高 {:.0} mm，宽 {:.0} mm，网格 {}x{}，{} 个 Gauss-Lobatto 点 x {} 子单元，混凝土 fck = {:.1} MPa / eps_cu = {:.4} / 约束系数 K = {:.2}，钢筋 fy = {:.0} MPa / 硬化比 {:.3}{}\n",
+            s.fibre.shape,
+            s.fibre.depth_mm,
+            s.fibre.width_mm,
+            s.fibre.grid_y,
+            s.fibre.grid_z,
+            s.fibre.ip_count,
+            s.fibre.sub_elements,
+            s.fibre.fck_mpa,
+            s.fibre.eps_cu,
+            s.fibre.confinement,
+            s.fibre.fy_mpa,
+            s.fibre.hardening_ratio,
+            if s.fibre.steel_model == 1 {
+                trf!(" (Menegotto-Pinto)", "（Menegotto-Pinto）")
+            } else {
+                String::new()
+            }
+        ));
+    }
+    if s.hysteresis.model != 0 {
+        r.push_str(&trf!(
+            "- Hinge hysteresis (partial): model {}, alpha = {:.2}, pinching {:.2}/{:.2}\n",
+            "- 铰滞回（partial）：模型 {}，alpha = {:.2}，捏拢 {:.2}/{:.2}\n",
+            s.hysteresis.model,
+            s.hysteresis.alpha,
+            s.hysteresis.pinch_theta,
+            s.hysteresis.pinch_moment
+        ));
+    }
     r.push_str(&format!("- {}\n", out.summary()));
     r.push_str(&trf!(
         "- Converged steps {}, Newton iterations {}, gap switches {}{}\n\n",
@@ -733,9 +1093,34 @@ pub fn nonlinear_report(s: &NonlinearSettings, out: &NonlinearOutput) -> String 
             ));
         }
     }
+    if !out.fibres.is_empty() {
+        r.push_str(&trf!(
+            "\n## Fibre elements\n\n| Member | Max curvature (1/m) | Max moment (kN·m) | Axial (kN) | Yielded fibres |\n|---|---|---|---|---|\n",
+            "\n## 纤维单元\n\n| 单元 | 最大曲率 (1/m) | 最大弯矩 (kN·m) | 轴力 (kN) | 屈服纤维 |\n|---|---|---|---|---|\n"
+        ));
+        for f in &out.fibres {
+            r.push_str(&format!(
+                "| {} | {:.5} | {:.2} | {:.2} | {}/{} |\n",
+                f.member_id,
+                f.max_curvature,
+                f.max_moment_knm,
+                f.axial_kn,
+                f.yielded_fibres,
+                f.total_fibres
+            ));
+        }
+    }
+    let diss: f64 = out.hinges.iter().map(|h| h.dissipated_j).sum();
+    if diss > 0.0 {
+        r.push_str(&trf!(
+            "\nHinge hysteresis dissipated energy: {:.1} J\n",
+            "\n铰滞回耗能：{:.1} J\n",
+            diss
+        ));
+    }
     r.push_str(&trf!(
-        "\n## Limits (partial)\n\nFrame members only; small-displacement stiffness (no P-Δ/corotational); total-deformation backbone (no hysteresis or axial–moment interaction); member loads lumped to equivalent nodal loads; simplified friction without slip history.\n",
-        "\n## 局限（partial）\n\n仅框架杆件；小位移刚度（无 P-Δ/共转更新）；全变形骨架（无滞回与轴力-弯矩耦合）；杆件荷载集总为等效节点荷载；简化摩擦无滑移历史。\n"
+        "\n## Limits (partial)\n\nFrame members only; small-displacement stiffness (no P-Δ/corotational); member loads lumped to equivalent nodal loads; simplified friction without slip history; fibre elements displacement-based (shear/torsion elastic, no bond slip, confinement is a factor not stirrup geometry); hysteresis rules simplified (no inner-loop memory or cyclic degradation); time-history remains linear (no fibre/hysteresis dynamics).\n",
+        "\n## 局限（partial）\n\n仅框架杆件；小位移刚度（无 P-Δ/共转更新）；杆件荷载集总为等效节点荷载；简化摩擦无滑移历史；纤维单元为位移型（剪切/扭转弹性、无粘结滑移、约束为系数而非箍筋几何）；滞回规则简化（无内环记忆与循环退化）；时程分析仍为线性（无纤维/滞回动力）。\n"
     ));
     if !out.warnings.is_empty() {
         r.push_str(&trf!("\n## Warnings\n\n", "\n## 警告\n\n"));
@@ -744,6 +1129,74 @@ pub fn nonlinear_report(s: &NonlinearSettings, out: &NonlinearOutput) -> String 
         }
     }
     r
+}
+
+/// Fibre preview bundle for the GUI (M-phi / P-M / hysteresis
+/// loop), GUI units.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FibrePreview {
+    /// (phi 1/m, M kN·m)
+    pub mphi: Vec<[f64; 2]>,
+    pub mphi_yield: Option<[f64; 2]>,
+    pub mphi_peak: Option<[f64; 2]>,
+    pub mphi_ultimate: Option<[f64; 2]>,
+    /// Initial stiffness EI (kN·m²).
+    pub mphi_ei_knm2: f64,
+    /// (N kN, M kN·m)
+    pub pm: Vec<[f64; 2]>,
+    pub pm_balanced: Option<[f64; 2]>,
+    pub pm_n_compression_kn: f64,
+    pub pm_n_tension_kn: f64,
+    /// (theta rad, M kN·m) cyclic hinge loop.
+    pub loop_points: Vec<[f64; 2]>,
+    /// Dissipated energy of the last full cycle (J).
+    pub loop_energy_j: f64,
+    pub fibre_count: usize,
+    pub warnings: Vec<String>,
+}
+
+/// Compute the fibre preview from the nonlinear settings (section
+/// definition + hinge backbone for the loop).
+pub fn fibre_preview(s: &NonlinearSettings) -> Result<FibrePreview, String> {
+    let section = s.fibre.build_section()?;
+    let axis = if s.fibre.mphi_axis == 1 { 1 } else { 2 };
+    let curve = moment_curvature(
+        &section,
+        axis,
+        s.fibre.mphi_axial_kn * 1000.0,
+        s.fibre.mphi_phi_max,
+        120,
+    )
+    .map_err(|e| format!("{e}"))?;
+    let pm = pm_interaction(&section, axis, 60).map_err(|e| format!("{e}"))?;
+    let bb = s.backbone(s.my_knm);
+    let amp = s.hysteresis.loop_amplitude_ratio.max(0.1) * s.theta_y;
+    let (loop_points, loop_energy_j) = hysteresis_loop(&bb, &s.hysteresis.params(), amp, 2, 60);
+    let mut warnings = curve.warnings.clone();
+    warnings.extend(pm.warnings.iter().cloned());
+    Ok(FibrePreview {
+        mphi: curve
+            .points
+            .iter()
+            .map(|p| [p.phi, p.moment / 1000.0])
+            .collect(),
+        mphi_yield: curve.yield_point.map(|p| [p[0], p[1] / 1000.0]),
+        mphi_peak: curve.peak_point.map(|p| [p[0], p[1] / 1000.0]),
+        mphi_ultimate: curve.ultimate_point.map(|p| [p[0], p[1] / 1000.0]),
+        mphi_ei_knm2: curve.initial_stiffness / 1000.0,
+        pm: pm
+            .points
+            .iter()
+            .map(|p| [p[0] / 1000.0, p[1] / 1000.0])
+            .collect(),
+        pm_balanced: pm.balanced.map(|p| [p[0] / 1000.0, p[1] / 1000.0]),
+        pm_n_compression_kn: pm.n_compression / 1000.0,
+        pm_n_tension_kn: pm.n_tension / 1000.0,
+        loop_points: loop_points.iter().map(|p| [p[0], p[1] / 1000.0]).collect(),
+        loop_energy_j,
+        fibre_count: section.fibres.len(),
+        warnings,
+    })
 }
 
 /// Demo preset: portal frame with a gravity case, a lateral pattern case,

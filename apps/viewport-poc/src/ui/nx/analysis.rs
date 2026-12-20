@@ -20,7 +20,8 @@ use viewport_poc::analysis_round::{
 };
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::nonlinear::{
-    GapDef, HingeAssignDef, NonlinearSettings, nonlinear_csv, nonlinear_report,
+    FibrePreview, GapDef, HingeAssignDef, NonlinearSettings, fibre_preview, nonlinear_csv,
+    nonlinear_report,
 };
 
 use super::super::theme;
@@ -40,11 +41,14 @@ pub enum AnalysisTool {
     /// Material/contact nonlinear: hinges, gap links, arc-length
     /// (nonlinear-deepening round; ribbon + palette only).
     Nonlinear,
+    /// Fibre section definition + M-phi / P-M / hysteresis preview
+    /// (F2; ribbon + palette only).
+    FibreSection,
 }
 
 impl AnalysisTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [AnalysisTool; 7] = [
+    pub const ALL: [AnalysisTool; 8] = [
         AnalysisTool::TimeHistory,
         AnalysisTool::Pushover,
         AnalysisTool::Harmonic,
@@ -52,6 +56,7 @@ impl AnalysisTool {
         AnalysisTool::Lateral,
         AnalysisTool::VehicleLibrary,
         AnalysisTool::Nonlinear,
+        AnalysisTool::FibreSection,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -63,6 +68,7 @@ impl AnalysisTool {
             AnalysisTool::Lateral => "Lateral Load Generator",
             AnalysisTool::VehicleLibrary => "Vehicle Library (HL-93/LM1/AS 5100)",
             AnalysisTool::Nonlinear => "Nonlinear (Hinge/Gap/Arc-Length)",
+            AnalysisTool::FibreSection => "Fibre Section (M-φ / P-M)",
         }
     }
 }
@@ -84,6 +90,9 @@ pub struct AnalysisDraft {
     pub csv_path: String,
     pub report_path: String,
     pub preview: Vec<GeneratedCombo>,
+    /// Cached fibre preview + the settings it was computed from.
+    pub fibre_preview: Option<Result<FibrePreview, String>>,
+    pub fibre_preview_key: Option<NonlinearSettings>,
     pub vehicle_idx: usize,
     pub error: Option<String>,
     pub message: Option<String>,
@@ -116,6 +125,8 @@ impl ViewportApp {
                 .display()
                 .to_string(),
             preview: Vec::new(),
+            fibre_preview: None,
+            fibre_preview_key: None,
             vehicle_idx: 0,
             error: None,
             message: None,
@@ -232,6 +243,275 @@ fn plot(
     );
 }
 
+/// Fibre section dialog body (F2): section/material parameters,
+/// assignment, and live M-phi / P-M / hysteresis-loop preview.
+/// All defaults partial, every value editable; Apply persists into
+/// `LoadsData::nonlinear` (one undo step), Reset restores defaults.
+fn fibre_section_ui(ui: &mut egui::Ui, lw: f32, d: &mut AnalysisDraft) {
+    ui.label(theme::small(tr(
+        "Fibre (fiber) section: concrete Kent-Park parabola + descending branch with confinement factor (partial), steel bilinear kinematic or Menegotto-Pinto. Displacement-based fibre elements with Gauss-Lobatto integration and internal subdivision run in the Nonlinear dialog (and fibre pushover); shear/torsion stay elastic, no bond slip (partial). Defaults are generic partial values.",
+    )));
+    // Preview first (M-phi + hysteresis loop), parameters below:
+    // the curves stay visible while the form scrolls.
+    if d.fibre_preview_key.as_ref() != Some(&d.nl) {
+        d.fibre_preview = Some(fibre_preview(&d.nl));
+        d.fibre_preview_key = Some(d.nl.clone());
+    }
+    if let Some(Ok(p)) = &d.fibre_preview {
+        ui.label(theme::small(trf!(
+            "{} fibres, initial EI = {:.0} kN·m²",
+            "{} 根纤维，初始 EI = {:.0} kN·m²",
+            p.fibre_count,
+            p.mphi_ei_knm2
+        )));
+        plot(ui, &p.mphi, None, p.mphi_yield, "φ (1/m)", "M (kN·m)");
+        if let Some([phi, m]) = p.mphi_yield {
+            ui.label(theme::small(trf!(
+                "Yield: φy = {:.5} 1/m, My = {:.1} kN·m",
+                "屈服：φy = {:.5} 1/m，My = {:.1} kN·m",
+                phi,
+                m
+            )));
+        }
+        if let Some([phi, m]) = p.mphi_peak {
+            ui.label(theme::small(trf!(
+                "Peak: φ = {:.5} 1/m, M = {:.1} kN·m",
+                "峰值：φ = {:.5} 1/m，M = {:.1} kN·m",
+                phi,
+                m
+            )));
+        }
+        if let Some([phi, m]) = p.mphi_ultimate {
+            ui.label(theme::small(trf!(
+                "Ultimate (εcu): φu = {:.5} 1/m, Mu = {:.1} kN·m",
+                "极限（εcu）：φu = {:.5} 1/m，Mu = {:.1} kN·m",
+                phi,
+                m
+            )));
+        }
+        plot(ui, &p.loop_points, None, None, "θ (rad)", "M (kN·m)");
+        ui.label(theme::small(trf!(
+            "Hysteresis loop dissipated energy (last cycle): {:.1} J",
+            "滞回环耗能（最后一圈）：{:.1} J",
+            p.loop_energy_j
+        )));
+    }
+    let f = &mut d.nl.fibre;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("Shape"));
+        ui.radio_value(&mut f.shape, 0, tr("RC rectangle"));
+        ui.radio_value(&mut f.shape, 1, tr("RC circle"));
+        ui.radio_value(&mut f.shape, 2, tr("Steel I"));
+        ui.radio_value(&mut f.shape, 3, tr("Steel box"));
+        ui.radio_value(&mut f.shape, 4, tr("Steel tube"));
+    });
+    theme::num_range_row(
+        ui,
+        lw,
+        "Depth / diameter (mm)",
+        &mut f.depth_mm,
+        10.0..=10000.0,
+    );
+    theme::num_range_row(ui, lw, "Width (mm)", &mut f.width_mm, 10.0..=10000.0);
+    if f.shape <= 1 {
+        theme::num_range_row(
+            ui,
+            lw,
+            "Cover to bar centre (mm)",
+            &mut f.cover_mm,
+            0.0..=500.0,
+        );
+        theme::num_range_row(ui, lw, "Bar diameter (mm)", &mut f.bar_dia_mm, 0.0..=100.0);
+        if f.shape == 0 {
+            theme::int_range_row(
+                ui,
+                lw,
+                "Bars per layer (top/bottom)",
+                &mut f.bars_layer,
+                0..=50,
+            );
+            theme::int_range_row(ui, lw, "Side bars per side", &mut f.bars_side, 0..=50);
+        } else {
+            theme::int_range_row(ui, lw, "Ring bars", &mut f.bars_ring, 0..=100);
+        }
+    } else {
+        theme::num_range_row(
+            ui,
+            lw,
+            "Flange / wall thickness (mm)",
+            &mut f.flange_t_mm,
+            1.0..=500.0,
+        );
+        theme::num_range_row(
+            ui,
+            lw,
+            "Web / side thickness (mm)",
+            &mut f.web_t_mm,
+            1.0..=500.0,
+        );
+    }
+    theme::int_range_row(ui, lw, "Grid divisions (depth)", &mut f.grid_y, 1..=100);
+    theme::int_range_row(ui, lw, "Grid divisions (width)", &mut f.grid_z, 1..=100);
+    theme::int_range_row(ui, lw, "Gauss-Lobatto points", &mut f.ip_count, 2..=12);
+    theme::int_range_row(
+        ui,
+        lw,
+        "Sub-elements per member",
+        &mut f.sub_elements,
+        1..=16,
+    );
+    ui.separator();
+    ui.label(theme::small(tr("Concrete (partial defaults)")));
+    theme::num_range_row(ui, lw, "fck (MPa)", &mut f.fck_mpa, 1.0..=200.0);
+    theme::num_range_row(ui, lw, "Ec (GPa)", &mut f.ec_gpa, 1.0..=100.0);
+    theme::num_range_row(ui, lw, "εc0 (peak strain)", &mut f.eps_c0, 0.0001..=0.02);
+    theme::num_range_row(
+        ui,
+        lw,
+        "εcu (ultimate strain)",
+        &mut f.eps_cu,
+        0.0001..=0.05,
+    );
+    theme::num_range_row(ui, lw, "ft (MPa)", &mut f.ft_mpa, 0.0..=20.0);
+    theme::num_range_row(
+        ui,
+        lw,
+        "Confinement factor K (partial)",
+        &mut f.confinement,
+        1.0..=3.0,
+    );
+    theme::num_range_row(
+        ui,
+        lw,
+        "Residual stress ratio",
+        &mut f.concrete_residual,
+        0.0..=1.0,
+    );
+    theme::num_range_row(
+        ui,
+        lw,
+        "Tension softening factor",
+        &mut f.tension_factor,
+        1.0..=100.0,
+    );
+    ui.separator();
+    ui.label(theme::small(tr("Steel (partial defaults)")));
+    theme::num_range_row(ui, lw, "fy (MPa)", &mut f.fy_mpa, 50.0..=2000.0);
+    theme::num_range_row(ui, lw, "Es (GPa)", &mut f.es_gpa, 50.0..=300.0);
+    theme::num_range_row(
+        ui,
+        lw,
+        "Hardening ratio b",
+        &mut f.hardening_ratio,
+        0.0..=0.5,
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.radio_value(&mut f.steel_model, 0, tr("Bilinear kinematic"));
+        ui.radio_value(&mut f.steel_model, 1, "Menegotto-Pinto");
+    });
+    if f.steel_model == 1 {
+        theme::num_range_row(ui, lw, "Menegotto-Pinto R0", &mut f.mp_r0, 1.0..=50.0);
+        theme::num_range_row(ui, lw, "Isotropic hardening a1", &mut f.mp_a1, 0.0..=1.0);
+    }
+    ui.separator();
+    ui.label(theme::small(tr("Assignment")));
+    ui.horizontal_wrapped(|ui| {
+        ui.radio_value(&mut f.assign_mode, 0, tr("Off"));
+        ui.radio_value(&mut f.assign_mode, 1, tr("All members"));
+        ui.radio_value(&mut f.assign_mode, 2, tr("Selected members"));
+    });
+    if f.assign_mode == 2 {
+        let mut remove_fibre: Option<usize> = None;
+        for (i, id) in f.member_ids.iter_mut().enumerate() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Member"));
+                ui.add(egui::DragValue::new(id).range(0..=1_000_000));
+                if ui.button(tr("Remove")).clicked() {
+                    remove_fibre = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove_fibre {
+            f.member_ids.remove(i);
+        }
+        if ui.button(tr("Add fibre member")).clicked() {
+            f.member_ids.push(0);
+        }
+    }
+    ui.separator();
+    ui.label(theme::small(tr("Hinge hysteresis preview (partial)")));
+    let h = &mut d.nl.hysteresis;
+    ui.horizontal_wrapped(|ui| {
+        ui.radio_value(&mut h.model, 0, tr("Backbone (no hysteresis)"));
+        ui.radio_value(&mut h.model, 1, tr("Bilinear kinematic"));
+        ui.radio_value(&mut h.model, 2, "Clough");
+        ui.radio_value(&mut h.model, 3, "Takeda");
+    });
+    if h.model >= 2 {
+        theme::num_range_row(ui, lw, "Unloading degradation α", &mut h.alpha, 0.0..=2.0);
+    }
+    if h.model == 3 {
+        theme::num_range_row(ui, lw, "Pinching θ ratio", &mut h.pinch_theta, 0.0..=1.0);
+        theme::num_range_row(ui, lw, "Pinching M ratio", &mut h.pinch_moment, 0.0..=1.0);
+    }
+    theme::num_range_row(
+        ui,
+        lw,
+        "Loop amplitude (×θy)",
+        &mut h.loop_amplitude_ratio,
+        0.5..=20.0,
+    );
+    ui.separator();
+    ui.label(theme::small(tr("Moment-curvature preview")));
+    theme::num_range_row(
+        ui,
+        lw,
+        "Axial force N (kN, tension +)",
+        &mut d.nl.fibre.mphi_axial_kn,
+        -1.0e6..=1.0e6,
+    );
+    theme::num_range_row(
+        ui,
+        lw,
+        "φ max (1/m)",
+        &mut d.nl.fibre.mphi_phi_max,
+        0.001..=1.0,
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("Bending axis"));
+        ui.radio_value(&mut d.nl.fibre.mphi_axis, 2, "z");
+        ui.radio_value(&mut d.nl.fibre.mphi_axis, 1, "y");
+    });
+    // P-M preview at the end (M-phi + loop are at the top).
+    match &d.fibre_preview {
+        Some(Ok(p)) => {
+            plot(ui, &p.pm, None, p.pm_balanced, "N (kN)", "M (kN·m)");
+            ui.label(theme::small(trf!(
+                "P-M: N compression = {:.0} kN, N tension = {:.0} kN{}",
+                "P-M：轴压 N = {:.0} kN，轴拉 N = {:.0} kN{}",
+                p.pm_n_compression_kn,
+                p.pm_n_tension_kn,
+                match p.pm_balanced {
+                    Some([n, m]) => trf!(
+                        ", balanced N = {:.0} kN, M = {:.1} kN·m",
+                        "，界限 N = {:.0} kN，M = {:.1} kN·m",
+                        n,
+                        m
+                    ),
+                    None => String::new(),
+                }
+            )));
+            for w in &p.warnings {
+                ui.colored_label(ui.visuals().warn_fg_color, w);
+            }
+        }
+        Some(Err(e)) => {
+            ui.colored_label(ui.visuals().error_fg_color, e.clone());
+        }
+        None => {}
+    }
+}
+
 pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let Some(mut d) = app.analysis_round.draft.take() else {
         return;
@@ -291,6 +571,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         add_vehicle = true;
                     }
                 }
+                AnalysisTool::FibreSection => {}
             }
             if ui.button(tr("Apply settings")).clicked() {
                 apply = true;
@@ -444,6 +725,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     theme::num_range_row(ui, lw, "θy (rad)", &mut s.theta_y, 0.0001..=0.2);
                     theme::num_range_row(ui, lw, "θu (rad)", &mut s.theta_u, 0.0001..=0.5);
                     theme::int_range_row(ui, lw, "Control node (0 = top)", &mut s.control_node, 0..=1_000_000);
+                    ui.checkbox(
+                        &mut s.use_fibre,
+                        tr("Fibre elements (section from Fibre Section dialog)"),
+                    );
                     theme::num_range_row(ui, lw, "Demand Ca (partial)", &mut s.demand_ca, 0.0..=2.0);
                     theme::num_range_row(ui, lw, "Demand Cv (partial)", &mut s.demand_cv, 0.0..=2.0);
                     if let Some(AnalysisRoundOutput::Pushover {
@@ -479,7 +764,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 AnalysisTool::Nonlinear => {
                     ui.label(theme::small(tr(
-                        "Material/contact nonlinear frame analysis: concentrated plastic hinges with a softening backbone, compression-/tension-only gap links with simplified friction, load / displacement / cylindrical arc-length control, optional construction-stage carry-over. The pattern is a whole load case scaled by λ (member loads lumped to equivalent nodal loads); the gravity case acts in full. Frame members only, small-displacement stiffness, no hysteresis — backbone defaults are partial, every value editable.",
+                        "Material/contact nonlinear frame analysis: concentrated plastic hinges with a softening backbone, compression-/tension-only gap links with simplified friction, load / displacement / cylindrical arc-length control, optional construction-stage carry-over. The pattern is a whole load case scaled by λ (member loads lumped to equivalent nodal loads); the gravity case acts in full. Frame members only, small-displacement stiffness; hinge hysteresis (bilinear/Clough/Takeda) and fibre elements below — defaults are partial, every value editable.",
                     )));
                     let s = &mut d.nl;
                     ui.horizontal_wrapped(|ui| {
@@ -639,6 +924,49 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         s.gaps.push(GapDef::default());
                     }
                     ui.separator();
+                    ui.label(theme::small(tr("Hinge hysteresis (partial)")));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.radio_value(&mut s.hysteresis.model, 0, tr("Backbone (no hysteresis)"));
+                        ui.radio_value(&mut s.hysteresis.model, 1, tr("Bilinear kinematic"));
+                        ui.radio_value(&mut s.hysteresis.model, 2, "Clough");
+                        ui.radio_value(&mut s.hysteresis.model, 3, "Takeda");
+                    });
+                    if s.hysteresis.model >= 2 {
+                        theme::num_range_row(ui, lw, "Unloading degradation α", &mut s.hysteresis.alpha, 0.0..=2.0);
+                    }
+                    if s.hysteresis.model == 3 {
+                        theme::num_range_row(ui, lw, "Pinching θ ratio", &mut s.hysteresis.pinch_theta, 0.0..=1.0);
+                        theme::num_range_row(ui, lw, "Pinching M ratio", &mut s.hysteresis.pinch_moment, 0.0..=1.0);
+                    }
+                    ui.separator();
+                    ui.label(theme::small(tr("Fibre elements (partial)")));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.radio_value(&mut s.fibre.assign_mode, 0, tr("Off"));
+                        ui.radio_value(&mut s.fibre.assign_mode, 1, tr("All members"));
+                        ui.radio_value(&mut s.fibre.assign_mode, 2, tr("Selected members"));
+                    });
+                    if s.fibre.assign_mode == 2 {
+                        let mut remove_fibre: Option<usize> = None;
+                        for (i, id) in s.fibre.member_ids.iter_mut().enumerate() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(tr("Member"));
+                                ui.add(egui::DragValue::new(id).range(0..=1_000_000));
+                                if ui.button(tr("Remove")).clicked() {
+                                    remove_fibre = Some(i);
+                                }
+                            });
+                        }
+                        if let Some(i) = remove_fibre {
+                            s.fibre.member_ids.remove(i);
+                        }
+                        if ui.button(tr("Add fibre member")).clicked() {
+                            s.fibre.member_ids.push(0);
+                        }
+                    }
+                    ui.label(theme::small(tr(
+                        "Section definition, M-φ / P-M preview and material parameters: Fibre Section (M-φ / P-M) dialog. Hinges on fibre members are dropped.",
+                    )));
+                    ui.separator();
                     ui.checkbox(
                         &mut s.stage_mode,
                         tr("Construction-stage carry-over (stage cases in order)"),
@@ -729,10 +1057,33 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 )));
                             }
                         }
+                        for f in &out.fibres {
+                            ui.label(theme::small(trf!(
+                                "fibre member {}: max φ = {:.5} 1/m, max M = {:.1} kN·m, N = {:.1} kN, yielded {}/{}",
+                                "纤维单元 {}：最大 φ = {:.5} 1/m，最大 M = {:.1} kN·m，N = {:.1} kN，屈服 {}/{}",
+                                f.member_id,
+                                f.max_curvature,
+                                f.max_moment_knm,
+                                f.axial_kn,
+                                f.yielded_fibres,
+                                f.total_fibres
+                            )));
+                        }
+                        let diss: f64 = out.hinges.iter().map(|h| h.dissipated_j).sum();
+                        if diss > 0.0 {
+                            ui.label(theme::small(trf!(
+                                "Hinge hysteresis dissipated energy: {:.1} J",
+                                "铰滞回耗能：{:.1} J",
+                                diss
+                            )));
+                        }
                         for w in &out.warnings {
                             ui.colored_label(ui.visuals().warn_fg_color, w);
                         }
                     }
+                }
+                AnalysisTool::FibreSection => {
+                    fibre_section_ui(ui, lw, &mut d);
                 }
                 AnalysisTool::AutoCombo => {
                     ui.label(theme::small(tr(
@@ -898,7 +1249,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     );
 
     if reset {
-        if d.tool == AnalysisTool::Nonlinear {
+        if matches!(d.tool, AnalysisTool::Nonlinear | AnalysisTool::FibreSection) {
             d.nl = NonlinearSettings::default();
         } else {
             d.data = AnalysisRoundData::default();
@@ -1071,6 +1422,17 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
     let Ok(scenario) = std::env::var("NX_ANALYSIS_DEMO") else {
         return;
     };
+    if scenario == "fibre" {
+        app.load_preset(crate::model::PresetModel::NonlinearDemo);
+        app.open_analysis_tool(AnalysisTool::FibreSection);
+        app.analysis_round.pin_right = true;
+        if let Some(d) = app.analysis_round.draft.as_mut() {
+            // Show a dissipating Clough loop + fibre assignment.
+            d.nl.hysteresis.model = 2;
+            d.nl.fibre.assign_mode = 1;
+        }
+        return;
+    }
     if scenario == "nl" {
         app.load_preset(crate::model::PresetModel::NonlinearDemo);
         app.open_analysis_tool(AnalysisTool::Nonlinear);

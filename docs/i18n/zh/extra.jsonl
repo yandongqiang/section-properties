@@ -1728,3 +1728,59 @@
 {"en": "stopped by user", "zh": "用户停止"}
 {"en": "step failed", "zh": "步骤失败"}
 {"en": "plan finished", "zh": "计划已完成"}
+{"en": "Add fibre member", "zh": "添加纤维单元"}
+{"en": "Assignment", "zh": "指定"}
+{"en": "Axial force N (kN, tension +)", "zh": "轴力 N (kN，拉为正)"}
+{"en": "Backbone (no hysteresis)", "zh": "骨架（无滞回）"}
+{"en": "Bars per layer (top/bottom)", "zh": "每层钢筋根数（顶/底）"}
+{"en": "Bilinear kinematic", "zh": "双线性随动强化"}
+{"en": "Concrete (partial defaults)", "zh": "混凝土（partial 默认值）"}
+{"en": "Confinement factor K (partial)", "zh": "约束系数 K（partial）"}
+{"en": "Cover to bar centre (mm)", "zh": "保护层至钢筋中心 (mm)"}
+{"en": "Depth / diameter (mm)", "zh": "高 / 直径 (mm)"}
+{"en": "Ec (GPa)", "zh": "Ec (GPa)"}
+{"en": "Es (GPa)", "zh": "Es (GPa)"}
+{"en": "Fibre Section (M-φ / P-M)", "zh": "纤维截面（M-φ / P-M）"}
+{"en": "Fibre elements (partial)", "zh": "纤维单元（partial）"}
+{"en": "Fibre elements (section from Fibre Section dialog)", "zh": "纤维单元（截面取自纤维截面对话框）"}
+{"en": "Flange / wall thickness (mm)", "zh": "翼缘 / 壁厚 (mm)"}
+{"en": "Gauss-Lobatto points", "zh": "Gauss-Lobatto 积分点"}
+{"en": "Grid divisions (depth)", "zh": "网格划分（高度向）"}
+{"en": "Grid divisions (width)", "zh": "网格划分（宽度向）"}
+{"en": "Hardening ratio b", "zh": "硬化比 b"}
+{"en": "Hinge Hysteresis (Bilinear/Clough/Takeda)", "zh": "铰滞回（双线性/Clough/Takeda）"}
+{"en": "Hinge hysteresis (partial)", "zh": "铰滞回（partial）"}
+{"en": "Hinge hysteresis preview (partial)", "zh": "铰滞回预览（partial）"}
+{"en": "Isotropic hardening a1", "zh": "各向同性强化 a1"}
+{"en": "Loop amplitude (×θy)", "zh": "滞回环幅值（×θy）"}
+{"en": "Menegotto-Pinto R0", "zh": "Menegotto-Pinto R0"}
+{"en": "Moment-curvature preview", "zh": "弯矩-曲率预览"}
+{"en": "Pinching M ratio", "zh": "捏拢 M 比"}
+{"en": "Pinching θ ratio", "zh": "捏拢 θ 比"}
+{"en": "RC circle", "zh": "钢筋混凝土圆形"}
+{"en": "RC rectangle", "zh": "钢筋混凝土矩形"}
+{"en": "Residual stress ratio", "zh": "残余应力比"}
+{"en": "Ring bars", "zh": "环向钢筋根数"}
+{"en": "Side bars per side", "zh": "每侧侧边钢筋根数"}
+{"en": "Steel (partial defaults)", "zh": "钢材（partial 默认值）"}
+{"en": "Steel I", "zh": "钢 I 形"}
+{"en": "Steel box", "zh": "钢箱形"}
+{"en": "Steel tube", "zh": "钢圆管"}
+{"en": "Sub-elements per member", "zh": "每单元子单元数"}
+{"en": "Tension softening factor", "zh": "受拉软化系数"}
+{"en": "Unloading degradation α", "zh": "卸载刚度退化 α"}
+{"en": "Web / side thickness (mm)", "zh": "腹板 / 侧壁厚 (mm)"}
+{"en": "Width (mm)", "zh": "宽 (mm)"}
+{"en": "fck (MPa)", "zh": "fck (MPa)"}
+{"en": "ft (MPa)", "zh": "ft (MPa)"}
+{"en": "fy (MPa)", "zh": "fy (MPa)"}
+{"en": "εc0 (peak strain)", "zh": "εc0（峰值应变）"}
+{"en": "εcu (ultimate strain)", "zh": "εcu（极限应变）"}
+{"en": "φ max (1/m)", "zh": "φ 最大值 (1/m)"}
+{"en": "F2 fibre section: RC rectangle/circle + steel I/box/tube fibre grids with rebar, concrete Kent-Park + confinement factor, steel bilinear/Menegotto-Pinto, moment-curvature + P-M interaction preview, assignment to members for the nonlinear solver and fibre pushover (partial: displacement-based elements with subdivision, shear/torsion elastic, no bond slip) (extra)", "zh": "F2 纤维截面：钢筋混凝土矩形/圆形 + 钢 I 形/箱形/圆管纤维网格与钢筋，混凝土 Kent-Park + 约束系数，钢材双线性/Menegotto-Pinto，弯矩-曲率 + P-M 相关预览，指定到单元供非线性求解器与纤维推覆使用（partial：位移型单元带细分、剪切/扭转弹性、无粘结滑移）（额外功能）"}
+{"en": "F2 hinge hysteresis laws: bilinear kinematic, Clough stiffness-degrading and Takeda pinching rules with editable alpha/pinching, dissipated-energy reporting, state carried across construction stages (partial: no inner-loop memory or cyclic strength degradation) (extra)", "zh": "F2 铰滞回律：双线性随动强化、Clough 刚度退化与 Takeda 捏拢规则，alpha/捏拢参数可调，报告耗能，状态跨施工阶段携带（partial：无内环记忆与循环强度退化）（额外功能）"}
+{"en": "bilinear backbone My/Mu/θy/θu editable, partial defaults, no FEMA 356 table; F2 fibre-element pushover option (section from Fibre Section dialog)", "zh": "双线性骨架 My/Mu/θy/θu 可调，partial 默认值，无 FEMA 356 表；F2 纤维单元推覆选项（截面取自纤维截面对话框）"}
+{"en": "material/contact nonlinear: concentrated hinge backbone with softening, compression-/tension-only gap links with simplified friction, load / displacement / arc-length control, stage carry-over, curve + hinge/gap/fibre status + CSV/Markdown report (partial: frame only, small displacement) (extra)", "zh": "材料/接触非线性：集中铰软化骨架、仅受压/仅受拉间隙连接带简化摩擦、荷载/位移/弧长控制、阶段状态携带、曲线 + 铰/间隙/纤维状态 + CSV/Markdown 报告（partial：仅框架、小位移）（额外功能）"}
+{"en": "Fibre (fiber) section: concrete Kent-Park parabola + descending branch with confinement factor (partial), steel bilinear kinematic or Menegotto-Pinto. Displacement-based fibre elements with Gauss-Lobatto integration and internal subdivision run in the Nonlinear dialog (and fibre pushover); shear/torsion stay elastic, no bond slip (partial). Defaults are generic partial values.", "zh": "纤维截面：混凝土 Kent-Park 抛物线 + 下降段带约束系数（partial），钢材双线性随动强化或 Menegotto-Pinto。位移型纤维单元（Gauss-Lobatto 积分 + 内部细分）在非线性对话框（及纤维推覆）中运行；剪切/扭转保持弹性，无粘结滑移（partial）。默认值为通用 partial 值。"}
+{"en": "Section definition, M-φ / P-M preview and material parameters: Fibre Section (M-φ / P-M) dialog. Hinges on fibre members are dropped.", "zh": "截面定义、M-φ / P-M 预览与材料参数见纤维截面（M-φ / P-M）对话框。纤维单元上的铰会被移除。"}
+{"en": "Material/contact nonlinear frame analysis: concentrated plastic hinges with a softening backbone, compression-/tension-only gap links with simplified friction, load / displacement / cylindrical arc-length control, optional construction-stage carry-over. The pattern is a whole load case scaled by λ (member loads lumped to equivalent nodal loads); the gravity case acts in full. Frame members only, small-displacement stiffness; hinge hysteresis (bilinear/Clough/Takeda) and fibre elements below — defaults are partial, every value editable.", "zh": "材料/接触非线性框架分析：带软化骨架的集中塑性铰、仅受压/仅受拉间隙连接与简化摩擦、荷载/位移/圆柱弧长控制、可选施工阶段状态传递。荷载模式为整个工况乘 λ（杆件荷载集总为等效节点荷载）；重力工况全量作用。仅框架杆件、小位移刚度；铰滞回（双线性/Clough/Takeda）与纤维单元见下方——默认值为 partial，全部可编辑。"}

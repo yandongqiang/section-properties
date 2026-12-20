@@ -4147,6 +4147,10 @@ pub use analysis_round::*;
 #[path = "nonlinear.rs"]
 pub mod nonlinear;
 
+// F2 nonlinear deepening: fibre sections + hysteresis laws.
+#[path = "fibre.rs"]
+pub mod fibre;
+
 // P8: shift-invert block Lanczos eigen solver used by `dynamics`.
 #[path = "frame3d_lanczos.rs"]
 mod lanczos;

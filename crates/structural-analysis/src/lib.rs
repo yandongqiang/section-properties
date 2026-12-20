@@ -150,12 +150,20 @@ pub use crate::frame::{
     PreparedFrameAnalysis, StructuralDiagnostic,
 };
 pub use crate::frame3d::cable;
+pub use crate::frame3d::fibre;
+pub use crate::frame3d::fibre::{
+    ConcreteParams, Fibre, FibreElementEval, FibreGeometry, FibreMaterial, FibreSection,
+    FibreShape, HysteresisEval, HysteresisModel, HysteresisParams, HysteresisState, MPhiCurve,
+    MPhiPoint, MaterialState, PmCurve, SectionEval, SteelModel, SteelParams, fibre_element_eval,
+    gauss_lobatto, generate_section, hysteresis_eval, hysteresis_loop, material_eval,
+    moment_curvature, pm_interaction,
+};
 pub use crate::frame3d::moving;
 pub use crate::frame3d::nonlinear;
 pub use crate::frame3d::nonlinear::{
-    ControlMode, GapKind, GapLink, GapStatus, HingeAssignment, HingeBackbone, HingeState,
-    HingeStatus, NonlinearOptions, NonlinearResult, NonlinearState, nonlinear_frame,
-    nonlinear_stages,
+    ControlMode, FibreAssignment, FibreStatus, GapKind, GapLink, GapStatus, HingeAssignment,
+    HingeBackbone, HingeState, HingeStatus, NonlinearOptions, NonlinearResult, NonlinearState,
+    nonlinear_frame, nonlinear_stages,
 };
 pub use crate::frame3d::stage;
 pub use crate::frame3d::{
