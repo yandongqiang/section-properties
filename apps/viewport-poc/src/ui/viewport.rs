@@ -10,7 +10,9 @@ use structural_analysis::Dof3D;
 
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::camera::{Camera3D, ScreenPos, StandardView};
-use viewport_poc::display::{ResultViewMode, displacement_magnitudes, fmt_eng, max_abs, normalize};
+use viewport_poc::display::{
+    ResultViewMode, SectionCut, displacement_magnitudes, fmt_eng, max_abs, normalize,
+};
 use viewport_poc::edit_model::{MemberPointLoad3D, SupportSpec};
 use viewport_poc::project;
 use viewport_poc::scene::ViewportScene;
@@ -582,6 +584,9 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // members / nodes into a depth-tested offscreen buffer and blits it
         // here; the software path keeps drawing them with the painter.
         let use_gpu = gl_renderer::mode() == RenderMode::Gpu;
+        // PP1: downward shift of the displacement legend when a vertical
+        // plate / solid legend already occupies the right side.
+        let mut legend_stack = 0.0f32;
 
         if use_gpu {
             // The cache lives in the app; take it out for the build so the
@@ -614,70 +619,136 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 });
             }
             // Legend after the 3-D paint callback so it is drawn on top.
-            if !hide_legend
-                && let (Some(c), Some((lo, hi))) =
-                    (app.plate_display.contour, app.geom_cache.plate_range())
+            // PP1: vertical legends stack on the right (plate / solid
+            // first, displacement below); contour lines + extrema markers
+            // overlay the same nodal-averaged field the colours show.
+            let pv = app.snapview.named.post_viz.sanitised();
+            if let (Some(c), Some((lo, hi))) =
+                (app.plate_display.contour, app.geom_cache.plate_range())
             {
                 let units = app.display_units();
                 let q = viewport_poc::display::shell_component_quantity(c);
                 let leg = app.legend_for(&super::nx::results_view::plate_key(c));
-                let ticks: Vec<f64> = leg
-                    .ticks(lo, hi)
-                    .into_iter()
-                    .map(|v| units.to_display(q, v))
-                    .collect();
-                draw_range_legend(
-                    &painter,
-                    rect,
-                    &format!(
-                        "{} ({}){}",
-                        viewport_poc::i18n::trs(viewport_poc::display::shell_component_label(c)),
-                        units.label(q),
-                        if leg.manual {
-                            format!(" {}", tr("(locked)"))
-                        } else {
-                            String::new()
-                        }
-                    ),
-                    units.to_display(q, lo),
-                    units.to_display(q, hi),
-                    &ticks,
-                    &leg,
-                    pal,
-                );
-            } else if !hide_legend
-                && let (Some(c), Some((lo, hi))) =
-                    (app.solid_display.contour, app.geom_cache.solid_range())
+                if let Some(r) = app.analysis_result() {
+                    let values = structural_analysis::nodal_averaged_shell_results(r, c);
+                    draw_field_overlay(
+                        &painter,
+                        rect,
+                        &app.camera,
+                        &cut,
+                        &app.plate_scene.plates,
+                        &scene.node_positions,
+                        &values,
+                        lo,
+                        hi,
+                        &pv,
+                        &|v| units.to_display(q, v),
+                        pal,
+                    );
+                }
+                if !hide_legend {
+                    let ticks: Vec<f64> = leg
+                        .ticks(lo, hi)
+                        .into_iter()
+                        .map(|v| units.to_display(q, v))
+                        .collect();
+                    draw_range_legend(
+                        &painter,
+                        rect,
+                        &format!(
+                            "{} ({}){}",
+                            viewport_poc::i18n::trs(viewport_poc::display::shell_component_label(
+                                c
+                            )),
+                            units.label(q),
+                            if leg.manual {
+                                format!(" {}", tr("(locked)"))
+                            } else {
+                                String::new()
+                            }
+                        ),
+                        units.to_display(q, lo),
+                        units.to_display(q, hi),
+                        &ticks,
+                        &leg,
+                        pal,
+                    );
+                    legend_stack = viewport_poc::result_view::legend_stack_offset(&leg);
+                }
+            } else if let (Some(c), Some((lo, hi))) =
+                (app.solid_display.contour, app.geom_cache.solid_range())
             {
                 // Solid contour legend (same slot as the plate legend;
                 // the plate legend wins when both contours are on).
                 let units = app.display_units();
                 let q = viewport_poc::display::solid_component_quantity(c);
                 let leg = app.legend_for(&super::nx::results_view::solid_key(c));
-                let ticks: Vec<f64> = leg
-                    .ticks(lo, hi)
-                    .into_iter()
-                    .map(|v| units.to_display(q, v))
+                if let Some(r) = app.analysis_result() {
+                    let values = viewport_poc::hover::nodal_averaged_solid_values(
+                        r,
+                        c,
+                        scene.node_positions.len(),
+                    );
+                    draw_field_overlay(
+                        &painter,
+                        rect,
+                        &app.camera,
+                        &cut,
+                        &app.solid_scene.faces,
+                        &scene.node_positions,
+                        &values,
+                        lo,
+                        hi,
+                        &pv,
+                        &|v| units.to_display(q, v),
+                        pal,
+                    );
+                }
+                if !hide_legend {
+                    let ticks: Vec<f64> = leg
+                        .ticks(lo, hi)
+                        .into_iter()
+                        .map(|v| units.to_display(q, v))
+                        .collect();
+                    draw_range_legend(
+                        &painter,
+                        rect,
+                        &format!(
+                            "{} ({}){}",
+                            viewport_poc::i18n::trs(viewport_poc::display::solid_component_label(
+                                c
+                            )),
+                            units.label(q),
+                            if leg.manual {
+                                format!(" {}", tr("(locked)"))
+                            } else {
+                                String::new()
+                            }
+                        ),
+                        units.to_display(q, lo),
+                        units.to_display(q, hi),
+                        &ticks,
+                        &leg,
+                        pal,
+                    );
+                    legend_stack = viewport_poc::result_view::legend_stack_offset(&leg);
+                }
+            }
+            // PP1 probe path (beam axis / polyline) while its dialog is open.
+            if app.results_view.probe_dialog && app.results_view.probe_path.len() >= 2 {
+                let col = egui::Color32::from_rgb(255, 80, 200);
+                let pts: Vec<egui::Pos2> = app
+                    .results_view
+                    .probe_path
+                    .iter()
+                    .filter_map(|p| app.camera.project(*p, w, h).map(|q| scr(&q, rect)))
                     .collect();
-                draw_range_legend(
-                    &painter,
-                    rect,
-                    &format!(
-                        "{} ({}){}",
-                        viewport_poc::i18n::trs(viewport_poc::display::solid_component_label(c)),
-                        units.label(q),
-                        if leg.manual {
-                            format!(" {}", tr("(locked)"))
-                        } else {
-                            String::new()
-                        }
-                    ),
-                    units.to_display(q, lo),
-                    units.to_display(q, hi),
-                    &ticks,
-                    &leg,
-                    pal,
-                );
+                for seg in pts.windows(2) {
+                    painter.line_segment([seg[0], seg[1]], egui::Stroke::new(2.0_f32, col));
+                }
+                for p in &pts {
+                    painter.circle_filled(*p, 3.5, col);
+                }
             }
         } else if app.display.show_grid {
             // ── Draw grid (software) ── on the Z = 0 plan, the same lines as
@@ -1167,6 +1238,23 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     painter.circle_filled(scr(&p, rect), radius, col);
                 }
             }
+            // PP1 extrema markers on the displacement field.
+            {
+                let pv = app.snapview.named.post_viz.sanitised();
+                if pv.extrema_markers {
+                    let units = app.display_units();
+                    draw_extrema(
+                        &painter,
+                        rect,
+                        &app.camera,
+                        &cut,
+                        &scene.node_positions,
+                        &mags,
+                        &|v| units.to_display(Quantity::Length, v),
+                        pal,
+                    );
+                }
+            }
             // Legend (render-quality step: active colour map, ticked
             // scale in display units).
             if !hide_legend && max_mag > 0.0 && hi > lo {
@@ -1184,6 +1272,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 draw_contour_legend(
                     &painter,
                     rect,
+                    legend_stack,
                     &format!(
                         "{}{}",
                         trf!(
@@ -3283,13 +3372,16 @@ fn boundary_body(
     });
 }
 
-/// Displacement legend (top-right): colour bar over the effective legend
-/// range `[lo, hi]` (display units), `ticks` from the legend settings, the
-/// peak value, banded colours / out-of-range swatches per `leg`.
+/// Displacement legend: colour bar over the effective legend range
+/// `[lo, hi]` (display units), `ticks` from the legend settings, the peak
+/// value, banded colours / out-of-range swatches per `leg`.  PP1: vertical
+/// on the right by default, `stack` shifts it below a plate / solid
+/// legend already there; horizontal keeps the legacy top-right slot.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_contour_legend(
     painter: &egui::Painter,
     rect: egui::Rect,
+    stack: f32,
     title: &str,
     lo: f64,
     hi: f64,
@@ -3298,19 +3390,33 @@ pub(crate) fn draw_contour_legend(
     leg: &viewport_poc::result_view::LegendSettings,
     pal: ViewportPalette,
 ) {
-    let origin = egui::pos2(rect.max.x - LEGEND_W - 24.0, rect.min.y + 16.0);
-    let bar = draw_legend_bar(painter, origin, title, lo, hi, ticks, leg, pal);
-    painter.text(
-        egui::pos2(bar.max.x, bar.min.y - 1.0),
-        egui::Align2::RIGHT_BOTTOM,
-        format!("max {}", fmt_eng(max)),
-        egui::FontId::proportional(9.0),
-        pal.label,
-    );
+    let frame = draw_legend_bar(painter, rect, true, stack, title, lo, hi, ticks, leg, pal);
+    match leg.orientation {
+        viewport_poc::result_view::LegendOrientation::Vertical => {
+            painter.text(
+                egui::pos2(frame.min.x + 8.0, frame.max.y - 4.0),
+                egui::Align2::LEFT_BOTTOM,
+                format!("max {}", fmt_eng(max)),
+                egui::FontId::proportional(9.0),
+                pal.label,
+            );
+        }
+        viewport_poc::result_view::LegendOrientation::Horizontal => {
+            painter.text(
+                egui::pos2(frame.max.x - 10.0, frame.min.y + 5.0),
+                egui::Align2::RIGHT_TOP,
+                format!("max {}", fmt_eng(max)),
+                egui::FontId::proportional(9.0),
+                pal.label,
+            );
+        }
+    }
 }
 
-/// Signed colour-map legend `[min, max]` (plate contours), values already in
-/// display units; drawn top-left (the displacement legend is top-right).
+/// Signed colour-map legend `[min, max]` (plate / solid contours), values
+/// already in display units.  PP1: vertical on the right by default
+/// (stacked above the displacement legend); horizontal keeps the legacy
+/// top-left slot.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_range_legend(
     painter: &egui::Painter,
@@ -3322,19 +3428,20 @@ pub(crate) fn draw_range_legend(
     leg: &viewport_poc::result_view::LegendSettings,
     pal: ViewportPalette,
 ) {
-    let origin = egui::pos2(rect.min.x + 24.0, rect.min.y + 16.0);
-    draw_legend_bar(painter, origin, title, min, max, ticks, leg, pal);
+    let right = leg.orientation == viewport_poc::result_view::LegendOrientation::Vertical;
+    draw_legend_bar(painter, rect, right, 0.0, title, min, max, ticks, leg, pal);
 }
 
-const LEGEND_W: f32 = 200.0;
-
-/// Shared legend box: title, colour bar (64 samples coloured through the
-/// legend settings, so manual divisions show as bands), ticks, and the
-/// out-of-range swatches.  Returns the bar rect.
+/// Shared legend box (PP1): title, colour bar (64 samples coloured through
+/// the legend settings, so manual divisions show as bands), ticks thinned
+/// so labels never overlap, and the out-of-range swatches.  Vertical:
+/// max at the top, tick labels left of the bar.  Returns the frame rect.
 #[allow(clippy::too_many_arguments)]
 fn draw_legend_bar(
     painter: &egui::Painter,
-    origin: egui::Pos2,
+    rect: egui::Rect,
+    right: bool,
+    stack: f32,
     title: &str,
     lo: f64,
     hi: f64,
@@ -3342,10 +3449,10 @@ fn draw_legend_bar(
     leg: &viewport_poc::result_view::LegendSettings,
     pal: ViewportPalette,
 ) -> egui::Rect {
-    let w = LEGEND_W;
-    let bar_h = 10.0;
-    let frame =
-        egui::Rect::from_min_size(origin - egui::vec2(10.0, 6.0), egui::vec2(w + 20.0, 56.0));
+    use viewport_poc::result_view::LegendOrientation;
+    let (fw, fh) = leg.frame_size();
+    let (ox, oy) = leg.frame_origin(rect.width(), rect.height(), right, stack);
+    let frame = egui::Rect::from_min_size(rect.min + egui::vec2(ox, oy), egui::vec2(fw, fh));
     painter.rect_filled(frame, 4.0, pal.legend_bg);
     painter.rect_stroke(
         frame,
@@ -3353,96 +3460,293 @@ fn draw_legend_bar(
         egui::Stroke::new(1.0_f32, pal.legend_border),
         egui::StrokeKind::Inside,
     );
-    painter.text(
-        origin,
-        egui::Align2::LEFT_TOP,
-        title,
-        egui::FontId::proportional(11.0),
-        pal.label,
-    );
-    let bar = egui::Rect::from_min_size(origin + egui::vec2(0.0, 17.0), egui::vec2(w, bar_h));
+    // Title, shrunk to fit the frame width (vertical frames are narrow).
+    let mut title_size = 11.0f32;
+    loop {
+        let g = painter.layout_no_wrap(
+            title.to_string(),
+            egui::FontId::proportional(title_size),
+            pal.label,
+        );
+        if g.size().x <= fw - 16.0 || title_size <= 8.0 {
+            painter.galley(frame.min + egui::vec2(8.0, 5.0), g, pal.label);
+            break;
+        }
+        title_size -= 1.0;
+    }
     let n = 64;
-    for j in 0..n {
-        let t = (j as f64 + 0.5) / n as f64;
+    let colour = |t: f64| {
         let tc = leg.colour_t(lo + t * (hi - lo), lo, hi).unwrap_or(t);
         let [r, g, b] = viewport_poc::display::contour_color(tc);
-        let x0 = bar.min.x + w * j as f32 / n as f32;
-        let x1 = bar.min.x + w * (j + 1) as f32 / n as f32 + 0.5;
-        painter.rect_filled(
-            egui::Rect::from_min_max(egui::pos2(x0, bar.min.y), egui::pos2(x1, bar.max.y)),
-            0.0,
-            egui::Color32::from_rgb(r, g, b),
-        );
-    }
-    if let Some([r, g, b]) = leg.out_of_range.rgb() {
-        let c = egui::Color32::from_rgb(r, g, b);
-        for x in [bar.min.x - 7.0, bar.max.x + 1.0] {
-            painter.rect_filled(
-                egui::Rect::from_min_size(egui::pos2(x, bar.min.y), egui::vec2(6.0, bar_h)),
-                1.0,
-                c,
-            );
-        }
-    }
+        egui::Color32::from_rgb(r, g, b)
+    };
     let span = hi - lo;
-    let last = ticks.len().saturating_sub(1);
-    let font = egui::FontId::proportional(9.0);
-    // Labels: compact (4 significant digits) and thinned so they never
-    // overlap (the end labels win; every tick keeps its mark).
-    let xs: Vec<f32> = ticks
-        .iter()
-        .map(|&v| {
-            bar.min.x
-                + w * (if span.abs() > 0.0 {
-                    ((v - lo) / span).clamp(0.0, 1.0)
-                } else {
-                    0.5
-                }) as f32
-        })
-        .collect();
-    let galleys: Vec<_> = ticks
-        .iter()
-        .map(|&v| painter.layout_no_wrap(fmt_tick(v), font.clone(), pal.label))
-        .collect();
-    let span_of = |k: usize| -> (f32, f32) {
-        let gw = galleys[k].size().x;
-        if k == 0 && xs[k] - gw * 0.5 < bar.min.x - 8.0 {
-            (xs[k], xs[k] + gw)
-        } else if k == last && xs[k] + gw * 0.5 > bar.max.x + 8.0 {
-            (xs[k] - gw, xs[k])
+    let frac = |v: f64| {
+        if span.abs() > 0.0 {
+            ((v - lo) / span).clamp(0.0, 1.0) as f32
         } else {
-            (xs[k] - gw * 0.5, xs[k] + gw * 0.5)
+            0.5
         }
     };
-    let mut shown = vec![false; ticks.len()];
-    let mut right = f32::NEG_INFINITY;
-    let last_left = if ticks.is_empty() {
-        f32::INFINITY
-    } else {
-        span_of(last).0
-    };
-    for (k, sh) in shown.iter_mut().enumerate() {
-        let (l, r) = span_of(k);
-        if k == last || (l > right + 4.0 && r + 4.0 < last_left) {
-            *sh = true;
-            right = r;
-        }
-    }
-    for (k, x) in xs.iter().copied().enumerate() {
-        painter.line_segment(
-            [egui::pos2(x, bar.max.y), egui::pos2(x, bar.max.y + 4.0)],
-            egui::Stroke::new(1.0_f32, pal.label),
-        );
-        if shown[k] {
-            let (l, _) = span_of(k);
-            painter.galley(
-                egui::pos2(l, bar.max.y + 5.0),
-                galleys[k].clone(),
-                pal.label,
+    let font = egui::FontId::proportional(9.0);
+    match leg.orientation {
+        LegendOrientation::Vertical => {
+            let bar = egui::Rect::from_min_size(
+                egui::pos2(
+                    frame.max.x - 26.0,
+                    frame.min.y + viewport_poc::result_view::LEGEND_TITLE_H + 4.0,
+                ),
+                egui::vec2(12.0, leg.length()),
             );
+            for j in 0..n {
+                // j = 0 at the bottom (lo), max at the top.
+                let t = (j as f64 + 0.5) / n as f64;
+                let y1 = bar.max.y - bar.height() * j as f32 / n as f32;
+                let y0 = bar.max.y - bar.height() * (j + 1) as f32 / n as f32 - 0.5;
+                painter.rect_filled(
+                    egui::Rect::from_min_max(egui::pos2(bar.min.x, y0), egui::pos2(bar.max.x, y1)),
+                    0.0,
+                    colour(t),
+                );
+            }
+            if let Some([r, g, b]) = leg.out_of_range.rgb() {
+                let c = egui::Color32::from_rgb(r, g, b);
+                for y in [bar.min.y - 7.0, bar.max.y + 1.0] {
+                    painter.rect_filled(
+                        egui::Rect::from_min_size(egui::pos2(bar.min.x, y), egui::vec2(12.0, 6.0)),
+                        1.0,
+                        c,
+                    );
+                }
+            }
+            // Tick labels left of the bar, thinned to ≥ 12 px spacing
+            // (the end labels win; every tick keeps its mark).
+            let ys: Vec<f32> = ticks
+                .iter()
+                .map(|&v| bar.max.y - bar.height() * frac(v))
+                .collect();
+            let last = ticks.len().saturating_sub(1);
+            let mut shown = vec![false; ticks.len()];
+            if !ticks.is_empty() {
+                // End labels win; middle labels keep ≥ 12 px from the
+                // label above and from the bottom (min) label.
+                shown[0] = true;
+                shown[last] = true;
+                let mut above = ys[last];
+                for k in (1..last).rev() {
+                    if ys[k] - above >= 12.0 && ys[0] - ys[k] >= 12.0 {
+                        shown[k] = true;
+                        above = ys[k];
+                    }
+                }
+            }
+            for (k, &y) in ys.iter().enumerate() {
+                painter.line_segment(
+                    [egui::pos2(bar.min.x - 4.0, y), egui::pos2(bar.min.x, y)],
+                    egui::Stroke::new(1.0_f32, pal.label),
+                );
+                if shown[k] {
+                    painter.text(
+                        egui::pos2(bar.min.x - 7.0, y),
+                        egui::Align2::RIGHT_CENTER,
+                        fmt_tick(ticks[k]),
+                        font.clone(),
+                        pal.label,
+                    );
+                }
+            }
+        }
+        LegendOrientation::Horizontal => {
+            let w = leg.length();
+            let bar =
+                egui::Rect::from_min_size(frame.min + egui::vec2(10.0, 23.0), egui::vec2(w, 10.0));
+            for j in 0..n {
+                let t = (j as f64 + 0.5) / n as f64;
+                let x0 = bar.min.x + w * j as f32 / n as f32;
+                let x1 = bar.min.x + w * (j + 1) as f32 / n as f32 + 0.5;
+                painter.rect_filled(
+                    egui::Rect::from_min_max(egui::pos2(x0, bar.min.y), egui::pos2(x1, bar.max.y)),
+                    0.0,
+                    colour(t),
+                );
+            }
+            if let Some([r, g, b]) = leg.out_of_range.rgb() {
+                let c = egui::Color32::from_rgb(r, g, b);
+                for x in [bar.min.x - 7.0, bar.max.x + 1.0] {
+                    painter.rect_filled(
+                        egui::Rect::from_min_size(egui::pos2(x, bar.min.y), egui::vec2(6.0, 10.0)),
+                        1.0,
+                        c,
+                    );
+                }
+            }
+            let last = ticks.len().saturating_sub(1);
+            let xs: Vec<f32> = ticks.iter().map(|&v| bar.min.x + w * frac(v)).collect();
+            let galleys: Vec<_> = ticks
+                .iter()
+                .map(|&v| painter.layout_no_wrap(fmt_tick(v), font.clone(), pal.label))
+                .collect();
+            let span_of = |k: usize| -> (f32, f32) {
+                let gw = galleys[k].size().x;
+                if k == 0 && xs[k] - gw * 0.5 < bar.min.x - 8.0 {
+                    (xs[k], xs[k] + gw)
+                } else if k == last && xs[k] + gw * 0.5 > bar.max.x + 8.0 {
+                    (xs[k] - gw, xs[k])
+                } else {
+                    (xs[k] - gw * 0.5, xs[k] + gw * 0.5)
+                }
+            };
+            let mut shown = vec![false; ticks.len()];
+            let mut right_edge = f32::NEG_INFINITY;
+            let last_left = if ticks.is_empty() {
+                f32::INFINITY
+            } else {
+                span_of(last).0
+            };
+            for (k, sh) in shown.iter_mut().enumerate() {
+                let (l, r) = span_of(k);
+                if k == last || (l > right_edge + 4.0 && r + 4.0 < last_left) {
+                    *sh = true;
+                    right_edge = r;
+                }
+            }
+            for (k, x) in xs.iter().copied().enumerate() {
+                painter.line_segment(
+                    [egui::pos2(x, bar.max.y), egui::pos2(x, bar.max.y + 4.0)],
+                    egui::Stroke::new(1.0_f32, pal.label),
+                );
+                if shown[k] {
+                    let (l, _) = span_of(k);
+                    painter.galley(
+                        egui::pos2(l, bar.max.y + 5.0),
+                        galleys[k].clone(),
+                        pal.label,
+                    );
+                }
+            }
         }
     }
-    bar
+    frame
+}
+
+/// PP1 contour lines + extrema markers over a surface field.  `lo..hi` is
+/// the effective legend range (SI), `to_display` converts values for
+/// labels.  Lines are the level sets of the nodal-averaged field
+/// (marching triangles, `viewport_poc::post_viz`); labels are thinned in
+/// screen space so they never pile up.
+#[allow(clippy::too_many_arguments)]
+fn draw_field_overlay(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    camera: &Camera3D,
+    cut: &SectionCut,
+    faces: &[Vec<usize>],
+    positions: &[[f64; 3]],
+    values: &[f64],
+    lo: f64,
+    hi: f64,
+    pv: &viewport_poc::result_view::PostVizSettings,
+    to_display: &dyn Fn(f64) -> f64,
+    pal: ViewportPalette,
+) {
+    let (w, h) = (rect.width() as f64, rect.height() as f64);
+    if pv.contour_lines && hi > lo {
+        let levels = viewport_poc::post_viz::contour_levels(lo, hi, pv.contour_levels);
+        let segs = viewport_poc::post_viz::contour_segments(faces, positions, values, &levels);
+        // Dark line with a pale halo reads on every colour-map band.
+        let halo = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 110);
+        let line = egui::Color32::from_rgba_unmultiplied(20, 20, 30, 200);
+        let mut label_pts: Vec<egui::Pos2> = Vec::new();
+        for seg in &segs {
+            // Respect the section cut (segment midpoint on the kept side).
+            let mid3 = [
+                0.5 * (seg.a[0] + seg.b[0]),
+                0.5 * (seg.a[1] + seg.b[1]),
+                0.5 * (seg.a[2] + seg.b[2]),
+            ];
+            if !cut.keeps(mid3) {
+                continue;
+            }
+            let (Some(a), Some(b)) = (camera.project(seg.a, w, h), camera.project(seg.b, w, h))
+            else {
+                continue;
+            };
+            let (pa, pb) = (scr(&a, rect), scr(&b, rect));
+            painter.line_segment([pa, pb], egui::Stroke::new(pv.contour_width + 1.4, halo));
+            painter.line_segment([pa, pb], egui::Stroke::new(pv.contour_width, line));
+            if pv.contour_labels && label_pts.len() < 48 {
+                let mid = pa + (pb - pa) * 0.5;
+                if rect.contains(mid) && label_pts.iter().all(|q| q.distance(mid) >= 72.0) {
+                    label_pts.push(mid);
+                    let text = fmt_tick(to_display(seg.level));
+                    let g =
+                        painter.layout_no_wrap(text, egui::FontId::proportional(9.0), pal.label);
+                    let bg = egui::Rect::from_center_size(mid, g.size() + egui::vec2(5.0, 3.0));
+                    painter.rect_filled(bg, 2.0, pal.legend_bg);
+                    painter.galley(mid - g.size() * 0.5, g, pal.label);
+                }
+            }
+        }
+    }
+    if pv.extrema_markers {
+        draw_extrema(
+            painter, rect, camera, cut, positions, values, to_display, pal,
+        );
+    }
+}
+
+/// PP1 max / min markers (diamond + value) on a nodal field.
+#[allow(clippy::too_many_arguments)]
+fn draw_extrema(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    camera: &Camera3D,
+    cut: &SectionCut,
+    positions: &[[f64; 3]],
+    values: &[f64],
+    to_display: &dyn Fn(f64) -> f64,
+    pal: ViewportPalette,
+) {
+    let Some((lo, hi)) = viewport_poc::post_viz::field_extrema(positions, values) else {
+        return;
+    };
+    if !(hi.value > lo.value) {
+        return;
+    }
+    let (w, h) = (rect.width() as f64, rect.height() as f64);
+    for (e, tag, col) in [
+        (hi, "max", egui::Color32::from_rgb(230, 40, 40)),
+        (lo, "min", egui::Color32::from_rgb(40, 90, 230)),
+    ] {
+        if !cut.keeps(e.pos) {
+            continue;
+        }
+        let Some(p) = camera.project(e.pos, w, h) else {
+            continue;
+        };
+        let c = scr(&p, rect);
+        if !rect.expand(40.0).contains(c) {
+            continue;
+        }
+        let r = 6.0f32;
+        let diamond = vec![
+            c + egui::vec2(0.0, -r),
+            c + egui::vec2(r, 0.0),
+            c + egui::vec2(0.0, r),
+            c + egui::vec2(-r, 0.0),
+        ];
+        painter.add(egui::Shape::convex_polygon(
+            diamond,
+            col,
+            egui::Stroke::new(1.2_f32, egui::Color32::WHITE),
+        ));
+        let text = format!("{tag} {}", fmt_tick(to_display(e.value)));
+        let g = painter.layout_no_wrap(text, egui::FontId::proportional(10.0), pal.label);
+        let anchor = c + egui::vec2(9.0, -9.0);
+        let bg = egui::Rect::from_min_size(anchor, g.size() + egui::vec2(6.0, 4.0));
+        painter.rect_filled(bg, 2.0, pal.legend_bg);
+        painter.galley(anchor + egui::vec2(3.0, 2.0), g, pal.label);
+    }
 }
 
 /// Compact tick label, 4 significant digits (`0`, `2.5`, `-1.005e4`).

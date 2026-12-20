@@ -2115,10 +2115,22 @@ mod tests {
                 divisions: 6,
                 symmetric: false,
                 out_of_range: OutOfRange::Magenta,
+                // PP1 legend layout fields round-trip too.
+                orientation: crate::result_view::LegendOrientation::Horizontal,
+                length_px: 320.0,
+                offset_x: 40.0,
+                offset_y: 28.0,
             },
         );
+        // PP1 post-viz settings ride along; defaults stay unwritten.
+        views.post_viz = crate::result_view::PostVizSettings {
+            contour_levels: 12,
+            probe_samples: 81,
+            ..Default::default()
+        };
         let json = serialize_project_full(&model, None, &views).unwrap();
         assert!(json.contains("\"views\""));
+        assert!(json.contains("\"post_viz\""));
         let back = deserialize_loaded_project(&json).unwrap();
         assert_eq!(back.views, views);
         assert_eq!(back.model.fingerprint(), model.fingerprint());

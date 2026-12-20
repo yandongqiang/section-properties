@@ -918,14 +918,17 @@ pub const TABS: &[NxTab] = &[
                         &[
                             part("Reactions", C::ResultMode(ResultViewMode::Reaction), 5, "reaction indicators; no search / soil pressure").sub(&["Reaction Forces/Moments", "Search Reaction Forces/Moments", "Soil Pressure"]),
                             part("Deformations", C::ResultMode(ResultViewMode::Deformed), 5, "deformed shape; contour via Displacement Contour").sub(&["Deformed Shape", "Displacement Contour", "Search Displacements"]),
-                            part("Forces", C::ToggleDiagrams, 5, "beam M / V / N diagrams; plate forces / moments (contour + table) via the sub-entry; no truss forces / cutting line").sub(&["Truss Forces", "Beam Forces/Moments", "Beam Diagrams", "Plate Forces/Moments", "Plate Cutting Line Diagram", "Resultant Force Diagram"]),
+                            part("Forces", C::ToggleDiagrams, 5, "beam M / V / N diagrams; plate forces / moments (contour + table) via the sub-entry; no truss forces; cutting line via Probe / Section Cut Resultant (PP1)").sub(&["Truss Forces", "Beam Forces/Moments", "Beam Diagrams", "Plate Forces/Moments", "Plate Cutting Line Diagram", "Resultant Force Diagram"]),
                             part("Stresses", C::Plate(Pl::Results), 9, "plate top / bottom σx σy τxy and von Mises (contour + table); solid stresses via the sub-entry; beam section stresses in the Results CSV export; no truss / plane-strain / axisymmetric stresses").sub(&["Truss Stresses", "Beam Stresses", "Beam Stress Diagrams", "Beam Stresses (Equivalent)", "Beam Stresses (PSC)", "Plane-Stress/Plate Stresses", "Plane-Strain Stresses", "Axisymmetric Stresses", "Solid Stresses"]),
                             part("Solid Stresses", C::Solid(So::Results), 9, "extra (Civil NX: Stresses, Solid Stresses): centroid σx σy σz τxy τyz τzx, von Mises and principal stresses, contour + table; beam section stresses in the Results CSV export"),
                             todo("Diagram", 5).sub(&["Define Diagrams", "Plot Diagrams"]),
                             done("Displacement Contour", C::ResultMode(ResultViewMode::Displacement)).note("extra (not a Civil NX command)"),
                             done("Member End Forces", C::ResultMode(ResultViewMode::MemberEndForces)).note("extra (not a Civil NX command)"),
                             done("Model Only", C::ResultMode(ResultViewMode::Model)).note("extra (not a Civil NX command)"),
-                            done("Legend", C::Results(Rv::Legend)).note("extra (Civil NX: Contour legend options): per result type lock / manual min-max, divisions, symmetric ±, out-of-range colour; saved in the project file"),
+                            done("Legend", C::Results(Rv::Legend)).note("extra (Civil NX: Contour legend options): per result type lock / manual min-max, divisions, symmetric ±, out-of-range colour; PP1 vertical on the right by default (horizontal optional), bar length / offsets editable, vertical legends stacked without overlap; saved in the project file"),
+                            part("Contour Lines", C::Results(Rv::ToggleContourLines), 9, "extra (Civil NX: Contour): marching-triangle level lines with numeric labels on plate / solid surface contours, level count / labels / line width editable in the Probe dialog, saved in the project file (partial: nodal-averaged field, no isosurfaces)"),
+                            part("Extrema Markers", C::Results(Rv::ToggleExtrema), 9, "extra (not a Civil NX command): max / min location markers with values on the displayed contour field (partial: nodal extrema)"),
+                            part("Probe (Along-Line Sampling)", C::Results(Rv::Probe), 9, "extra (Civil NX: Plate Cutting Line Diagram): section forces along the selected member or contour-field values along an arbitrary polyline, curve + min/max + CSV export, sample count editable (partial: polyline points typed, no click-picking)"),
                             done("Hover Values", C::Results(Rv::ToggleHover)).note("extra (not a Civil NX command): tooltip with the value under the cursor — node displacements / reactions, beam N / V / T / M at the hovered station, plate contour value; default on"),
                             part("Deformation Animation", C::Capture(Cap::Animation), 9, "extra (Civil NX: Deformations, animation): static ramp (triangle/sine/once), construction stages, time history, pushover and moving-load position playback with play/pause/step/speed/loop + frame counter; GIF export (256-colour palette, 960 px cap, partial) and PNG frame sequence; display-only interpolation, no re-analysis"),
                             part("Capture PNG", C::Capture(Cap::Capture), 9, "extra (Civil NX: Graphic Files): viewport PNG with legend/title options, white/transparent background, preset-view batch; 2x/4x are upscales, not re-renders (partial)"),
@@ -934,7 +937,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Detail Result",
                         &[
-                            todo("Local Direction Force Sum", 5),
+                            part("Local Direction Force Sum", C::Results(Rv::SectionResultant), 9, "PP1 section-cut resultant: N / V / T / M integrated where the cut plane crosses members (section forces at the crossing) and plates (membrane / bending / shear traction along the intersection), along-cut distribution curve + CSV (partial: solids excluded, nodal resultants interpolated, sign = traction on the +normal face)"),
                             todo("Reduction Moment at the Inner Pier", 5),
                             todo("Beam Detail Analysis", 5),
                             todo("Element Detail Results", 5),

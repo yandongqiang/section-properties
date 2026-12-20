@@ -15,7 +15,14 @@
 //!   pick priority as selection, computed only when the pointer / view /
 //!   result changes;
 //! * **legend** editing per result mode (lock / manual range, divisions,
-//!   symmetric, out-of-range colour), saved in the project file.
+//!   symmetric, out-of-range colour; PP1: vertical on the right by
+//!   default, horizontal optional, length / offsets editable, vertical
+//!   legends stacked), saved in the project file;
+//! * **PP1 post-processing visualisation**: contour lines + extrema
+//!   markers on plate / solid contours, a probe (beam-axis / polyline
+//!   sampling with curve + CSV), and the section-cut resultant
+//!   (N / V / M integration + along-cut distribution curve).  Core logic
+//!   in `viewport_poc::post_viz`; approximations labelled partial.
 //!
 //! The logic is GUI-free in `structural_model::result_view` and
 //! `viewport_poc::hover` (unit-tested); this module is the egui side.
@@ -28,16 +35,17 @@
 use crate::ViewportApp;
 use crate::ui::dock::DockableWindow;
 use structural_analysis::{ShellComponent, SolidComponent};
-use viewport_poc::app_state::{ActiveResult, AnalysisStatus};
+use viewport_poc::app_state::{ActiveResult, AnalysisStatus, AppMessage};
 use viewport_poc::display::{
     ResultViewMode, shell_component_label, shell_component_quantity, solid_component_label,
     solid_component_quantity,
 };
 use viewport_poc::hover::{self, HoverValue};
 use viewport_poc::i18n::{tr, trs};
+use viewport_poc::post_viz::{self, BeamComponent};
 use viewport_poc::result_view::{
-    self as rv, CsViewOptions, InactiveStyle, LegendSettings, OutOfRange, StageResultSource,
-    TimelineEntry,
+    self as rv, CsViewOptions, InactiveStyle, LegendOrientation, LegendSettings, OutOfRange,
+    PostVizSettings, StageResultSource, TimelineEntry,
 };
 use viewport_poc::selection::SelectionState;
 use viewport_poc::trf;
@@ -60,17 +68,29 @@ pub enum RvCmd {
     /// Previous / next construction-stage step (← / → over the viewport).
     StagePrev,
     StageNext,
+    /// Contour lines on plate / solid contours on / off (PP1).
+    ToggleContourLines,
+    /// Extrema markers on the displayed contour on / off (PP1).
+    ToggleExtrema,
+    /// Probe dialog: along-beam / along-polyline sampling (PP1).
+    Probe,
+    /// Section-cut resultant dialog (PP1).
+    SectionResultant,
 }
 
 impl RvCmd {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [RvCmd; 6] = [
+    pub const ALL: [RvCmd; 10] = [
         RvCmd::CsViewOptions,
         RvCmd::Legend,
         RvCmd::ToggleHover,
         RvCmd::ToggleStageSlider,
         RvCmd::StagePrev,
         RvCmd::StageNext,
+        RvCmd::ToggleContourLines,
+        RvCmd::ToggleExtrema,
+        RvCmd::Probe,
+        RvCmd::SectionResultant,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -81,6 +101,10 @@ impl RvCmd {
             RvCmd::ToggleStageSlider => "Stage Slider",
             RvCmd::StagePrev => "Previous Stage Step",
             RvCmd::StageNext => "Next Stage Step",
+            RvCmd::ToggleContourLines => "Contour Lines",
+            RvCmd::ToggleExtrema => "Extrema Markers",
+            RvCmd::Probe => "Probe (Along-Line Sampling)",
+            RvCmd::SectionResultant => "Section Cut Resultant",
         }
     }
 
@@ -92,6 +116,10 @@ impl RvCmd {
             RvCmd::ToggleStageSlider => "results.stage_slider",
             RvCmd::StagePrev => "results.stage_prev",
             RvCmd::StageNext => "results.stage_next",
+            RvCmd::ToggleContourLines => "results.contour_lines",
+            RvCmd::ToggleExtrema => "results.extrema_markers",
+            RvCmd::Probe => "results.probe",
+            RvCmd::SectionResultant => "results.section_resultant",
         }
     }
 }
@@ -115,8 +143,28 @@ struct HoverKey {
     mode: u64,
 }
 
+/// Probe sampling source (PP1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProbeSource {
+    /// Section forces along the selected member axis.
+    #[default]
+    Beam,
+    /// Contour-field values along an arbitrary polyline.
+    Polyline,
+}
+
+impl ProbeSource {
+    pub const ALL: [ProbeSource; 2] = [ProbeSource::Beam, ProbeSource::Polyline];
+    pub fn label(self) -> &'static str {
+        match self {
+            ProbeSource::Beam => "Along selected member",
+            ProbeSource::Polyline => "Along polyline (contour field)",
+        }
+    }
+}
+
 /// State of this round.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ResultsViewUi {
     pub cs_dialog: bool,
     /// Legend dialog: open + key being edited (`None` = current mode).
@@ -129,16 +177,48 @@ pub struct ResultsViewUi {
     pub hover_evals: u64,
     /// Debug screenshot hook: hover this model point instead of the pointer.
     pub demo_hover: Option<[f64; 3]>,
+    /// PP1 probe dialog open.
+    pub probe_dialog: bool,
+    /// PP1 section-cut resultant dialog open.
+    pub section_dialog: bool,
+    pub probe_source: ProbeSource,
+    pub probe_component: BeamComponent,
+    /// Polyline points as editable text (`x,y,z; x,y,z; …`, model units).
+    pub probe_points_text: String,
+    /// Current probe path drawn in the viewport while the dialog is open.
+    pub probe_path: Vec<[f64; 3]>,
+}
+
+impl Default for ResultsViewUi {
+    fn default() -> Self {
+        Self {
+            cs_dialog: false,
+            legend_dialog: false,
+            legend_key: None,
+            stage_key: None,
+            hover: None,
+            hover_evals: 0,
+            demo_hover: None,
+            probe_dialog: false,
+            section_dialog: false,
+            probe_source: ProbeSource::Beam,
+            probe_component: BeamComponent::Mz,
+            probe_points_text: String::new(),
+            probe_path: Vec::new(),
+        }
+    }
 }
 
 impl ResultsViewUi {
     pub fn any_dialog_open(&self) -> bool {
-        self.cs_dialog || self.legend_dialog
+        self.cs_dialog || self.legend_dialog || self.probe_dialog || self.section_dialog
     }
 
     pub fn close_dialogs(&mut self) {
         self.cs_dialog = false;
         self.legend_dialog = false;
+        self.probe_dialog = false;
+        self.section_dialog = false;
     }
 }
 
@@ -335,7 +415,24 @@ impl ViewportApp {
             }
             RvCmd::StagePrev => self.stage_step(-1),
             RvCmd::StageNext => self.stage_step(1),
+            RvCmd::ToggleContourLines => {
+                let mut pv = self.post_viz();
+                pv.contour_lines = !pv.contour_lines;
+                self.snapview.named.post_viz = pv;
+            }
+            RvCmd::ToggleExtrema => {
+                let mut pv = self.post_viz();
+                pv.extrema_markers = !pv.extrema_markers;
+                self.snapview.named.post_viz = pv;
+            }
+            RvCmd::Probe => self.results_view.probe_dialog = true,
+            RvCmd::SectionResultant => self.results_view.section_dialog = true,
         }
+    }
+
+    /// PP1 post-processing visualisation settings (project file).
+    pub(crate) fn post_viz(&self) -> PostVizSettings {
+        self.snapview.named.post_viz.sanitised()
     }
 
     /// Legend key of the result currently drawn with a colour map.
@@ -1008,6 +1105,8 @@ fn tooltip_rows(
 pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     cs_dialog(app, ctx);
     legend_dialog(app, ctx);
+    probe_dialog(app, ctx);
+    section_dialog(app, ctx);
 }
 
 fn cs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
@@ -1190,8 +1289,38 @@ fn legend_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                     });
             });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Orientation"));
+                for o in LegendOrientation::ALL {
+                    ui.radio_value(&mut l.orientation, o, trs(o.label()));
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Bar length (px)"));
+                ui.add(
+                    egui::DragValue::new(&mut l.length_px)
+                        .range(rv::LEGEND_LENGTH_PX)
+                        .speed(2.0),
+                );
+                ui.label(tr("Side offset (px)"));
+                ui.add(
+                    egui::DragValue::new(&mut l.offset_x)
+                        .range(rv::LEGEND_OFFSET_PX)
+                        .speed(1.0),
+                );
+                ui.label(tr("Top offset (px)"));
+                ui.add(
+                    egui::DragValue::new(&mut l.offset_y)
+                        .range(rv::LEGEND_OFFSET_PX)
+                        .speed(1.0),
+                );
+            });
             ui.label(theme::small(tr(
-                "Per result type; saved in the project file. Defaults: automatic range and ticks, clamp (GUI choices).",
+                "Vertical legends stack on the right (plate / solid above displacement) so they never overlap.",
+            )));
+            ui.label(theme::small(tr(
+                "Per result type; saved in the project file. Defaults: vertical on the right, automatic range and ticks, clamp (GUI choices).",
             )));
             ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(!l.is_default(), egui::Button::new(tr("Reset"))).clicked() {
@@ -1216,6 +1345,786 @@ fn legend_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     app.results_view.legend_dialog = open;
 }
 
+// ── PP1 dialogs: probe + section-cut resultant ──────────────────────────
+
+/// Parse `x,y,z; x,y,z; …` polyline points (model units).
+fn parse_points(text: &str) -> Option<Vec<[f64; 3]>> {
+    let mut out = Vec::new();
+    for part in text.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let v: Vec<f64> = part
+            .split(',')
+            .map(|x| x.trim().parse::<f64>().ok())
+            .collect::<Option<_>>()?;
+        if v.len() != 3 || !v.iter().all(|x| x.is_finite()) {
+            return None;
+        }
+        out.push([v[0], v[1], v[2]]);
+    }
+    (out.len() >= 2).then_some(out)
+}
+
+fn points_text(points: &[[f64; 3]]) -> String {
+    points
+        .iter()
+        .map(|p| format!("{:.3},{:.3},{:.3}", p[0], p[1], p[2]))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Default probe polyline: the scene bounding-box diagonal at mid-height
+/// (on the plate surface of a flat plate model).
+fn default_probe_points(app: &ViewportApp) -> Vec<[f64; 3]> {
+    let Some(scene) = app.scene.as_ref() else {
+        return vec![[0.0; 3], [1.0, 0.0, 0.0]];
+    };
+    let (min, max) = scene.bounding_box();
+    let z = 0.5 * (min[2] + max[2]);
+    // Inset 5 % so the ends stay on the surface.
+    let ix = 0.05 * (max[0] - min[0]);
+    let iy = 0.05 * (max[1] - min[1]);
+    vec![[min[0] + ix, min[1] + iy, z], [max[0] - ix, max[1] - iy, z]]
+}
+
+/// Beam probe samples for the selected member (longest member when none
+/// is selected): `(samples, member id, path)`.
+fn probe_beam(
+    app: &ViewportApp,
+    n: usize,
+) -> Option<(
+    Vec<(f64, viewport_poc::scene::SectionForces3D)>,
+    u32,
+    Vec<[f64; 3]>,
+)> {
+    let (scene, r) = (app.scene.as_ref()?, app.analysis_result()?);
+    let mi = app
+        .selected
+        .primary()
+        .member_id()
+        .and_then(|id| scene.member_index(id))
+        .or_else(|| {
+            (0..scene.n_members()).max_by(|&a, &b| {
+                scene
+                    .member_length(a)
+                    .unwrap_or(0.0)
+                    .total_cmp(&scene.member_length(b).unwrap_or(0.0))
+            })
+        })?;
+    let samples = post_viz::sample_beam(scene, r, mi, n)?;
+    let (ni, nj) = scene.member_nodes[mi];
+    Some((
+        samples,
+        scene.member_ids[mi].0,
+        vec![scene.node_positions[ni], scene.node_positions[nj]],
+    ))
+}
+
+/// Polyline probe over the displayed plate / solid contour field:
+/// `(samples, component label, quantity)`.
+fn probe_polyline(
+    app: &ViewportApp,
+    points: &[[f64; 3]],
+    n: usize,
+) -> Option<(Vec<post_viz::ProbeSample>, String, Quantity)> {
+    let (scene, r) = (app.scene.as_ref()?, app.analysis_result()?);
+    if let Some(c) = app.plate_display.contour {
+        let values = structural_analysis::nodal_averaged_shell_results(r, c);
+        let faces = &app.plate_scene.plates;
+        let samples = post_viz::sample_polyline(points, n, |p| {
+            post_viz::surface_value(faces, &scene.node_positions, &values, p)
+        });
+        return Some((
+            samples,
+            trs(shell_component_label(c)).to_string(),
+            shell_component_quantity(c),
+        ));
+    }
+    let c = app.solid_display.contour?;
+    let values = hover::nodal_averaged_solid_values(r, c, scene.node_positions.len());
+    let faces = &app.solid_scene.faces;
+    let samples = post_viz::sample_polyline(points, n, |p| {
+        post_viz::surface_value(faces, &scene.node_positions, &values, p)
+    });
+    Some((
+        samples,
+        trs(solid_component_label(c)).to_string(),
+        solid_component_quantity(c),
+    ))
+}
+
+/// Save CSV text through a file dialog; report in Messages.
+fn export_csv(app: &mut ViewportApp, file_name: &str, content: &str) {
+    let picked = rfd::FileDialog::new()
+        .set_title(tr("Save CSV"))
+        .set_file_name(file_name)
+        .add_filter("CSV", &["csv"])
+        .save_file();
+    let Some(path) = picked else { return };
+    match std::fs::write(&path, content) {
+        Ok(()) => app.messages.push(AppMessage::info(trf!(
+            "CSV saved to {}",
+            "CSV 已保存到 {}",
+            path.display()
+        ))),
+        Err(e) => app.messages.push(AppMessage::error(trf!(
+            "CSV export failed: {e}",
+            "CSV 导出失败：{e}"
+        ))),
+    }
+}
+
+/// Small X-Y curve (axes, zero line, polyline, extrema dots).  Series
+/// points are `(x, y)` in display units; `None` y breaks the line.
+fn probe_plot(ui: &mut egui::Ui, series: &[(f64, Option<f64>)], x_label: &str, y_label: &str) {
+    let pts: Vec<(f64, f64)> = series
+        .iter()
+        .filter_map(|(x, y)| y.map(|y| (*x, y)))
+        .collect();
+    if pts.len() < 2 {
+        ui.label(theme::small(tr(
+            "No samples on the surface / no result yet — run the analysis and check the probe path.",
+        )));
+        return;
+    }
+    let width = ui.available_width().clamp(320.0, 560.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 200.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let (mut xmin, mut xmax, mut ymin, mut ymax) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for (x, y) in &pts {
+        xmin = xmin.min(*x);
+        xmax = xmax.max(*x);
+        ymin = ymin.min(*y);
+        ymax = ymax.max(*y);
+    }
+    if xmax <= xmin {
+        xmax = xmin + 1.0;
+    }
+    if ymax <= ymin {
+        ymax = ymin + 1.0;
+    }
+    let pad_x = 0.04 * (xmax - xmin);
+    let pad_y = 0.12 * (ymax - ymin);
+    let (xmin, xmax, ymin, ymax) = (xmin - pad_x, xmax + pad_x, ymin - pad_y, ymax + pad_y);
+    let map = |x: f64, y: f64| {
+        egui::pos2(
+            rect.left() + ((x - xmin) / (xmax - xmin)) as f32 * rect.width(),
+            rect.bottom() - ((y - ymin) / (ymax - ymin)) as f32 * rect.height(),
+        )
+    };
+    let axis = ui.visuals().weak_text_color();
+    painter.rect_stroke(
+        rect,
+        2.0,
+        egui::Stroke::new(1.0, axis),
+        egui::StrokeKind::Inside,
+    );
+    if ymin < 0.0 && ymax > 0.0 {
+        painter.line_segment(
+            [map(xmin, 0.0), map(xmax, 0.0)],
+            egui::Stroke::new(0.5, axis),
+        );
+    }
+    let col = egui::Color32::from_rgb(60, 140, 220);
+    let mut prev: Option<egui::Pos2> = None;
+    for (x, y) in series {
+        match y {
+            Some(y) => {
+                let p = map(*x, *y);
+                if let Some(q) = prev {
+                    painter.line_segment([q, p], egui::Stroke::new(1.8, col));
+                }
+                prev = Some(p);
+            }
+            None => prev = None,
+        }
+    }
+    let font = egui::FontId::proportional(11.0);
+    painter.text(
+        rect.right_bottom() + egui::vec2(-4.0, -14.0),
+        egui::Align2::RIGHT_BOTTOM,
+        format!("{x_label}  [{} … {}]", fmt_num(xmin), fmt_num(xmax)),
+        font.clone(),
+        axis,
+    );
+    painter.text(
+        rect.left_top() + egui::vec2(4.0, 2.0),
+        egui::Align2::LEFT_TOP,
+        format!("{y_label}  [{} … {}]", fmt_num(ymin), fmt_num(ymax)),
+        font,
+        axis,
+    );
+}
+
+/// Contour / extrema settings block shared by the probe dialog.
+fn post_viz_settings_ui(ui: &mut egui::Ui, pv: &mut PostVizSettings) {
+    ui.label(egui::RichText::new(tr("Contour lines & extrema")).strong());
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut pv.contour_lines, tr("Contour lines"));
+        ui.add_enabled_ui(pv.contour_lines, |ui| {
+            ui.label(tr("Levels"));
+            ui.add(egui::DragValue::new(&mut pv.contour_levels).range(rv::CONTOUR_LEVELS));
+            ui.checkbox(&mut pv.contour_labels, tr("Labels"));
+            ui.label(tr("Line width (px)"));
+            ui.add(
+                egui::DragValue::new(&mut pv.contour_width)
+                    .range(rv::CONTOUR_WIDTH)
+                    .speed(0.1),
+            );
+        });
+    });
+    ui.checkbox(&mut pv.extrema_markers, tr("Extrema markers (max / min)"));
+    ui.label(theme::small(tr(
+        "Lines are level sets of the nodal-averaged contour field (marching triangles); isosurfaces are not implemented (partial).",
+    )));
+}
+
+fn probe_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    if !app.results_view.probe_dialog {
+        return;
+    }
+    if app.results_view.probe_points_text.is_empty() {
+        app.results_view.probe_points_text = points_text(&default_probe_points(app));
+    }
+    let mut source = app.results_view.probe_source;
+    let mut component = app.results_view.probe_component;
+    let mut text = app.results_view.probe_points_text.clone();
+    let mut pv = app.post_viz();
+    let pv_before = pv;
+    let units = app.display_units();
+    let n = pv.probe_samples as usize;
+    // Compute the curve before the window (immutable borrow of `app`).
+    let points = parse_points(&text);
+    let beam = (source == ProbeSource::Beam)
+        .then(|| probe_beam(app, n))
+        .flatten();
+    let poly = match (source, &points) {
+        (ProbeSource::Polyline, Some(pts)) => probe_polyline(app, pts, n),
+        _ => None,
+    };
+    let path: Vec<[f64; 3]> = match source {
+        ProbeSource::Beam => beam.as_ref().map(|b| b.2.clone()).unwrap_or_default(),
+        ProbeSource::Polyline => points.clone().unwrap_or_default(),
+    };
+    let mut open = true;
+    let mut export = false;
+    let mut reset_points = false;
+    let id = egui::Id::unique("nx_probe_dialog");
+    egui::Window::new(trs(RvCmd::Probe.label()))
+        .id(id)
+        .resizable(false)
+        .default_pos(egui::pos2(820.0, 180.0))
+        .dockable(ctx, id, trs(RvCmd::Probe.label()))
+        .open(&mut open)
+        .show_scrolled(ctx, |ui| {
+            ui.set_max_width(580.0);
+            ui.horizontal_wrapped(|ui| {
+                for s in ProbeSource::ALL {
+                    ui.radio_value(&mut source, s, trs(s.label()));
+                }
+            });
+            match source {
+                ProbeSource::Beam => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("Component"));
+                        for c in BeamComponent::ALL {
+                            ui.radio_value(&mut component, c, c.label());
+                        }
+                    });
+                    match &beam {
+                        Some((samples, mid, _)) => {
+                            ui.label(theme::small(trf!(
+                                "Member {} · {} samples · same sampler as hover values",
+                                "单元 {} · {} 个采样点 · 与悬停读数同一采样器",
+                                mid,
+                                samples.len()
+                            )));
+                            let q = if component.is_moment() {
+                                Quantity::Moment
+                            } else {
+                                Quantity::Force
+                            };
+                            let series: Vec<(f64, Option<f64>)> = samples
+                                .iter()
+                                .map(|(x, f)| {
+                                    (
+                                        units.to_display(Quantity::Length, *x),
+                                        Some(units.to_display(q, component.value(f))),
+                                    )
+                                })
+                                .collect();
+                            probe_plot(
+                                ui,
+                                &series,
+                                &format!("x ({})", units.label(Quantity::Length)),
+                                &format!("{} ({})", component.label(), units.label(q)),
+                            );
+                            let vals: Vec<f64> =
+                                samples.iter().map(|(_, f)| component.value(f)).collect();
+                            let (lo, hi) = (
+                                vals.iter().copied().fold(f64::INFINITY, f64::min),
+                                vals.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                            );
+                            ui.label(trf!(
+                                "min {} · max {} {}",
+                                "最小 {} · 最大 {} {}",
+                                fmt_num(units.to_display(q, lo)),
+                                fmt_num(units.to_display(q, hi)),
+                                units.label(q)
+                            ));
+                        }
+                        None => {
+                            ui.label(theme::small(tr(
+                                "No member result yet — run the analysis first.",
+                            )));
+                        }
+                    }
+                }
+                ProbeSource::Polyline => {
+                    ui.label(tr("Polyline points (x,y,z; …)"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut text)
+                            .desired_width(540.0)
+                            .hint_text("0,0,0; 10,5,0"),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(tr("Reset to model diagonal")).clicked() {
+                            reset_points = true;
+                        }
+                        if points.is_none() {
+                            ui.colored_label(
+                                ui.visuals().warn_fg_color,
+                                tr("Cannot parse points — use x,y,z; x,y,z"),
+                            );
+                        }
+                    });
+                    match &poly {
+                        Some((samples, label, q)) => {
+                            ui.label(theme::small(trf!(
+                                "{} · {} samples · barycentric on the contour field (as hover)",
+                                "{} · {} 个采样点 · 云图场重心插值（同悬停读数）",
+                                label,
+                                samples.len()
+                            )));
+                            let series: Vec<(f64, Option<f64>)> = samples
+                                .iter()
+                                .map(|p| {
+                                    (
+                                        units.to_display(Quantity::Length, p.s),
+                                        p.value.map(|v| units.to_display(*q, v)),
+                                    )
+                                })
+                                .collect();
+                            probe_plot(
+                                ui,
+                                &series,
+                                &format!(
+                                    "{} ({})",
+                                    tr("distance"),
+                                    units.label(Quantity::Length)
+                                ),
+                                &format!("{label} ({})", units.label(*q)),
+                            );
+                            let vals: Vec<f64> =
+                                samples.iter().filter_map(|p| p.value).collect();
+                            if !vals.is_empty() {
+                                let (lo, hi) = (
+                                    vals.iter().copied().fold(f64::INFINITY, f64::min),
+                                    vals.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                                );
+                                ui.label(trf!(
+                                    "min {} · max {} {}",
+                                    "最小 {} · 最大 {} {}",
+                                    fmt_num(units.to_display(*q, lo)),
+                                    fmt_num(units.to_display(*q, hi)),
+                                    units.label(*q)
+                                ));
+                            }
+                        }
+                        None => {
+                            ui.label(theme::small(tr(
+                                "Turn on a plate / solid contour first (Results), then probe its field.",
+                            )));
+                        }
+                    }
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Samples"));
+                ui.add(egui::DragValue::new(&mut pv.probe_samples).range(rv::PROBE_SAMPLES));
+                if ui
+                    .add_enabled(beam.is_some() || poly.is_some(), egui::Button::new(tr("Export CSV")))
+                    .clicked()
+                {
+                    export = true;
+                }
+            });
+            ui.separator();
+            post_viz_settings_ui(ui, &mut pv);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(!pv.is_default(), egui::Button::new(tr("Reset")))
+                    .clicked()
+                {
+                    pv = PostVizSettings::default();
+                }
+            });
+            ui.label(theme::small(tr(
+                "Settings are saved in the project file. CSV values are SI.",
+            )));
+        });
+    app.results_view.probe_source = source;
+    app.results_view.probe_component = component;
+    app.results_view.probe_points_text = if reset_points {
+        points_text(&default_probe_points(app))
+    } else {
+        text
+    };
+    app.results_view.probe_path = path;
+    if pv != pv_before {
+        app.snapview.named.post_viz = pv.sanitised();
+    }
+    if export {
+        match source {
+            ProbeSource::Beam => {
+                if let Some((samples, mid, _)) = &beam {
+                    let csv = post_viz::beam_probe_csv(samples);
+                    export_csv(app, &format!("probe-member-{mid}.csv"), &csv);
+                }
+            }
+            ProbeSource::Polyline => {
+                if let Some((samples, _, _)) = &poly {
+                    let csv = post_viz::probe_csv(samples);
+                    export_csv(app, "probe-polyline.csv", &csv);
+                }
+            }
+        }
+    }
+    app.results_view.probe_dialog = open;
+}
+
+/// Section-cut resultant + along-cut distribution for the current cut:
+/// `(resultant, distribution (u, value SI), component label, quantity)`.
+fn section_resultant(
+    app: &ViewportApp,
+    samples: usize,
+) -> Option<(
+    post_viz::SectionResultant,
+    Vec<(f64, f64)>,
+    String,
+    Quantity,
+)> {
+    let (scene, r) = (app.scene.as_ref()?, app.analysis_result()?);
+    let cut = &app.display.section_cut;
+    let n = cut.unit_normal()?;
+    let offset = cut.offset;
+    let mut contribs = Vec::new();
+    let mut members = 0usize;
+    for mi in 0..scene.n_members() {
+        let (ni, nj) = scene.member_nodes[mi];
+        let (pa, pb) = (scene.node_positions[ni], scene.node_positions[nj]);
+        let (da, db) = (
+            n[0] * pa[0] + n[1] * pa[1] + n[2] * pa[2] - offset,
+            n[0] * pb[0] + n[1] * pb[1] + n[2] * pb[2] - offset,
+        );
+        if !((da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0) || (da == 0.0 && db > 0.0)) {
+            continue;
+        }
+        let xi = if da == 0.0 { 0.0 } else { da / (da - db) };
+        let (Some(f), Some(axes)) = (
+            scene.member_section_forces_closed(mi, xi, r),
+            scene.member_local_axes(mi),
+        ) else {
+            continue;
+        };
+        if let Some(c) = post_viz::member_cut(pa, pb, axes, &f, n, offset) {
+            contribs.push(c);
+            members += 1;
+        }
+    }
+    let mut plates = 0usize;
+    let mut segs: Vec<([f64; 3], [f64; 3])> = Vec::new();
+    for sr in &r.shell_results {
+        let Some(corners) = sr
+            .nodes
+            .iter()
+            .map(|&nd| scene.node_positions.get(nd).copied())
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        if sr.at_nodes.len() != corners.len() {
+            continue;
+        }
+        let nodal: Vec<[f64; 8]> = sr
+            .at_nodes
+            .iter()
+            .map(|p| {
+                let x = p.resultants;
+                [x.nx, x.ny, x.nxy, x.mx, x.my, x.mxy, x.qx, x.qy]
+            })
+            .collect();
+        if let Some(c) = post_viz::plate_cut(&corners, sr.local_axes, &nodal, n, offset) {
+            // A plane through a shared plate edge yields the same segment
+            // from both neighbours: count it once.
+            let dup = c.seg.is_some_and(|(a, b)| {
+                segs.iter().any(|(x, y)| {
+                    let close = |p: [f64; 3], q: [f64; 3]| {
+                        (p[0] - q[0]).abs() < 1e-9
+                            && (p[1] - q[1]).abs() < 1e-9
+                            && (p[2] - q[2]).abs() < 1e-9
+                    };
+                    (close(a, *x) && close(b, *y)) || (close(a, *y) && close(b, *x))
+                })
+            });
+            if !dup {
+                if let Some(seg) = c.seg {
+                    segs.push(seg);
+                }
+                contribs.push(c);
+                plates += 1;
+            }
+        }
+    }
+    let resultant = post_viz::combine_cut(&contribs, n, offset, members, plates);
+    // Along-cut distribution of the displayed plate component (Mx default).
+    let comp = app.plate_display.contour.unwrap_or(ShellComponent::Mx);
+    let values = structural_analysis::nodal_averaged_shell_results(r, comp);
+    let faces = &app.plate_scene.plates;
+    let per_seg = (samples / segs.len().max(1)).max(2);
+    let mut dist: Vec<(f64, f64)> = Vec::new();
+    for (a, b) in &segs {
+        for p in post_viz::sample_polyline(&[*a, *b], per_seg, |p| {
+            post_viz::surface_value(faces, &scene.node_positions, &values, p)
+        }) {
+            if let Some(v) = p.value {
+                let rel = [
+                    p.pos[0] - resultant.plane_point[0],
+                    p.pos[1] - resultant.plane_point[1],
+                    p.pos[2] - resultant.plane_point[2],
+                ];
+                let u = rel[0] * resultant.basis_u[0]
+                    + rel[1] * resultant.basis_u[1]
+                    + rel[2] * resultant.basis_u[2];
+                dist.push((u, v));
+            }
+        }
+    }
+    dist.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Some((
+        resultant,
+        dist,
+        trs(shell_component_label(comp)).to_string(),
+        shell_component_quantity(comp),
+    ))
+}
+
+fn section_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    if !app.results_view.section_dialog {
+        return;
+    }
+    let mut pv = app.post_viz();
+    let pv_before = pv;
+    let units = app.display_units();
+    let cut = app.display.section_cut.clone();
+    let computed = section_resultant(app, pv.section_samples as usize);
+    let range = app.cut_range();
+    let mut open = true;
+    let mut export = false;
+    let mut set_enabled: Option<bool> = None;
+    let mut set_axis: Option<viewport_poc::display::CutAxis> = None;
+    let mut offset = cut.offset;
+    let mut flip = cut.flip;
+    let id = egui::Id::unique("nx_section_resultant_dialog");
+    egui::Window::new(trs(RvCmd::SectionResultant.label()))
+        .id(id)
+        .resizable(false)
+        .default_pos(egui::pos2(820.0, 200.0))
+        .dockable(ctx, id, trs(RvCmd::SectionResultant.label()))
+        .open(&mut open)
+        .show_scrolled(ctx, |ui| {
+            ui.set_max_width(580.0);
+            ui.horizontal_wrapped(|ui| {
+                let mut enabled = cut.enabled;
+                if ui.checkbox(&mut enabled, tr("Section cut on")).changed() {
+                    set_enabled = Some(enabled);
+                }
+                ui.label(tr("Axis"));
+                for a in viewport_poc::display::CutAxis::ALL {
+                    if ui.radio(cut.axis == a && cut.normal.is_none(), a.label()).clicked() {
+                        set_axis = Some(a);
+                    }
+                }
+                ui.checkbox(&mut flip, tr("Flip kept side"));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(trf!(
+                    "Offset ({})",
+                    "偏移（{}）",
+                    units.label(Quantity::Length)
+                ));
+                let (lo, hi) = range.unwrap_or((-1.0, 1.0));
+                let mut disp = units.to_display(Quantity::Length, offset);
+                let dlo = units.to_display(Quantity::Length, lo);
+                let dhi = units.to_display(Quantity::Length, hi);
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut disp)
+                            .range(dlo.min(dhi)..=dlo.max(dhi))
+                            .speed(0.05),
+                    )
+                    .changed()
+                {
+                    offset = units.from_display(Quantity::Length, disp);
+                }
+                ui.label(tr("Samples"));
+                ui.add(
+                    egui::DragValue::new(&mut pv.section_samples).range(rv::PROBE_SAMPLES),
+                );
+            });
+            match &computed {
+                Some((r, dist, label, q)) => {
+                    ui.label(theme::small(trf!(
+                        "{} members + {} plates crossed · resultant about the plane point",
+                        "穿过 {} 个杆件 + {} 个板单元 · 合力对剖切面参考点取矩",
+                        r.members,
+                        r.plates
+                    )));
+                    let fq = Quantity::Force;
+                    let mq = Quantity::Moment;
+                    egui::Grid::new("nx_section_resultant_grid")
+                        .num_columns(4)
+                        .spacing([14.0, 3.0])
+                        .show(ui, |ui| {
+                            for (name, v, qty) in [
+                                ("N", r.n_force, fq),
+                                ("V_u", r.v_u, fq),
+                                ("V_v", r.v_v, fq),
+                                ("T", r.t_moment, mq),
+                                ("M_u", r.m_u, mq),
+                                ("M_v", r.m_v, mq),
+                            ] {
+                                ui.label(name);
+                                let shown = units.to_display(qty, v);
+                                ui.label(
+                                    egui::RichText::new(if shown.abs() < 1e-9 {
+                                        "0".to_string()
+                                    } else {
+                                        fmt_num(shown)
+                                    })
+                                    .monospace(),
+                                );
+                                ui.label(units.label(qty));
+                                ui.end_row();
+                            }
+                        });
+                    let snap = |v: f64| if v.abs() < 1e-9 { 0.0 } else { v };
+                    ui.label(theme::small(trf!(
+                        "Global F = ({}, {}, {}) {} · M = ({}, {}, {}) {}",
+                        "整体坐标 F =（{}, {}, {}）{} · M =（{}, {}, {}）{}",
+                        fmt_num(snap(units.to_display(fq, r.force[0]))),
+                        fmt_num(snap(units.to_display(fq, r.force[1]))),
+                        fmt_num(snap(units.to_display(fq, r.force[2]))),
+                        units.label(fq),
+                        fmt_num(snap(units.to_display(mq, r.moment[0]))),
+                        fmt_num(snap(units.to_display(mq, r.moment[1]))),
+                        fmt_num(snap(units.to_display(mq, r.moment[2]))),
+                        units.label(mq)
+                    )));
+                    if dist.len() >= 2 {
+                        ui.label(egui::RichText::new(tr("Distribution along the cut")).strong());
+                        let series: Vec<(f64, Option<f64>)> = dist
+                            .iter()
+                            .map(|(u, v)| {
+                                (
+                                    units.to_display(Quantity::Length, *u),
+                                    Some(units.to_display(*q, *v)),
+                                )
+                            })
+                            .collect();
+                        probe_plot(
+                            ui,
+                            &series,
+                            &format!("u ({})", units.label(Quantity::Length)),
+                            &format!("{label} ({})", units.label(*q)),
+                        );
+                    }
+                    if ui.button(tr("Export CSV")).clicked() {
+                        export = true;
+                    }
+                }
+                None => {
+                    ui.label(theme::small(tr(
+                        "No result yet — run the analysis first.",
+                    )));
+                }
+            }
+            ui.label(theme::small(tr(
+                "Partial: members contribute section forces at the crossing, plates the membrane / bending / shear traction integrated along the intersection (nodal resultants interpolated); solids are not included; a plane through a node / shared edge counts once. Sign: traction on the +normal face. CSV values are SI.",
+            )));
+        });
+    if let Some(on) = set_enabled {
+        app.set_cut_enabled(on);
+    }
+    if let Some(axis) = set_axis {
+        app.set_cut_axis(axis);
+    }
+    if offset != cut.offset {
+        app.display.section_cut.offset = offset;
+        app.display.section_cut.positioned = true;
+        app.sync_section_cut();
+    }
+    app.display.section_cut.flip = flip;
+    if pv != pv_before {
+        app.snapview.named.post_viz = pv.sanitised();
+    }
+    if export && let Some((r, dist, label, _)) = &computed {
+        let csv = post_viz::section_csv(r, dist, label);
+        export_csv(app, "section-resultant.csv", &csv);
+    }
+    app.results_view.section_dialog = open;
+}
+
+/// Debug screenshot hook (PP1): with `NX_PLATE_DEMO=1`,
+/// `NX_RESULTS_DEMO=pp1` shows the plate contour with the vertical
+/// legend, contour lines and extrema markers; `pp1_probe` adds the
+/// polyline probe dialog; `pp1_section` turns the section cut on and
+/// opens the section-resultant dialog.
+#[cfg(debug_assertions)]
+fn apply_pp1_demo(app: &mut ViewportApp, v: &str) {
+    app.plates_ui.draft = None;
+    app.bottom_dock_collapsed = true;
+    app.left_panel_collapsed = true;
+    app.inspector_collapsed = true;
+    app.module = crate::ui::module::WorkModule::Results;
+    if let Some(t) = crate::ui::nx::registry::tab_for_module(crate::ui::module::WorkModule::Results)
+    {
+        app.nx_tab = t;
+    }
+    app.snapview.named.post_viz = PostVizSettings::default();
+    app.display.show_node_labels = false;
+    app.fit_view_tight(2.0);
+    match v {
+        "pp1_probe" => {
+            app.results_view.probe_source = ProbeSource::Polyline;
+            app.results_view.probe_dialog = true;
+        }
+        "pp1_section" => {
+            app.set_cut_axis(viewport_poc::display::CutAxis::X);
+            app.set_cut_enabled(true);
+            app.results_view.section_dialog = true;
+        }
+        _ => {}
+    }
+}
+
 /// Debug screenshot hook (results round): `NX_RESULTS_DEMO=slider` (P8
 /// bridge solved, slider mid-way, inactive members grey), `wire` (same,
 /// wireframe), `csopts` (+ View Options for C.S.), `hover_moment` (final
@@ -1236,6 +2145,7 @@ pub fn apply_demo(app: &mut ViewportApp) {
         }
     };
     match v.as_str() {
+        "pp1" | "pp1_probe" | "pp1_section" => apply_pp1_demo(app, &v),
         "slider" | "wire" | "csopts" | "hover_moment" => {
             app.project.load_model(
                 "P8 demo bridge".into(),
@@ -1677,6 +2587,8 @@ mod tests {
         extra.extend(InactiveStyle::ALL.iter().map(|s| s.label()));
         extra.extend(StageResultSource::ALL.iter().map(|s| s.label()));
         extra.extend(OutOfRange::ALL.iter().map(|s| s.label()));
+        extra.extend(LegendOrientation::ALL.iter().map(|s| s.label()));
+        extra.extend(ProbeSource::ALL.iter().map(|s| s.label()));
         for s in extra {
             if viewport_poc::i18n::zh(s).is_none() {
                 missing.push(s.to_string());
