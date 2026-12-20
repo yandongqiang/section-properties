@@ -371,6 +371,29 @@ impl OutOfRange {
     }
 }
 
+/// Orientation of a colour legend (PP1 post-processing visualisation).
+/// Vertical (right side of the viewport) is the default; horizontal keeps
+/// the pre-PP1 layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LegendOrientation {
+    /// Vertical bar on the right, max at the top, tick labels to its left.
+    #[default]
+    Vertical,
+    /// Horizontal bar (displacement top-right, plate / solid top-left).
+    Horizontal,
+}
+
+impl LegendOrientation {
+    pub const ALL: [LegendOrientation; 2] =
+        [LegendOrientation::Vertical, LegendOrientation::Horizontal];
+    pub fn label(self) -> &'static str {
+        match self {
+            LegendOrientation::Vertical => "Vertical (right side)",
+            LegendOrientation::Horizontal => "Horizontal",
+        }
+    }
+}
+
 /// Legend of one result mode (key e.g. `"displacement"`, `"plate:Mx"`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -386,6 +409,14 @@ pub struct LegendSettings {
     /// Symmetric range `±max(|min|, |max|)` (signed quantities).
     pub symmetric: bool,
     pub out_of_range: OutOfRange,
+    /// Bar orientation (PP1; default vertical on the right).
+    pub orientation: LegendOrientation,
+    /// Bar length in points (PP1; GUI-editable, clamped on use).
+    pub length_px: f32,
+    /// Margin from the anchored viewport side in points (PP1).
+    pub offset_x: f32,
+    /// Margin from the viewport top in points (PP1; stacking adds to it).
+    pub offset_y: f32,
 }
 
 impl Default for LegendSettings {
@@ -398,9 +429,24 @@ impl Default for LegendSettings {
             divisions: 4,
             symmetric: false,
             out_of_range: OutOfRange::Clamp,
+            orientation: LegendOrientation::Vertical,
+            length_px: 260.0,
+            offset_x: 24.0,
+            offset_y: 16.0,
         }
     }
 }
+
+/// Bar length accepted by the GUI (points).
+pub const LEGEND_LENGTH_PX: std::ops::RangeInclusive<f32> = 120.0..=520.0;
+/// Legend margin accepted by the GUI (points).
+pub const LEGEND_OFFSET_PX: std::ops::RangeInclusive<f32> = 0.0..=240.0;
+/// Width of a vertical legend frame: tick labels + bar + padding.
+pub const LEGEND_VERTICAL_W: f32 = 118.0;
+/// Height of a horizontal legend frame (title + bar + tick labels).
+pub const LEGEND_HORIZONTAL_H: f32 = 56.0;
+/// Title band above the bar of a vertical legend.
+pub const LEGEND_TITLE_H: f32 = 20.0;
 
 /// Divisions accepted by the GUI.
 pub const LEGEND_DIVISIONS: std::ops::RangeInclusive<u32> = 1..=24;
@@ -475,6 +521,141 @@ impl LegendSettings {
             t = ((t * n).floor().min(n - 1.0) + 0.5) / n;
         }
         Ok(t)
+    }
+
+    /// Bar length clamped to the GUI range (non-finite → default).
+    pub fn length(&self) -> f32 {
+        if self.length_px.is_finite() {
+            self.length_px
+                .clamp(*LEGEND_LENGTH_PX.start(), *LEGEND_LENGTH_PX.end())
+        } else {
+            Self::default().length_px
+        }
+    }
+
+    /// Margins clamped to the GUI range (non-finite → default).
+    pub fn offsets(&self) -> (f32, f32) {
+        let d = Self::default();
+        let cl = |v: f32, dv: f32| {
+            if v.is_finite() {
+                v.clamp(*LEGEND_OFFSET_PX.start(), *LEGEND_OFFSET_PX.end())
+            } else {
+                dv
+            }
+        };
+        (cl(self.offset_x, d.offset_x), cl(self.offset_y, d.offset_y))
+    }
+
+    /// Frame size `(width, height)` in points for the current orientation.
+    pub fn frame_size(&self) -> (f32, f32) {
+        match self.orientation {
+            LegendOrientation::Vertical => {
+                (LEGEND_VERTICAL_W, self.length() + LEGEND_TITLE_H + 16.0)
+            }
+            LegendOrientation::Horizontal => (self.length() + 20.0, LEGEND_HORIZONTAL_H),
+        }
+    }
+
+    /// Frame top-left inside a viewport of `vw × vh` points.  `right` =
+    /// anchored to the right side (vertical legends and the displacement
+    /// legend; the plate / solid horizontal legend anchors left).
+    /// `stack` = extra downward shift when several vertical legends share
+    /// the right side (PP1 stacking: plate / solid first, displacement
+    /// below it), so frames never overlap.  The result is clamped into
+    /// the viewport when the frame fits.
+    pub fn frame_origin(&self, vw: f32, vh: f32, right: bool, stack: f32) -> (f32, f32) {
+        let (w, h) = self.frame_size();
+        let (ox, oy) = self.offsets();
+        let x = if right { vw - ox - w } else { ox };
+        let y = oy + stack.max(0.0);
+        (
+            x.clamp(0.0, (vw - w).max(0.0)),
+            y.clamp(0.0, (vh - h).max(0.0)),
+        )
+    }
+}
+
+/// Downward shift of the second vertical legend stacked under a first one
+/// of height `first_h` (frame height + gap); `0` when the first legend is
+/// horizontal (it sits top-left, the displacement legend top-right).
+pub fn legend_stack_offset(first: &LegendSettings) -> f32 {
+    match first.orientation {
+        LegendOrientation::Vertical => first.frame_size().1 + 10.0,
+        LegendOrientation::Horizontal => 0.0,
+    }
+}
+
+// ── Post-processing visualisation settings (PP1) ────────────────────────
+
+/// Contour lines / extrema markers / probe / section-resultant display
+/// settings (PP1).  Stored in the project file (`views.post_viz`), not
+/// written at defaults; every value is GUI-editable with a reset.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PostVizSettings {
+    /// Draw contour lines (marching triangles) on plate / solid contours.
+    pub contour_lines: bool,
+    /// Number of interior contour levels (equal spacing over the legend
+    /// range).
+    pub contour_levels: u32,
+    /// Numeric labels on contour lines (thinned in screen space).
+    pub contour_labels: bool,
+    /// Contour line width in points.
+    pub contour_width: f32,
+    /// Max / min markers with values on the displayed contour field.
+    pub extrema_markers: bool,
+    /// Probe sampling points along a beam axis / polyline.
+    pub probe_samples: u32,
+    /// Sampling points of the stress-distribution curve along a cut.
+    pub section_samples: u32,
+}
+
+impl Default for PostVizSettings {
+    fn default() -> Self {
+        Self {
+            contour_lines: true,
+            contour_levels: 8,
+            contour_labels: true,
+            contour_width: 1.2,
+            extrema_markers: true,
+            probe_samples: 41,
+            section_samples: 41,
+        }
+    }
+}
+
+/// Contour level count accepted by the GUI.
+pub const CONTOUR_LEVELS: std::ops::RangeInclusive<u32> = 1..=24;
+/// Probe / section sample count accepted by the GUI.
+pub const PROBE_SAMPLES: std::ops::RangeInclusive<u32> = 5..=201;
+/// Contour line width accepted by the GUI (points).
+pub const CONTOUR_WIDTH: std::ops::RangeInclusive<f32> = 0.5..=3.0;
+
+impl PostVizSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Sanitised copy (hand-edited project files cannot break the GUI).
+    pub fn sanitised(self) -> Self {
+        Self {
+            contour_levels: self
+                .contour_levels
+                .clamp(*CONTOUR_LEVELS.start(), *CONTOUR_LEVELS.end()),
+            contour_width: if self.contour_width.is_finite() {
+                self.contour_width
+                    .clamp(*CONTOUR_WIDTH.start(), *CONTOUR_WIDTH.end())
+            } else {
+                Self::default().contour_width
+            },
+            probe_samples: self
+                .probe_samples
+                .clamp(*PROBE_SAMPLES.start(), *PROBE_SAMPLES.end()),
+            section_samples: self
+                .section_samples
+                .clamp(*PROBE_SAMPLES.start(), *PROBE_SAMPLES.end()),
+            ..self
+        }
     }
 }
 
@@ -692,5 +873,66 @@ mod tests {
             nice_ticks(0.0, 10.0, 5),
             vec![0.0, 2.0, 4.0, 6.0, 8.0, 10.0]
         );
+    }
+
+    /// PP1: vertical is the default orientation, on the right; the
+    /// stacked second legend starts below the first frame (no overlap),
+    /// horizontal keeps the legacy left / right anchoring, and length /
+    /// offsets clamp to the GUI ranges.
+    #[test]
+    fn legend_vertical_default_and_stacking() {
+        let v = LegendSettings::default();
+        assert_eq!(v.orientation, LegendOrientation::Vertical);
+        let (vw, vh) = (1000.0f32, 700.0f32);
+        let (x, y) = v.frame_origin(vw, vh, true, 0.0);
+        let (w, h) = v.frame_size();
+        assert!(
+            (x + w - (vw - 24.0)).abs() < 1e-4,
+            "right anchored: {x}+{w}"
+        );
+        assert_eq!(y, 16.0);
+        assert!(h > w, "vertical frame is tall: {w}x{h}");
+        // Stacked displacement legend below the plate legend.
+        let stack = legend_stack_offset(&v);
+        let (_, y2) = v.frame_origin(vw, vh, true, stack);
+        assert!(y2 >= y + h, "stacked frame overlaps: {y2} < {} + {h}", y);
+        // Horizontal: no stacking, legacy height, left anchoring works.
+        let hz = LegendSettings {
+            orientation: LegendOrientation::Horizontal,
+            ..v
+        };
+        assert_eq!(legend_stack_offset(&hz), 0.0);
+        assert_eq!(hz.frame_size().1, LEGEND_HORIZONTAL_H);
+        assert_eq!(hz.frame_origin(vw, vh, false, 0.0), (24.0, 16.0));
+        // Length / offsets clamp; non-finite falls back to defaults.
+        let wild = LegendSettings {
+            length_px: 9999.0,
+            offset_x: -5.0,
+            offset_y: f32::NAN,
+            ..v
+        };
+        assert_eq!(wild.length(), *LEGEND_LENGTH_PX.end());
+        assert_eq!(wild.offsets(), (0.0, 16.0));
+        // A frame taller than the viewport clamps to the top.
+        let (_, y3) = v.frame_origin(300.0, 200.0, true, 500.0);
+        assert_eq!(y3, 0.0);
+    }
+
+    #[test]
+    fn post_viz_defaults_and_sanitise() {
+        let d = PostVizSettings::default();
+        assert!(d.is_default() && d.contour_lines && d.extrema_markers);
+        let bad = PostVizSettings {
+            contour_levels: 0,
+            contour_width: f32::INFINITY,
+            probe_samples: 10000,
+            section_samples: 1,
+            ..d
+        }
+        .sanitised();
+        assert_eq!(bad.contour_levels, 1);
+        assert_eq!(bad.contour_width, d.contour_width);
+        assert_eq!(bad.probe_samples, 201);
+        assert_eq!(bad.section_samples, 5);
     }
 }

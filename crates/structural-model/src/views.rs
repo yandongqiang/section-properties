@@ -121,6 +121,11 @@ pub struct ProjectViews {
     /// Additive: older files load with none, empty is not written.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub underlays: Vec<crate::dxf_model::UnderlayRef>,
+    /// Post-processing visualisation settings (PP1: contour lines,
+    /// extrema markers, probe / section sampling; not written at
+    /// defaults, older files load with defaults).
+    #[serde(skip_serializing_if = "crate::result_view::PostVizSettings::is_default")]
+    pub post_viz: crate::result_view::PostVizSettings,
 }
 
 impl ProjectViews {
@@ -133,6 +138,7 @@ impl ProjectViews {
             && self.mesh_quality.is_default()
             && self.free_mesh.is_default()
             && self.underlays.is_empty()
+            && self.post_viz.is_default()
     }
 
     /// Legend of a result mode (default when never edited).

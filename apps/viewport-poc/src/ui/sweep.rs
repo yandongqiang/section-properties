@@ -115,6 +115,8 @@ fn opens_dialog(cmd: Command) -> bool {
             | Command::Results(
                 super::nx::results_view::RvCmd::CsViewOptions
                     | super::nx::results_view::RvCmd::Legend
+                    | super::nx::results_view::RvCmd::Probe
+                    | super::nx::results_view::RvCmd::SectionResultant
             )
             | Command::AddSupport
             | Command::AddNodeLoad

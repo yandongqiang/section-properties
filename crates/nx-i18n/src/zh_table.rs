@@ -12268,4 +12268,92 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Max iterations", "最大迭代数"),
     ("Prediction exponent", "预测指数"),
     ("Nonlinear TH sub-step depth", "非线性时程子步深度"),
+    ("Bar length (px)", "色条长度（px）"),
+    ("Side offset (px)", "侧边偏移（px）"),
+    ("Top offset (px)", "顶部偏移（px）"),
+    (
+        "Vertical legends stack on the right (plate / solid above displacement) so they never overlap.",
+        "竖排图例在右侧堆叠（板/实体在上、位移在下），互不重叠。",
+    ),
+    (
+        "Per result type; saved in the project file. Defaults: vertical on the right, automatic range and ticks, clamp (GUI choices).",
+        "按结果类型分别设置，存入项目文件。默认：右侧竖排、自动范围与刻度、超限钳制（GUI 选择）。",
+    ),
+    ("Save CSV", "保存 CSV"),
+    (
+        "No samples on the surface / no result yet — run the analysis and check the probe path.",
+        "表面上无采样点 / 尚无结果——请先运行分析并检查探针路径。",
+    ),
+    ("Contour lines & extrema", "等值线与极值"),
+    ("Contour lines", "等值线"),
+    ("Levels", "等值线条数"),
+    ("Labels", "数值标注"),
+    ("Extrema markers (max / min)", "极值标记（最大/最小）"),
+    (
+        "Lines are level sets of the nodal-averaged contour field (marching triangles); isosurfaces are not implemented (partial).",
+        "等值线为节点平均云图场的等值线（marching triangles）；等值面未实现（partial）。",
+    ),
+    ("Component", "分量"),
+    (
+        "No member result yet — run the analysis first.",
+        "尚无杆件结果——请先运行分析。",
+    ),
+    ("Polyline points (x,y,z; …)", "折线点（x,y,z; …）"),
+    ("Reset to model diagonal", "重置为模型对角线"),
+    (
+        "Cannot parse points — use x,y,z; x,y,z",
+        "无法解析点坐标——请用 x,y,z; x,y,z 格式",
+    ),
+    ("distance", "距离"),
+    (
+        "Turn on a plate / solid contour first (Results), then probe its field.",
+        "请先在结果中打开板/实体云图，再探针采样其场值。",
+    ),
+    ("Samples", "采样点数"),
+    (
+        "Settings are saved in the project file. CSV values are SI.",
+        "设置存入项目文件。CSV 数值为 SI 单位。",
+    ),
+    ("Section cut on", "开启剖切面"),
+    ("Distribution along the cut", "沿剖切线分布"),
+    (
+        "No result yet — run the analysis first.",
+        "尚无结果——请先运行分析。",
+    ),
+    (
+        "Partial: members contribute section forces at the crossing, plates the membrane / bending / shear traction integrated along the intersection (nodal resultants interpolated); solids are not included; a plane through a node / shared edge counts once. Sign: traction on the +normal face. CSV values are SI.",
+        "Partial：杆件计入穿过处截面内力，板计入沿交线积分的膜力/弯矩/横向剪力牵引（节点内力插值）；实体不计入；平面过节点/共享边只计一次。符号：+法向面上的牵引。CSV 数值为 SI 单位。",
+    ),
+    ("Contour Lines", "等值线"),
+    ("Extrema Markers", "极值标记"),
+    ("Probe (Along-Line Sampling)", "探针（沿线采样）"),
+    ("Section Cut Resultant", "剖切合力"),
+    ("Vertical (right side)", "竖排（右侧）"),
+    ("Horizontal", "横排"),
+    ("Along selected member", "沿所选杆件"),
+    ("Along polyline (contour field)", "沿折线（云图场）"),
+    (
+        "extra (Civil NX: Contour legend options): per result type lock / manual min-max, divisions, symmetric ±, out-of-range colour; PP1 vertical on the right by default (horizontal optional), bar length / offsets editable, vertical legends stacked without overlap; saved in the project file",
+        "额外功能（Civil NX：云图图例选项）：按结果类型锁定/手动最小-最大、分段、对称 ±、超限色；PP1 默认右侧竖排（可切横排），色条长度/偏移可调，竖排图例堆叠不重叠；存项目文件",
+    ),
+    (
+        "extra (Civil NX: Contour): marching-triangle level lines with numeric labels on plate / solid surface contours, level count / labels / line width editable in the Probe dialog, saved in the project file (partial: nodal-averaged field, no isosurfaces)",
+        "额外功能（Civil NX：云图）：板/实体表面云图的 marching-triangle 等值线带数值标注，条数/标注/线宽在探针对话框可调，存项目文件（partial：节点平均场，无等值面）",
+    ),
+    (
+        "extra (not a Civil NX command): max / min location markers with values on the displayed contour field (partial: nodal extrema)",
+        "额外功能（非 Civil NX 命令）：所显示云图场的最大/最小位置标记与数值（partial：节点极值）",
+    ),
+    (
+        "extra (Civil NX: Plate Cutting Line Diagram): section forces along the selected member or contour-field values along an arbitrary polyline, curve + min/max + CSV export, sample count editable (partial: polyline points typed, no click-picking)",
+        "额外功能（Civil NX：板切割线图）：沿所选杆件截面内力或沿任意折线云图场值，曲线 + 最小/最大 + CSV 导出，采样点数可调（partial：折线点手输，无点击拾取）",
+    ),
+    (
+        "PP1 section-cut resultant: N / V / T / M integrated where the cut plane crosses members (section forces at the crossing) and plates (membrane / bending / shear traction along the intersection), along-cut distribution curve + CSV (partial: solids excluded, nodal resultants interpolated, sign = traction on the +normal face)",
+        "PP1 剖切合力：剖切面穿过杆件（穿过处截面内力）与板（沿交线膜力/弯矩/剪力牵引）积分 N / V / T / M，沿剖切线分布曲线 + CSV（partial：实体不计、节点内力插值、符号为 +法向面牵引）",
+    ),
+    (
+        "beam M / V / N diagrams; plate forces / moments (contour + table) via the sub-entry; no truss forces; cutting line via Probe / Section Cut Resultant (PP1)",
+        "梁 M / V / N 图；板内力/弯矩（云图+表）经子项；无桁架内力；切割线经探针/剖切合力（PP1）",
+    ),
 ];
