@@ -1824,3 +1824,56 @@
 {"en": "extra (Civil NX: Plate Cutting Line Diagram): section forces along the selected member or contour-field values along an arbitrary polyline, curve + min/max + CSV export, sample count editable (partial: polyline points typed, no click-picking)", "zh": "额外功能（Civil NX：板切割线图）：沿所选杆件截面内力或沿任意折线云图场值，曲线 + 最小/最大 + CSV 导出，采样点数可调（partial：折线点手输，无点击拾取）"}
 {"en": "PP1 section-cut resultant: N / V / T / M integrated where the cut plane crosses members (section forces at the crossing) and plates (membrane / bending / shear traction along the intersection), along-cut distribution curve + CSV (partial: solids excluded, nodal resultants interpolated, sign = traction on the +normal face)", "zh": "PP1 剖切合力：剖切面穿过杆件（穿过处截面内力）与板（沿交线膜力/弯矩/剪力牵引）积分 N / V / T / M，沿剖切线分布曲线 + CSV（partial：实体不计、节点内力插值、符号为 +法向面牵引）"}
 {"en": "beam M / V / N diagrams; plate forces / moments (contour + table) via the sub-entry; no truss forces; cutting line via Probe / Section Cut Resultant (PP1)", "zh": "梁 M / V / N 图；板内力/弯矩（云图+表）经子项；无桁架内力；切割线经探针/剖切合力（PP1）"}
+{"en": "Amplitude", "zh": "幅值"}
+{"en": "Axle markers and the current value follow the animation frame; ordinates at a shear jump take the travel-direction single-sided limit. The value counts the selected lane only (all lanes of the case are loaded in the viewport). Lane-load q covers the full lane in the animation (partial convention).", "zh": "轴重标记与当前量值随动画帧联动；剪力跳跃处纵标取行车方向单侧极限。量值仅计所选车道（视口中该工况全部车道均已加载）。动画中车道荷载 q 满布全车道（partial 约定）。"}
+{"en": "Crest factor", "zh": "峰值因子"}
+{"en": "Cross-combination envelope table", "zh": "跨组合包络表"}
+{"en": "Each component's value is the factored term that governed it; jumping shows the raw source result (factor labelled). A sub-combination governs as itself. Select a node / element in the viewport to inspect it.", "zh": "各分量值即起控制作用的带系数项；跳转显示源结果原始值（系数已标注）。子组合以自身为控制来源。在视口中选择节点/单元查看。"}
+{"en": "Envelope combination", "zh": "包络组合"}
+{"en": "Envelope value", "zh": "包络值"}
+{"en": "FFT amplitude spectrum, per-channel peak statistics and the SDOF floor response spectrum of the last time-history run (direct / modal / nonlinear). Run (background) re-runs the time history with the Time History settings. Absolute acceleration = relative + stored ground excitation (PP2a).", "zh": "上次时程运行（直接/振型/非线性）的 FFT 幅值谱、逐通道峰值统计与 SDOF 楼层反应谱。运行（后台）按时程设置重跑。绝对加速度 = 相对加速度 + 已存地面激励（PP2a）。"}
+{"en": "Floor response spectrum (SDOF on absolute acceleration)", "zh": "楼层反应谱（SDOF，输入绝对加速度）"}
+{"en": "Governing source", "zh": "控制来源"}
+{"en": "Hann window", "zh": "Hann 窗"}
+{"en": "Influence line linkage", "zh": "影响线联动"}
+{"en": "Jump", "zh": "跳转"}
+{"en": "Load the animation to link the axle positions to the influence line.", "zh": "加载动画后轴位与影响线联动。"}
+{"en": "Max side", "zh": "最大值侧"}
+{"en": "Min side", "zh": "最小值侧"}
+{"en": "No envelope combination result: define an Envelope (max / min / absmax) load combination and run the analysis.", "zh": "无包络组合结果：请定义包络（最大/最小/绝对最大）荷载组合并运行分析。"}
+{"en": "No moving-load result for the selected lane / component: define moving load cases and run the analysis.", "zh": "所选车道/分量无移动荷载结果：请定义移动荷载工况并运行分析。"}
+{"en": "No stored ground excitation (force excitation or old result): absolute acceleration equals relative.", "zh": "无已存地面激励（力激励或旧结果）：绝对加速度等于相对加速度。"}
+{"en": "No time-history result yet — Run (background) first.", "zh": "尚无时程结果——请先运行（后台）。"}
+{"en": "Partial: moving-load station source, plate / solid envelope sources and in-member ξ governing are not shown (end-force components only). Add / ABS / SRSS combinations have no governing source.", "zh": "Partial：移动荷载站位来源、板/实体包络来源与杆内 ξ 控制来源未显示（仅杆端力分量）。叠加/ABS/SRSS 组合无控制来源。"}
+{"en": "Peak statistics (output node / direction)", "zh": "峰值统计（输出节点/方向）"}
+{"en": "Peak time (s)", "zh": "峰值时刻 (s)"}
+{"en": "Plot f max (Hz, 0 = Nyquist)", "zh": "绘图 f 上限 (Hz，0 = Nyquist)"}
+{"en": "RMS", "zh": "均方根"}
+{"en": "Raw value", "zh": "原始值"}
+{"en": "Remove mean", "zh": "去均值"}
+{"en": "T max (s)", "zh": "T 上限 (s)"}
+{"en": "T min (s)", "zh": "T 下限 (s)"}
+{"en": "Envelope Governing Source", "zh": "包络控制来源"}
+{"en": "Time History Spectrum (FFT)", "zh": "时程频谱 (FFT)"}
+{"en": "Influence Line Linkage", "zh": "影响线联动"}
+{"en": "Combination Envelope Result Table", "zh": "组合包络结果表"}
+{"en": "Velocity", "zh": "速度"}
+{"en": "Acceleration (relative)", "zh": "加速度（相对）"}
+{"en": "Acceleration (absolute)", "zh": "加速度（绝对）"}
+{"en": "Ground acceleration", "zh": "地面加速度"}
+{"en": "Base shear", "zh": "基底剪力"}
+{"en": "Governing (min)", "zh": "控制来源（最小）"}
+{"en": "Governing (max)", "zh": "控制来源（最大）"}
+{"en": "Entity", "zh": "实体"}
+{"en": "f (Hz)", "zh": "f (Hz)"}
+{"en": "Periods", "zh": "周期点数"}
+{"en": "Sa (m/s²)", "zh": "Sa (m/s²)"}
+{"en": "Peak Sa", "zh": "峰值 Sa"}
+{"en": "I end", "zh": "I 端"}
+{"en": "J end", "zh": "J 端"}
+{"en": "extra (PP2a): hand-written radix-2 FFT amplitude spectrum (Hann + demean defaults, zero-pad partial), per-channel peak statistics, absolute-acceleration channel from the stored excitation, SDOF floor response spectrum scan, CSV export", "zh": "extra（PP2a）：自写 radix-2 FFT 幅值谱（Hann+去均值默认、补零 partial）、逐通道峰值统计、由已存激励得绝对加速度通道、SDOF 楼层反应谱扫描、CSV 导出"}
+{"en": "extra (PP2a): moving-load animation linked to the influence line — case/lane/component selection, axle markers in the 2D plot and viewport, current value incl. q integral, hover ordinate readout, travel-direction single-sided limit at shear jumps (partial: selected-lane value, lane q full-length animation convention)", "zh": "extra（PP2a）：移动荷载动画与影响线联动——工况/车道/分量选择、2D 图与视口轴位标记、含 q 积分的当前量值、悬停纵标读数、剪力跳跃行车方向单侧极限（partial：所选车道量值、车道 q 满布约定）"}
+{"en": "extra (PP2a): per-component governing term of an envelope combination (recomputed on demand, factor labelled, sub-combination jumps to itself, RS/moving/CS interval terms), click-to-jump, governing columns in the result tables + cross-combination envelope table (partial: no moving station / plate / solid / in-member xi source)", "zh": "extra（PP2a）：包络组合逐分量控制项（按需重算、系数标注、子组合跳自身、RS/移动/施工阶段区间项）、点击跳转、结果表控制来源列 + 跨组合包络表（partial：无移动站位/板/实体/杆内 ξ 来源）"}
+{"en": "extra (not a Civil NX command): tooltip with the value under the cursor — node displacements / reactions, beam N / V / T / M at the hovered station, plate contour value; PP2a envelope governing source per component; default on", "zh": "extra（非 Civil NX 命令）：光标处数值提示——节点位移/反力、悬停站位梁 N/V/T/M、板云图值；PP2a 包络逐分量控制来源；默认开"}
+{"en": "Displacement (relative)", "zh": "位移（相对）"}
+{"en": "Velocity (relative)", "zh": "速度（相对）"}

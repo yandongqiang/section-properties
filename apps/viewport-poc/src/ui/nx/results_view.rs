@@ -76,11 +76,13 @@ pub enum RvCmd {
     Probe,
     /// Section-cut resultant dialog (PP1).
     SectionResultant,
+    /// Envelope governing-source dialog (PP2a).
+    EnvelopeSource,
 }
 
 impl RvCmd {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [RvCmd; 10] = [
+    pub const ALL: [RvCmd; 11] = [
         RvCmd::CsViewOptions,
         RvCmd::Legend,
         RvCmd::ToggleHover,
@@ -91,6 +93,7 @@ impl RvCmd {
         RvCmd::ToggleExtrema,
         RvCmd::Probe,
         RvCmd::SectionResultant,
+        RvCmd::EnvelopeSource,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -105,6 +108,7 @@ impl RvCmd {
             RvCmd::ToggleExtrema => "Extrema Markers",
             RvCmd::Probe => "Probe (Along-Line Sampling)",
             RvCmd::SectionResultant => "Section Cut Resultant",
+            RvCmd::EnvelopeSource => "Envelope Governing Source",
         }
     }
 
@@ -120,6 +124,7 @@ impl RvCmd {
             RvCmd::ToggleExtrema => "results.extrema_markers",
             RvCmd::Probe => "results.probe",
             RvCmd::SectionResultant => "results.section_resultant",
+            RvCmd::EnvelopeSource => "results.envelope_source",
         }
     }
 }
@@ -181,6 +186,13 @@ pub struct ResultsViewUi {
     pub probe_dialog: bool,
     /// PP1 section-cut resultant dialog open.
     pub section_dialog: bool,
+    /// PP2a envelope governing-source dialog open.
+    pub envelope_dialog: bool,
+    /// Envelope combination shown in the governing dialog
+    /// (`None` = follow the active result / first envelope).
+    pub env_combo: Option<u32>,
+    /// Show the min side of an interval envelope combination.
+    pub env_side_min: bool,
     pub probe_source: ProbeSource,
     pub probe_component: BeamComponent,
     /// Polyline points as editable text (`x,y,z; x,y,z; …`, model units).
@@ -201,6 +213,9 @@ impl Default for ResultsViewUi {
             demo_hover: None,
             probe_dialog: false,
             section_dialog: false,
+            envelope_dialog: false,
+            env_combo: None,
+            env_side_min: false,
             probe_source: ProbeSource::Beam,
             probe_component: BeamComponent::Mz,
             probe_points_text: String::new(),
@@ -211,7 +226,11 @@ impl Default for ResultsViewUi {
 
 impl ResultsViewUi {
     pub fn any_dialog_open(&self) -> bool {
-        self.cs_dialog || self.legend_dialog || self.probe_dialog || self.section_dialog
+        self.cs_dialog
+            || self.legend_dialog
+            || self.probe_dialog
+            || self.section_dialog
+            || self.envelope_dialog
     }
 
     pub fn close_dialogs(&mut self) {
@@ -219,6 +238,7 @@ impl ResultsViewUi {
         self.legend_dialog = false;
         self.probe_dialog = false;
         self.section_dialog = false;
+        self.envelope_dialog = false;
     }
 }
 
@@ -427,6 +447,7 @@ impl ViewportApp {
             }
             RvCmd::Probe => self.results_view.probe_dialog = true,
             RvCmd::SectionResultant => self.results_view.section_dialog = true,
+            RvCmd::EnvelopeSource => self.results_view.envelope_dialog = true,
         }
     }
 
@@ -888,6 +909,11 @@ pub fn hover_tooltip(
     let mut rows: (String, Vec<(String, String)>) = (String::new(), Vec::new());
     if let Some(v) = &value {
         rows = tooltip_rows(v, units);
+        // PP2a: when an envelope combination is displayed, each
+        // component row gains its governing source (hover display;
+        // click-to-jump lives in the Envelope Governing Source
+        // dialog and the result tables).
+        append_governing_rows(app, v, &mut rows.1);
     } else if app.view_prefs.hover_info
         && let Some(line) = info_line(app, target, units)
     {
@@ -1100,6 +1126,355 @@ fn tooltip_rows(
     }
 }
 
+// ── PP2a: envelope governing source ──────────────────────────────────
+
+/// `name (kind) ×factor` label of a governing term.
+pub(crate) fn governing_label(g: &viewport_poc::envelope::Governing) -> String {
+    format!(
+        "{} ({}) \u{d7}{}",
+        g.source.name(),
+        g.source.kind_tag(),
+        fmt_num(g.factor)
+    )
+}
+
+/// The displayed result when it is an envelope combination:
+/// `(combination id, side)`.
+fn active_envelope(
+    app: &ViewportApp,
+) -> Option<(
+    viewport_poc::edit_model::LoadCaseId,
+    viewport_poc::envelope::EnvelopeSide,
+)> {
+    use viewport_poc::envelope::EnvelopeSide;
+    let side = match app.project.active_result_kind() {
+        ActiveResult::Combination => EnvelopeSide::Max,
+        ActiveResult::CombinationMin => EnvelopeSide::Min,
+        _ => return None,
+    };
+    let id = app.project.active_result_id();
+    let model = app.project.model.as_ref()?;
+    model
+        .loads()
+        .combo_kind(id.0)
+        .is_envelope()
+        .then_some((id, side))
+}
+
+/// Append governing-source rows to a hover tooltip (PP2a).  Node
+/// rows gain `\u{2190} source` per component; a member hover gains
+/// the governing sources of the nearer end's end-force components
+/// (in-member \u{3be} governing is deferred — partial).
+fn append_governing_rows(app: &ViewportApp, v: &HoverValue, rows: &mut Vec<(String, String)>) {
+    use viewport_poc::envelope::{ResultComponent, governing_source};
+    let Some((combo, side)) = active_envelope(app) else {
+        return;
+    };
+    let (Some(model), Some(an)) = (app.project.model.as_ref(), app.project.analysis.as_ref())
+    else {
+        return;
+    };
+    if app.project.analysis_status() != AnalysisStatus::Current {
+        return;
+    }
+    let gov = |c: ResultComponent| {
+        governing_source(model, an, combo, c, side).map(|g| governing_label(&g))
+    };
+    match v {
+        HoverValue::NodeDisplacement { id, .. } | HoverValue::NodeReaction { id, .. } => {
+            let Some(ni) = model.node_index(viewport_poc::edit_model::NodeId(*id)) else {
+                return;
+            };
+            let disp = matches!(v, HoverValue::NodeDisplacement { .. });
+            for (a, row) in rows.iter_mut().enumerate() {
+                let c = if disp {
+                    ResultComponent::Displacement { node: ni, dof: a }
+                } else {
+                    ResultComponent::Reaction { node: ni, dof: a }
+                };
+                if let Some(label) = gov(c) {
+                    row.1 = format!("{}  \u{2190} {}", row.1, label);
+                }
+            }
+        }
+        HoverValue::Member { id, x, l, .. } => {
+            let Some(mi) = model.member_index(viewport_poc::edit_model::MemberId(*id)) else {
+                return;
+            };
+            let (part, off) = if *l > 0.0 && x / l > 0.5 {
+                ("J", 6)
+            } else {
+                ("I", 0)
+            };
+            const NAMES: [&str; 6] = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"];
+            for (a, name) in NAMES.iter().enumerate() {
+                if let Some(label) = gov(ResultComponent::MemberEndForce {
+                    member: mi,
+                    index: off + a,
+                }) {
+                    rows.push((
+                        trf!("Governing ({} end) {}", "控制来源（{} 端）{}", part, name),
+                        label,
+                    ));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// PP2a envelope governing-source dialog: pick an envelope
+/// combination (and side), see per-component governing terms for the
+/// selected node / member, click to jump to the source result.
+fn envelope_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    use viewport_poc::envelope::{EnvelopeSide, Governing, ResultComponent, governing_source};
+    if !app.results_view.envelope_dialog {
+        return;
+    }
+    let units = app.display_units();
+    let current = app.project.analysis_status() == AnalysisStatus::Current;
+    // Envelope combinations (id, name, kind label, has min side).
+    let combos: Vec<(u32, String, &'static str, bool)> =
+        match (app.project.model.as_ref(), app.project.analysis.as_ref()) {
+            (Some(model), Some(an)) if current => an
+                .combinations
+                .iter()
+                .filter(|c| model.loads().combo_kind(c.combination.0).is_envelope())
+                .map(|c| {
+                    (
+                        c.combination.0,
+                        c.name.clone(),
+                        model.loads().combo_kind(c.combination.0).label(),
+                        c.min.is_some(),
+                    )
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+    let mut combo_id = app
+        .results_view
+        .env_combo
+        .filter(|id| combos.iter().any(|c| c.0 == *id))
+        .or_else(|| active_envelope(app).map(|(id, _)| id.0))
+        .or_else(|| combos.first().map(|c| c.0));
+    let mut side_min = app.results_view.env_side_min;
+    let has_min = combo_id
+        .and_then(|id| combos.iter().find(|c| c.0 == id))
+        .is_some_and(|c| c.3);
+    if !has_min {
+        side_min = false;
+    }
+    let side = if side_min {
+        EnvelopeSide::Min
+    } else {
+        EnvelopeSide::Max
+    };
+    // Selected node / member (fall back to the first of each so the
+    // dialog always shows something; the heading says which).
+    let (node_id, member_id) = (
+        app.selected.nodes().first().map(|n| n.0).or_else(|| {
+            app.project
+                .model
+                .as_ref()
+                .and_then(|m| m.nodes().first().map(|n| n.id.0))
+        }),
+        app.selected.members().first().map(|m| m.0).or_else(|| {
+            app.project
+                .model
+                .as_ref()
+                .and_then(|m| m.members().first().map(|m| m.id.0))
+        }),
+    );
+    // Rows: (section, component, value text, governing).
+    #[allow(clippy::type_complexity)]
+    let mut sections: Vec<(String, Vec<(String, String, String, Option<Governing>)>)> = Vec::new();
+    if let (Some(id), Some(model), Some(an)) = (
+        combo_id,
+        app.project.model.as_ref(),
+        app.project.analysis.as_ref(),
+    ) {
+        let combo = viewport_poc::edit_model::LoadCaseId(id);
+        let q = |qq: Quantity, x: f64| {
+            format!("{} {}", fmt_num(units.to_display(qq, x)), units.label(qq))
+                .trim_end()
+                .to_string()
+        };
+        let row = |name: &str, qq: Quantity, c: ResultComponent| {
+            let g = governing_source(model, an, combo, c, side);
+            let value = g
+                .as_ref()
+                .map(|g| q(qq, g.factored_value))
+                .unwrap_or_else(|| "-".into());
+            let raw = g
+                .as_ref()
+                .map(|g| q(qq, g.raw_value))
+                .unwrap_or_else(|| "-".into());
+            (name.to_string(), value, raw, g)
+        };
+        if let Some(nid) = node_id
+            && let Some(ni) = model.node_index(viewport_poc::edit_model::NodeId(nid))
+        {
+            const D: [&str; 6] = ["DX", "DY", "DZ", "RX", "RY", "RZ"];
+            const R: [&str; 6] = ["FX", "FY", "FZ", "MX", "MY", "MZ"];
+            let mut rows = Vec::new();
+            for (a, name) in D.iter().enumerate() {
+                rows.push(row(
+                    name,
+                    if a < 3 {
+                        Quantity::Length
+                    } else {
+                        Quantity::Rotation
+                    },
+                    ResultComponent::Displacement { node: ni, dof: a },
+                ));
+            }
+            for (a, name) in R.iter().enumerate() {
+                rows.push(row(
+                    name,
+                    if a < 3 {
+                        Quantity::Force
+                    } else {
+                        Quantity::Moment
+                    },
+                    ResultComponent::Reaction { node: ni, dof: a },
+                ));
+            }
+            sections.push((trf!("Node {}", "节点 {}", nid), rows));
+        }
+        if let Some(mid) = member_id
+            && let Some(mi) = model.member_index(viewport_poc::edit_model::MemberId(mid))
+        {
+            const F: [&str; 6] = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"];
+            let mut rows = Vec::new();
+            for (part, off) in [("I", 0usize), ("J", 6usize)] {
+                for (a, name) in F.iter().enumerate() {
+                    rows.push(row(
+                        &format!("{part} {name}"),
+                        if a < 3 {
+                            Quantity::Force
+                        } else {
+                            Quantity::Moment
+                        },
+                        ResultComponent::MemberEndForce {
+                            member: mi,
+                            index: off + a,
+                        },
+                    ));
+                }
+            }
+            sections.push((
+                trf!("Element {} (end forces)", "单元 {}（杆端力）", mid),
+                rows,
+            ));
+        }
+    }
+    let mut open = true;
+    let mut jump: Option<(ActiveResult, u32)> = None;
+    let mut open_table = false;
+    let id = egui::Id::unique("nx_envelope_source_dialog");
+    egui::Window::new(trs(RvCmd::EnvelopeSource.label()))
+        .id(id)
+        .resizable(false)
+        .default_pos(egui::pos2(800.0, 150.0))
+        .dockable(ctx, id, trs(RvCmd::EnvelopeSource.label()))
+        .open(&mut open)
+        .show_scrolled(ctx, |ui| {
+            ui.set_max_width(620.0);
+            if combos.is_empty() {
+                ui.label(theme::small(tr(
+                    "No envelope combination result: define an Envelope (max / min / absmax) load combination and run the analysis.",
+                )));
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Envelope combination"));
+                let cur = combo_id
+                    .and_then(|id| combos.iter().find(|c| c.0 == id))
+                    .map(|c| format!("{} ({})", c.1, trs(c.2)))
+                    .unwrap_or_default();
+                egui::ComboBox::from_id_salt("env_combo")
+                    .selected_text(cur)
+                    .show_ui(ui, |ui| {
+                        for c in &combos {
+                            ui.selectable_value(
+                                &mut combo_id,
+                                Some(c.0),
+                                format!("{} ({})", c.1, trs(c.2)),
+                            );
+                        }
+                    });
+                if has_min {
+                    ui.radio_value(&mut side_min, false, tr("Max side"));
+                    ui.radio_value(&mut side_min, true, tr("Min side"));
+                }
+            });
+            ui.label(theme::small(tr(
+                "Each component's value is the factored term that governed it; jumping shows the raw source result (factor labelled). A sub-combination governs as itself. Select a node / element in the viewport to inspect it.",
+            )));
+            for (title, rows) in &sections {
+                ui.strong(title);
+                egui::Grid::new(("env_grid", title))
+                    .num_columns(5)
+                    .spacing([10.0, 2.0])
+                    .striped(true)
+                    .show(ui, |ui| {
+                        ui.label(theme::small(tr("Component")));
+                        ui.label(theme::small(tr("Envelope value")));
+                        ui.label(theme::small(tr("Governing source")));
+                        ui.label(theme::small(tr("Raw value")));
+                        ui.label("");
+                        ui.end_row();
+                        for (name, value, raw, g) in rows {
+                            ui.label(theme::mono(name));
+                            ui.label(theme::mono(value));
+                            match g {
+                                Some(g) => {
+                                    ui.label(governing_label(g));
+                                    ui.label(theme::mono(raw));
+                                    if ui.small_button(tr("Jump")).clicked() {
+                                        jump = Some(g.source.jump_target());
+                                    }
+                                }
+                                None => {
+                                    ui.label("-");
+                                    ui.label("-");
+                                    ui.label("");
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr("Cross-combination envelope table")).clicked() {
+                    open_table = true;
+                }
+            });
+            ui.label(theme::small(tr(
+                "Partial: moving-load station source, plate / solid envelope sources and in-member \u{3be} governing are not shown (end-force components only). Add / ABS / SRSS combinations have no governing source.",
+            )));
+        });
+    app.results_view.envelope_dialog = open;
+    app.results_view.env_combo = combo_id;
+    app.results_view.env_side_min = side_min;
+    if open_table {
+        app.open_table(super::panes::TableKind::ResultEnvelope);
+    }
+    if let Some((kind, target)) = jump {
+        match kind {
+            ActiveResult::Case => {
+                app.project
+                    .set_active_case(viewport_poc::edit_model::LoadCaseId(target));
+            }
+            ActiveResult::Combination => {
+                app.project
+                    .set_active_combination(viewport_poc::edit_model::LoadCaseId(target));
+            }
+            other => app.project.set_active_dynamic(other, target),
+        }
+    }
+}
+
 // ── Dialogs ──────────────────────────────────────────────────────────────
 
 pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
@@ -1107,6 +1482,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     legend_dialog(app, ctx);
     probe_dialog(app, ctx);
     section_dialog(app, ctx);
+    envelope_dialog(app, ctx);
 }
 
 fn cs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
@@ -2145,6 +2521,73 @@ pub fn apply_demo(app: &mut ViewportApp) {
         }
     };
     match v.as_str() {
+        "pp2a_env" => {
+            // PP2a screenshot: portal with DL/LL/WL cases and an
+            // envelope-max combination; node + beam selected, the
+            // governing-source dialog open on the envelope result.
+            use viewport_poc::edit_model::{ComboTerm, NodalLoadSpec};
+            use viewport_poc::loads::ComboKind;
+            let mut m = viewport_poc::model::PresetModel::Portal.build_edit();
+            let dl = m.load_cases()[0].id;
+            let ll = m.add_load_case("LL").unwrap();
+            let wl = m.add_load_case("WL").unwrap();
+            let nodes: Vec<_> = m.nodes().iter().map(|n| n.id).collect();
+            m.set_active_case(ll).unwrap();
+            m.set_nodal_load(nodes[2], NodalLoadSpec::new(0.0, 0.0, -30e3, 0.0, 0.0, 0.0))
+                .unwrap();
+            m.set_nodal_load(nodes[3], NodalLoadSpec::new(0.0, 0.0, -45e3, 0.0, 0.0, 0.0))
+                .unwrap();
+            m.set_active_case(wl).unwrap();
+            m.set_nodal_load(nodes[2], NodalLoadSpec::new(18e3, 0.0, 0.0, 0.0, 0.0, 0.0))
+                .unwrap();
+            m.set_active_case(dl).unwrap();
+            let env = m.add_load_combination("ENV-ULS").unwrap();
+            m.set_combination_terms(
+                env,
+                vec![
+                    ComboTerm {
+                        case: dl,
+                        factor: 1.35,
+                    },
+                    ComboTerm {
+                        case: ll,
+                        factor: 1.4,
+                    },
+                    ComboTerm {
+                        case: wl,
+                        factor: 0.9,
+                    },
+                ],
+            )
+            .unwrap();
+            m.edit_loads(|d| {
+                d.combos.push(viewport_poc::loads::ComboExt {
+                    combo: env.0,
+                    kind: ComboKind::EnvelopeMax,
+                    sub: Vec::new(),
+                    dyn_terms: Vec::new(),
+                })
+            })
+            .unwrap();
+            let members: Vec<_> = m.members().iter().map(|x| x.id).collect();
+            app.project.load_model("PP2a envelope demo".into(), m);
+            app.history.clear();
+            app.rebuild_scene();
+            app.run_solve();
+            tab_results(app);
+            app.left_panel_collapsed = true;
+            app.inspector_collapsed = true;
+            app.bottom_dock_collapsed = true;
+            app.display.show_node_labels = false;
+            app.project.set_active_combination(env);
+            app.results_view.env_combo = Some(env.0);
+            app.results_view.envelope_dialog = true;
+            app.selected.clear();
+            app.selected.add_node(nodes[3]);
+            app.selected.add_member(members[1]);
+            app.camera.set_view(viewport_poc::camera::StandardView::Iso);
+            app.fit_view_tight(1.6);
+        }
         "pp1" | "pp1_probe" | "pp1_section" => apply_pp1_demo(app, &v),
         "slider" | "wire" | "csopts" | "hover_moment" => {
             app.project.load_model(

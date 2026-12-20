@@ -575,13 +575,13 @@ mod tests {
         for stage in WorkflowStage::ALL {
             assert!(stages.contains(&stage), "stage {stage:?} has a tab");
         }
-        // All 325 commands reachable through the palette registry.
-        assert_eq!(Command::ALL.len(), 325);
+        // All 328 commands reachable through the palette registry.
+        assert_eq!(Command::ALL.len(), 328);
         let located = Command::ALL
             .iter()
             .filter(|&&c| command_location(c).is_some())
             .count();
-        println!("commands with a Ribbon location: {located}/325");
+        println!("commands with a Ribbon location: {located}/328");
         assert!(
             located >= 250,
             "most commands carry a Ribbon location hint, got {located}"
@@ -706,6 +706,10 @@ mod tests {
         // Direction Force Sum (todo -> partial, section-cut resultant);
         // legend note deepened (vertical default / stacking)
         // -> 136/253/162 (551).
+        // PP2a data deepening adds Envelope Governing Source +
+        // Time History Spectrum (FFT) + Influence Line Linkage
+        // (partial, extra); hover note deepened
+        // -> 136/256/162 (554).
         // Rating's 10 placeholders carry a deferred/not-planned note
         // (yan decision 2026-12-14) but stay Todo: Status has no
         // deferred variant, so the counts above are unaffected.

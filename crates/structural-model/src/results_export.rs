@@ -302,41 +302,26 @@ pub fn beam_stress_table(model: &EditModel, an: &AnalysisResult) -> ResultTable 
 /// Combination envelope: component-wise min/max over the combinations
 /// (over the cases when there are no combinations), with the governing
 /// combination named.  Two tables: displacements, beam end forces.
+/// PP2a: computed through the typed
+/// [`crate::envelope::cross_combination_envelope`] derivation (the
+/// same source the Table window and hover show).
 pub fn envelope_tables(model: &EditModel, an: &AnalysisResult) -> Vec<ResultTable> {
-    let all = sets(an);
-    let combos: Vec<&Set> = all.iter().filter(|s| s.kind.starts_with("CB")).collect();
-    let pool: Vec<&Set> = if combos.is_empty() {
-        all.iter().collect()
-    } else {
-        combos
-    };
+    use crate::envelope::{ResultComponent, cross_combination_envelope};
+    let gov =
+        |g: &crate::envelope::Governing| format!("{} {}", g.source.name(), g.source.kind_tag());
     let mut disp_rows = Vec::new();
     for (ni, node) in model.nodes().iter().enumerate() {
         for (a, dof) in DOFS.iter().enumerate() {
-            let mut lo = (f64::INFINITY, String::new());
-            let mut hi = (f64::NEG_INFINITY, String::new());
-            for s in &pool {
-                let v = s
-                    .result
-                    .displacements
-                    .get(6 * ni + a)
-                    .copied()
-                    .unwrap_or(0.0);
-                if v < lo.0 {
-                    lo = (v, format!("{} {}", s.name, s.kind));
-                }
-                if v > hi.0 {
-                    hi = (v, format!("{} {}", s.name, s.kind));
-                }
-            }
-            if lo.0.is_finite() {
+            if let Some((lo, hi)) =
+                cross_combination_envelope(an, ResultComponent::Displacement { node: ni, dof: a })
+            {
                 disp_rows.push(vec![
                     node.id.0.to_string(),
                     (*dof).into(),
-                    fmt(lo.0),
-                    lo.1,
-                    fmt(hi.0),
-                    hi.1,
+                    fmt(lo.factored_value),
+                    gov(&lo),
+                    fmt(hi.factored_value),
+                    gov(&hi),
                 ]);
             }
         }
@@ -345,29 +330,21 @@ pub fn envelope_tables(model: &EditModel, an: &AnalysisResult) -> Vec<ResultTabl
     for (mi, m) in model.members().iter().enumerate() {
         for (part, off) in [("I", 0usize), ("J", 6usize)] {
             for a in 0..6 {
-                let mut lo = (f64::INFINITY, String::new());
-                let mut hi = (f64::NEG_INFINITY, String::new());
-                for s in &pool {
-                    let Some(e) = s.result.member_end_forces.get(mi) else {
-                        continue;
-                    };
-                    let v = e[off + a];
-                    if v < lo.0 {
-                        lo = (v, format!("{} {}", s.name, s.kind));
-                    }
-                    if v > hi.0 {
-                        hi = (v, format!("{} {}", s.name, s.kind));
-                    }
-                }
-                if lo.0.is_finite() {
+                if let Some((lo, hi)) = cross_combination_envelope(
+                    an,
+                    ResultComponent::MemberEndForce {
+                        member: mi,
+                        index: off + a,
+                    },
+                ) {
                     force_rows.push(vec![
                         m.id.0.to_string(),
                         part.into(),
                         FORCES[a].into(),
-                        fmt(lo.0),
-                        lo.1,
-                        fmt(hi.0),
-                        hi.1,
+                        fmt(lo.factored_value),
+                        gov(&lo),
+                        fmt(hi.factored_value),
+                        gov(&hi),
                     ]);
                 }
             }

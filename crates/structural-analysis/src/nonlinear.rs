@@ -2484,6 +2484,9 @@ pub struct NonlinearThResult {
     pub accel: Vec<Vec<f64>>,
     /// Base shear per global direction `r_d^T M a_abs` (N).
     pub base_shear: Vec<[f64; 3]>,
+    /// Ground-acceleration vector per stored sample (m/s², PP2a);
+    /// `accel` is relative, absolute = relative + ground component.
+    pub ground_accel: Vec<[f64; 3]>,
     pub peak_disp: f64,
     pub peak_time: f64,
     pub hinge_status: Vec<HingeStatus>,
@@ -2761,8 +2764,10 @@ pub fn nonlinear_time_history(
                   u: &[f64],
                   vel: &[f64],
                   accel: &[f64],
-                  ground: &[f64]| {
+                  ground: &[f64],
+                  ground_vec: [f64; 3]| {
         result.times.push(t);
+        result.ground_accel.push(ground_vec);
         let fu = full(u);
         for &v in &fu {
             if v.abs() > result.peak_disp {
@@ -2782,7 +2787,15 @@ pub fn nonlinear_time_history(
         result.base_shear.push(bs);
     };
     let (_, ground0) = exc_force(series[0]);
-    record(&mut result, 0.0, &u, &vel, &accel, &ground0);
+    record(
+        &mut result,
+        0.0,
+        &u,
+        &vel,
+        &accel,
+        &ground0,
+        exc.ground_vector(series[0]),
+    );
 
     // One Newmark step; returns false on Newton failure (state of
     // solver history is only committed on success by the caller
@@ -2947,6 +2960,7 @@ pub fn nonlinear_time_history(
             &vel,
             &accel,
             &ground,
+            exc.ground_vector(series[step]),
         );
     }
     result.iterations_total = iterations;

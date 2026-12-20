@@ -63,6 +63,48 @@ pub struct ThSettings {
     pub record_path: String,
     /// Output node id (0 = highest node).
     pub out_node: u32,
+    /// PP2a spectrum view: channel index into
+    /// `signal::ThChannel::ALL` (default absolute acceleration).
+    #[serde(default = "default_fft_channel")]
+    pub fft_channel: u8,
+    /// PP2a: Hann window on the FFT (default on).
+    #[serde(default = "yes")]
+    pub fft_hann: bool,
+    /// PP2a: demean before the FFT (default on).
+    #[serde(default = "yes")]
+    pub fft_demean: bool,
+    /// PP2a: FFT plot upper frequency (Hz); 0 = Nyquist.
+    #[serde(default)]
+    pub fft_f_max: f64,
+    /// PP2a floor response spectrum: SDOF damping ratio.
+    #[serde(default = "default_floor_zeta")]
+    pub floor_zeta: f64,
+    /// PP2a floor response spectrum period grid (s, log-spaced).
+    #[serde(default = "default_floor_t_min")]
+    pub floor_t_min: f64,
+    #[serde(default = "default_floor_t_max")]
+    pub floor_t_max: f64,
+    #[serde(default = "default_floor_count")]
+    pub floor_count: u32,
+}
+
+fn yes() -> bool {
+    true
+}
+fn default_fft_channel() -> u8 {
+    3 // AccelAbs
+}
+fn default_floor_zeta() -> f64 {
+    0.05
+}
+fn default_floor_t_min() -> f64 {
+    0.02
+}
+fn default_floor_t_max() -> f64 {
+    5.0
+}
+fn default_floor_count() -> u32 {
+    100
 }
 
 impl Default for ThSettings {
@@ -81,6 +123,14 @@ impl Default for ThSettings {
             source: GroundSource::Synthetic,
             record_path: String::new(),
             out_node: 0,
+            fft_channel: default_fft_channel(),
+            fft_hann: true,
+            fft_demean: true,
+            fft_f_max: 0.0,
+            floor_zeta: default_floor_zeta(),
+            floor_t_min: default_floor_t_min(),
+            floor_t_max: default_floor_t_max(),
+            floor_count: default_floor_count(),
         }
     }
 }
@@ -832,19 +882,27 @@ pub fn run_pushover(model: &EditModel) -> Result<AnalysisRoundOutput, String> {
 // CSV export
 // ---------------------------------------------------------------------------
 
-/// CSV of a time-history output (selected node/direction + base shear).
+/// CSV of a time-history output (selected node/direction + base
+/// shear).  PP2a: the acceleration columns are split into relative
+/// (what the solver stores), absolute (relative + ground) and the
+/// ground excitation itself — the old single `accel_m_s2` column was
+/// relative acceleration and read as absolute.
 pub fn th_csv(result: &TimeHistoryResult, node: usize, dir: usize) -> String {
     let mut out = String::from(
-        "time_s,disp_m,vel_m_s,accel_m_s2,base_shear_x_N,base_shear_y_N,base_shear_z_N\n",
+        "time_s,disp_m,vel_m_s,accel_rel_m_s2,accel_abs_m_s2,ground_accel_m_s2,base_shear_x_N,base_shear_y_N,base_shear_z_N\n",
     );
     for i in 0..result.times.len() {
         let dof = 6 * node + dir;
+        let rel = result.accel[i].get(dof).copied().unwrap_or(0.0);
+        let ground = result.ground_accel.get(i).map_or(0.0, |g| g[dir.min(2)]);
         out.push_str(&format!(
-            "{:.6},{:.8e},{:.8e},{:.8e},{:.3},{:.3},{:.3}\n",
+            "{:.6},{:.8e},{:.8e},{:.8e},{:.8e},{:.8e},{:.3},{:.3},{:.3}\n",
             result.times[i],
             result.disp[i].get(dof).copied().unwrap_or(0.0),
             result.vel[i].get(dof).copied().unwrap_or(0.0),
-            result.accel[i].get(dof).copied().unwrap_or(0.0),
+            rel,
+            rel + ground,
+            ground,
             result.base_shear[i][0],
             result.base_shear[i][1],
             result.base_shear[i][2]
@@ -857,16 +915,20 @@ pub fn th_csv(result: &TimeHistoryResult, node: usize, dir: usize) -> String {
 pub fn nonlinear_th_csv(out: &NonlinearThOutput, node: usize, dir: usize) -> String {
     let r = &out.result;
     let mut s = String::from(
-        "time_s,disp_m,vel_m_s,accel_m_s2,base_shear_x_N,base_shear_y_N,base_shear_z_N\n",
+        "time_s,disp_m,vel_m_s,accel_rel_m_s2,accel_abs_m_s2,ground_accel_m_s2,base_shear_x_N,base_shear_y_N,base_shear_z_N\n",
     );
     for i in 0..r.times.len() {
         let dof = 6 * node + dir;
+        let rel = r.accel[i].get(dof).copied().unwrap_or(0.0);
+        let ground = r.ground_accel.get(i).map_or(0.0, |g| g[dir.min(2)]);
         s.push_str(&format!(
-            "{:.6},{:.8e},{:.8e},{:.8e},{:.3},{:.3},{:.3}\n",
+            "{:.6},{:.8e},{:.8e},{:.8e},{:.8e},{:.8e},{:.3},{:.3},{:.3}\n",
             r.times[i],
             r.disp[i].get(dof).copied().unwrap_or(0.0),
             r.vel[i].get(dof).copied().unwrap_or(0.0),
-            r.accel[i].get(dof).copied().unwrap_or(0.0),
+            rel,
+            rel + ground,
+            ground,
             r.base_shear[i][0],
             r.base_shear[i][1],
             r.base_shear[i][2]
