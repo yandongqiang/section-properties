@@ -11,6 +11,22 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+### 后处理报告出图 PP3b（配筋剖面 DXF）Post-processing rebar DXF PP3b
+
+- **配筋剖面 DXF**（partial）：由 GB 50010 设计面积 As
+  推导建议选筋——首选直径 GUI 可编辑（梁 20 / 柱 22），
+  根数向上取整实配 ≥ 所需，净距校核（默认 ≥25 mm），
+  不足自动双排/多排（上限可编辑）或加大直径，逐面
+  显示利用率；柱对称配筋含侧筋。梁/柱矩形截面一构件
+  一剖面网格排版一张 DXF（mm，CIRCLE/TEXT 扩写，
+  OUTLINE/REBAR/STIRRUP/TEXT/DIM/LEGEND 图层，英文
+  代码 + 图例避 R12 中文 SHX 乱码），附中文 Markdown
+  清单；非矩形/非混凝土构件跳过并计数报告。对话框
+  带剖面预览（与 DXF 同几何）。partial：建议选筋未含
+  锚固/搭接/构造复核，T 形/圆形/板/平面配筋图延期。
+- 命令 331 → 332，注册表 136/259/162（557）→
+  136/260/162（558）。
+
 ### 后处理报告出图 PP3a（计算书 + 图纸图集）Post-processing report/atlas PP3a
 
 - **计算书生成器**（partial）：统一模板封面/目录/模型

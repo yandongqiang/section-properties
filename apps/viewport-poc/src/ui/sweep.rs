@@ -286,6 +286,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.capture.close_dialogs();
     app.report_ui.report_dialog = false;
     app.report_ui.atlas_dialog = false;
+    app.report_ui.rebar_dialog = false;
     app.bridge.draft = None;
     app.storey.draft = None;
     app.analysis_round.draft = None;
@@ -424,6 +425,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.capture.any_dialog_open()
         || app.report_ui.report_dialog
         || app.report_ui.atlas_dialog
+        || app.report_ui.rebar_dialog
         || app.analysis_round.draft.is_some()
 }
 

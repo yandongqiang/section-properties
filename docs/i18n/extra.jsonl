@@ -635,3 +635,19 @@
 {"en": "Cover page", "zh": "封面"}
 {"en": "Drawing frame", "zh": "图框"}
 {"en": "Side", "zh": "侧视"}
+{"en": "Reinforcement Section DXF", "zh": "配筋剖面 DXF"}
+{"en": "Preferred bar diameter (mm)", "zh": "首选纵筋直径 (mm)"}
+{"en": "Min clear spacing (mm)", "zh": "最小净距 (mm)"}
+{"en": "Row gap (mm)", "zh": "排间净距 (mm)"}
+{"en": "Max rows", "zh": "最多排数"}
+{"en": "Step diameter up to fit", "zh": "放不下自动加大直径"}
+{"en": "Use design required As", "zh": "使用设计所需 As"}
+{"en": "Sheet", "zh": "图纸"}
+{"en": "Columns per row", "zh": "每行剖面数"}
+{"en": "Text height (mm)", "zh": "字高 (mm)"}
+{"en": "Export DXF…", "zh": "导出 DXF…"}
+{"en": "Run RC design first", "zh": "先运行混凝土设计"}
+{"en": "Save reinforcement sections (DXF + Markdown list)", "zh": "保存配筋剖面（DXF + Markdown 清单）"}
+{"en": "No drawable beam/column rectangular RC sections (see skipped list)", "zh": "无可绘的梁/柱矩形混凝土剖面（见跳过清单）"}
+{"en": "Suggested bar selection (partial): count rounded up from design As so provided >= required, clear spacing checked, double rows / diameter step-up when needed; utilisation is shown per face. Beam/column rectangular sections only — other shapes are skipped and listed. DXF annotation is English codes + legend (R12 Chinese needs an SHX font); the companion Markdown list carries the Chinese explanation. Verify before construction. Settings are saved in the project file.", "zh": "建议选筋（partial）：由设计 As 向上取整根数，实配 ≥ 所需；净距校核，放不下自动双排/加大直径；逐面显示利用率。仅梁/柱矩形截面——其余形状跳过并列出。DXF 标注为英文代码 + 图例（R12 中文需 SHX 字体），同名 Markdown 清单为中文说明。施工前须复核。设置随项目文件保存。"}
+{"en": "extra (PP3b): suggested bar selection derived from design As (count rounded up, clear-spacing / double-row / diameter step-up, utilisation per face, partial) drawn as beam/column rectangular section DXF (CIRCLE/TEXT, OUTLINE/REBAR/STIRRUP/TEXT/DIM/LEGEND layers, English codes + legend, companion Markdown list); non-rectangular / non-concrete members skipped and listed", "zh": "extra（PP3b）：由设计 As 推导建议选筋（根数向上取整、净距/双排/加大直径校核、逐面利用率，partial），绘梁/柱矩形剖面 DXF（CIRCLE/TEXT，OUTLINE/REBAR/STIRRUP/TEXT/DIM/LEGEND 图层，英文代码 + 图例，附 Markdown 清单）；非矩形/非混凝土构件跳过并列出"}

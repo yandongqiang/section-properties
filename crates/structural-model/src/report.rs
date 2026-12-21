@@ -120,6 +120,12 @@ pub struct ReportSettings {
     pub paper: PaperSize,
     /// HTML print margin (mm).
     pub margin_mm: f64,
+    /// Reinforcement section DXF settings (PP3b).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::rebar_drawing::RebarDrawingSettings::is_default"
+    )]
+    pub rebar: crate::rebar_drawing::RebarDrawingSettings,
 }
 
 /// HTML print paper size (scope decision 4: A4 default).
@@ -162,6 +168,7 @@ impl Default for ReportSettings {
             auto_capture_images: true,
             paper: PaperSize::A4,
             margin_mm: 18.0,
+            rebar: crate::rebar_drawing::RebarDrawingSettings::default(),
         }
     }
 }
@@ -179,6 +186,7 @@ impl ReportSettings {
             self.margin_mm = Self::default().margin_mm;
         }
         self.margin_mm = self.margin_mm.clamp(5.0, 50.0);
+        self.rebar = self.rebar.clone().sanitized();
         self
     }
 }
