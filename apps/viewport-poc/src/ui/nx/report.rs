@@ -1,4 +1,5 @@
-//! Calculation report + drawing atlas (PP3a, 2026-12):
+//! Calculation report + drawing atlas (PP3a) and reinforcement
+//! section DXF (PP3b), 2026-12:
 //!
 //! * **Calculation Report** （计算书）: unified template — cover,
 //!   contents, model summary, loads & combinations, analysis summary,
@@ -34,6 +35,9 @@ use viewport_poc::app_state::{ActiveResult, AppMessage};
 use viewport_poc::camera::StandardView;
 use viewport_poc::display::ResultViewMode;
 use viewport_poc::i18n::{tr, trs};
+use viewport_poc::rebar_drawing::{
+    MemberKind, RebarSection, build_sections, export_rebar_dxf, export_rebar_markdown,
+};
 use viewport_poc::report::{
     AnalysisLine, AtlasAlbum, DesignLine, LoadLine, ModelSummary, PaperSize, ReportImage,
     ReportInput, ReportSettings,
@@ -49,16 +53,18 @@ use crate::ui::theme;
 pub enum ReportTool {
     Report,
     Atlas,
+    Rebar,
 }
 
 impl ReportTool {
     #[allow(dead_code)]
-    pub const ALL: [ReportTool; 2] = [ReportTool::Report, ReportTool::Atlas];
+    pub const ALL: [ReportTool; 3] = [ReportTool::Report, ReportTool::Atlas, ReportTool::Rebar];
 
     pub const fn label(self) -> &'static str {
         match self {
             ReportTool::Report => "Calculation Report",
             ReportTool::Atlas => "Drawing Atlas",
+            ReportTool::Rebar => "Reinforcement Section DXF",
         }
     }
 
@@ -66,6 +72,7 @@ impl ReportTool {
         match self {
             ReportTool::Report => "report.calculation",
             ReportTool::Atlas => "report.atlas",
+            ReportTool::Rebar => "report.rebar_dxf",
         }
     }
 }
@@ -75,6 +82,9 @@ impl ReportTool {
 pub struct ReportUi {
     pub report_dialog: bool,
     pub atlas_dialog: bool,
+    pub rebar_dialog: bool,
+    /// Member shown in the rebar preview (0 = first section).
+    pub rebar_preview_member: u32,
     /// Existing PNG folder to embed instead of auto-capture.
     pub image_folder: String,
     /// Atlas display mode: 0 = keep current, else ResultViewMode idx+1.
@@ -112,6 +122,7 @@ impl ViewportApp {
         match tool {
             ReportTool::Report => self.report_ui.report_dialog = true,
             ReportTool::Atlas => self.report_ui.atlas_dialog = true,
+            ReportTool::Rebar => self.report_ui.rebar_dialog = true,
         }
     }
 }
@@ -659,6 +670,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     report_dialog(app, ctx);
     atlas_dialog(app, ctx);
+    rebar_dialog(app, ctx);
 }
 
 fn text_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
@@ -899,6 +911,265 @@ fn atlas_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     }
 }
 
+// ── Reinforcement section DXF (PP3b) ─────────────────────────────────
+
+/// Sections + skips for the current model/settings.  Uses the
+/// current RC design results when they exist (design-mode required
+/// As); otherwise the provided areas are drawn.
+fn rebar_sections(
+    app: &ViewportApp,
+) -> (
+    Vec<RebarSection>,
+    Vec<viewport_poc::rebar_drawing::RebarSkip>,
+) {
+    let Some(model) = app.project.model.as_ref() else {
+        return (Vec::new(), Vec::new());
+    };
+    let results = super::concrete::current_results(app);
+    build_sections(model, results, &app.report_settings().rebar)
+}
+
+fn export_rebar(app: &mut ViewportApp) {
+    let settings = app.report_settings();
+    let (sections, skipped) = rebar_sections(app);
+    if sections.is_empty() {
+        app.report_ui.error =
+            Some(tr("No drawable beam/column rectangular RC sections (see skipped list)").into());
+        return;
+    }
+    let dir = app.export_dir();
+    let stem_default = format!(
+        "{}-rebar-sections",
+        viewport_poc::capture::sanitize_filename(&app.project.name)
+    );
+    let picked = rfd::FileDialog::new()
+        .set_title(tr("Save reinforcement sections (DXF + Markdown list)"))
+        .set_directory(&dir)
+        .set_file_name(format!("{stem_default}.dxf"))
+        .add_filter("DXF", &["dxf"])
+        .save_file();
+    let Some(path) = picked else { return };
+    if let Some(parent) = path.parent() {
+        app.remember_folder(parent);
+    }
+    let title = app.project.name.clone();
+    let dxf = export_rebar_dxf(&sections, &skipped, &settings.rebar, &title);
+    let md = export_rebar_markdown(&sections, &skipped, &settings.rebar, &title);
+    let md_path = path.with_extension("md");
+    match std::fs::write(&path, dxf).and_then(|()| std::fs::write(&md_path, md)) {
+        Ok(()) => {
+            app.report_ui.error = None;
+            app.report_ui.last_output = Some(trf!(
+                "Wrote {} sections ({} skipped): {} + {}",
+                "已写出 {} 个剖面（跳过 {} 个）：{} + {}",
+                sections.len(),
+                skipped.len(),
+                path.display(),
+                md_path.display()
+            ));
+        }
+        Err(e) => app.report_ui.error = Some(e.to_string()),
+    }
+}
+
+/// Section preview: outline, stirrup and bar circles from the same
+/// geometry the DXF writer uses.
+fn rebar_preview(ui: &mut egui::Ui, sec: &RebarSection) {
+    let size = egui::vec2(240.0, 300.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let scale = ((rect.width() - 30.0) / sec.b as f32).min((rect.height() - 30.0) / sec.h as f32);
+    let w = sec.b as f32 * scale;
+    let h = sec.h as f32 * scale;
+    let origin = egui::pos2(rect.center().x - w / 2.0, rect.center().y + h / 2.0);
+    let pt = |x: f64, y: f64| egui::pos2(origin.x + x as f32 * scale, origin.y - y as f32 * scale);
+    let stroke = egui::Stroke::new(1.5_f32, ui.visuals().text_color());
+    painter.rect_stroke(
+        egui::Rect::from_min_max(pt(0.0, sec.h), pt(sec.b, 0.0)),
+        0.0,
+        stroke,
+        egui::StrokeKind::Middle,
+    );
+    let c = sec.cover;
+    painter.rect_stroke(
+        egui::Rect::from_min_max(pt(c, sec.h - c), pt(sec.b - c, c)),
+        0.0,
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(60, 160, 90)),
+        egui::StrokeKind::Middle,
+    );
+    for bar in &sec.bars {
+        painter.circle_filled(
+            pt(bar.x, bar.y),
+            (bar.dia as f32 * scale / 2.0).max(2.0),
+            egui::Color32::from_rgb(200, 60, 50),
+        );
+    }
+}
+
+fn rebar_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    if !app.report_ui.rebar_dialog {
+        return;
+    }
+    let mut open = true;
+    let id = egui::Id::unique("nx_rebar_dialog");
+    let mut action: Option<&'static str> = None;
+    let mut s = app.report_settings();
+    let before = s.clone();
+    let (sections, skipped) = rebar_sections(app);
+    let mut preview_member = app.report_ui.rebar_preview_member;
+    if !sections.iter().any(|x| x.member == preview_member) {
+        preview_member = sections.first().map(|x| x.member).unwrap_or(0);
+    }
+    egui::Window::new(trs(ReportTool::Rebar.label()))
+        .id(id)
+        .resizable(false)
+        .default_pos(egui::pos2(820.0, 90.0))
+        .dockable(ctx, id, trs(ReportTool::Rebar.label()))
+        .open(&mut open)
+        .show_scrolled(ctx, |ui| {
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
+            egui::Grid::new("nx_rebar_grid")
+                .num_columns(2)
+                .spacing([10.0, 5.0])
+                .show(ui, |ui| {
+                    ui.label(tr("Preferred bar diameter (mm)"));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("Beam"));
+                        ui.add(egui::DragValue::new(&mut s.rebar.beam_dia).range(8.0..=40.0).speed(1.0));
+                        ui.label(tr("Column"));
+                        ui.add(egui::DragValue::new(&mut s.rebar.column_dia).range(8.0..=40.0).speed(1.0));
+                    });
+                    ui.end_row();
+                    ui.label(tr("Min clear spacing (mm)"));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(egui::DragValue::new(&mut s.rebar.min_clear_mm).range(10.0..=100.0).speed(1.0));
+                        ui.label(tr("Row gap (mm)"));
+                        ui.add(egui::DragValue::new(&mut s.rebar.row_gap_mm).range(10.0..=100.0).speed(1.0));
+                        ui.label(tr("Max rows"));
+                        ui.add(egui::DragValue::new(&mut s.rebar.max_rows).range(1..=6));
+                    });
+                    ui.end_row();
+                    ui.label(tr("Selection"));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(&mut s.rebar.auto_upsize, tr("Step diameter up to fit"));
+                        ui.checkbox(&mut s.rebar.use_required, tr("Use design required As"));
+                    });
+                    ui.end_row();
+                    ui.label(tr("Sheet"));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("Columns per row"));
+                        ui.add(egui::DragValue::new(&mut s.rebar.grid_columns).range(1..=12));
+                        ui.label(tr("Text height (mm)"));
+                        ui.add(egui::DragValue::new(&mut s.rebar.text_height_mm).range(20.0..=300.0).speed(5.0));
+                    });
+                    ui.end_row();
+                });
+            ui.label(trf!(
+                "{} drawable sections, {} skipped",
+                "{} 个可绘剖面，跳过 {} 个",
+                sections.len(),
+                skipped.len()
+            ));
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(300.0)
+                        .max_width(330.0)
+                        .show(ui, |ui| {
+                            for sec in &sections {
+                                let label = format!(
+                                    "M{} {} {:.0}x{:.0}  BOT {} TOP {}{}",
+                                    sec.member,
+                                    match sec.kind {
+                                        MemberKind::Beam => tr("Beam"),
+                                        MemberKind::Column => tr("Column"),
+                                    },
+                                    sec.b,
+                                    sec.h,
+                                    sec.bottom.code(),
+                                    sec.top.code(),
+                                    if sec.warnings.is_empty() { "" } else { " !" }
+                                );
+                                if ui
+                                    .selectable_label(preview_member == sec.member, label)
+                                    .clicked()
+                                {
+                                    preview_member = sec.member;
+                                }
+                            }
+                            for sk in &skipped {
+                                ui.label(theme::small(trf!(
+                                    "M{} skipped: {}",
+                                    "M{} 跳过：{}",
+                                    sk.member,
+                                    sk.reason
+                                )));
+                            }
+                        });
+                });
+                if let Some(sec) = sections.iter().find(|x| x.member == preview_member) {
+                    ui.vertical(|ui| {
+                        rebar_preview(ui, sec);
+                        ui.label(theme::small(format!(
+                            "BOT {} util={:.2} · TOP {} util={:.2}",
+                            sec.bottom.code(),
+                            sec.bottom.utilisation,
+                            sec.top.code(),
+                            sec.top.utilisation
+                        )));
+                        ui.label(theme::small(format!(
+                            "STIR D{:.0}@{:.0}({}) {} {}",
+                            sec.stirrup_dia,
+                            sec.stirrup_spacing,
+                            sec.stirrup_legs,
+                            sec.concrete,
+                            sec.rebar
+                        )));
+                        for w in &sec.warnings {
+                            ui.colored_label(ui.visuals().warn_fg_color, theme::small(w));
+                        }
+                    });
+                }
+            });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr("Export DXF…")).clicked() {
+                    action = Some("export");
+                }
+                if ui.button(tr("Run RC design first")).clicked() {
+                    action = Some("design");
+                }
+                if ui.button(tr("Reset")).clicked() {
+                    action = Some("reset");
+                }
+            });
+            if let Some(out) = &app.report_ui.last_output {
+                ui.label(theme::small(out));
+            }
+            if let Some(err) = &app.report_ui.error {
+                ui.colored_label(ui.visuals().error_fg_color, err);
+            }
+            ui.label(theme::small(tr(
+                "Suggested bar selection (partial): count rounded up from design As so provided >= required, clear spacing checked, double rows / diameter step-up when needed; utilisation is shown per face. Beam/column rectangular sections only — other shapes are skipped and listed. DXF annotation is English codes + legend (R12 Chinese needs an SHX font); the companion Markdown list carries the Chinese explanation. Verify before construction. Settings are saved in the project file.",
+            )));
+        });
+    app.report_ui.rebar_preview_member = preview_member;
+    if s != before {
+        app.set_report_settings(s);
+    }
+    app.report_ui.rebar_dialog = open;
+    match action {
+        Some("export") => export_rebar(app),
+        Some("design") => {
+            if let Err(e) = app.perform_concrete_design() {
+                app.report_ui.error = Some(trs(&e).to_string());
+            }
+        }
+        Some("reset") => app.set_report_settings(ReportSettings::default()),
+        _ => {}
+    }
+}
+
 /// Debug screenshot hook: `NX_REPORT_DEMO=report|atlas` (debug only).
 #[cfg(debug_assertions)]
 pub(crate) fn apply_demo(app: &mut ViewportApp) {
@@ -931,6 +1202,23 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
     match scenario.as_str() {
         "report" => app.report_ui.report_dialog = true,
         "atlas" => app.report_ui.atlas_dialog = true,
+        "rebar" => app.report_ui.rebar_dialog = true,
+        s if s.starts_with("rebar:") => {
+            // End-to-end smoke: write DXF + list without file dialogs.
+            let dir = PathBuf::from(&s[6..]);
+            let _ = std::fs::create_dir_all(&dir);
+            let (sections, skipped) = rebar_sections(app);
+            let settings = app.report_settings();
+            let _ = std::fs::write(
+                dir.join("demo-rebar.dxf"),
+                export_rebar_dxf(&sections, &skipped, &settings.rebar, "PP3b demo"),
+            );
+            let _ = std::fs::write(
+                dir.join("demo-rebar.md"),
+                export_rebar_markdown(&sections, &skipped, &settings.rebar, "PP3b demo"),
+            );
+            app.report_ui.rebar_dialog = true;
+        }
         // End-to-end smoke: generate into a folder without file dialogs.
         s if s.starts_with("gen:") => {
             let dir = PathBuf::from(&s[4..]);
@@ -1001,6 +1289,24 @@ mod tests {
         let strings = [
             ReportTool::Report.label(),
             ReportTool::Atlas.label(),
+            ReportTool::Rebar.label(),
+            "Preferred bar diameter (mm)",
+            "Beam",
+            "Column",
+            "Min clear spacing (mm)",
+            "Row gap (mm)",
+            "Max rows",
+            "Selection",
+            "Step diameter up to fit",
+            "Use design required As",
+            "Sheet",
+            "Columns per row",
+            "Text height (mm)",
+            "Export DXF…",
+            "Run RC design first",
+            "Save reinforcement sections (DXF + Markdown list)",
+            "No drawable beam/column rectangular RC sections (see skipped list)",
+            "Suggested bar selection (partial): count rounded up from design As so provided >= required, clear spacing checked, double rows / diameter step-up when needed; utilisation is shown per face. Beam/column rectangular sections only — other shapes are skipped and listed. DXF annotation is English codes + legend (R12 Chinese needs an SHX font); the companion Markdown list carries the Chinese explanation. Verify before construction. Settings are saved in the project file.",
             "Load case",
             "Combination",
             "incl. self weight",
