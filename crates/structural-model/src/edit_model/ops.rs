@@ -824,6 +824,13 @@ impl EditModel {
                 ..e.1
             };
         }
+        // B1b: every piece inherits the soil-spring definition of
+        // the split pile segment (regeneration after Divide).
+        for def in &mut self.boundary.soil_springs {
+            if let Some(at) = def.members.iter().position(|&m| m == id.0) {
+                def.members.splice(at..=at, ids.iter().map(|m| m.0));
+            }
+        }
         ids
     }
 
@@ -1038,6 +1045,25 @@ impl EditModel {
         m.releases = r;
         self.members.retain(|m| m.id != b);
         self.nodes.retain(|n| n.id != shared);
+        // B1b: the merged element keeps the soil-spring definition
+        // (b's membership transfers to a; if a already belongs to
+        // another definition, b's is dropped rather than doubling
+        // the soil stiffness — reassign explicitly if needed).
+        let a_claimed = self
+            .boundary
+            .soil_springs
+            .iter()
+            .any(|d| d.members.contains(&a.0));
+        for def in &mut self.boundary.soil_springs {
+            if def.members.contains(&b.0) {
+                if def.members.contains(&a.0) || a_claimed {
+                    def.members.retain(|&m| m != b.0);
+                } else if let Some(at) = def.members.iter().position(|&m| m == b.0) {
+                    def.members[at] = a.0;
+                }
+            }
+        }
+        self.boundary.soil_springs.retain(|d| !d.members.is_empty());
     }
 
     /// *Intersect Elements*: split selected elements at their mutual
@@ -1131,6 +1157,12 @@ impl EditModel {
         }
         for l in &mut self.member_point_loads {
             l.0 = r(l.0);
+        }
+        // B1b: soil-spring definitions follow member renumbering.
+        for def in &mut self.boundary.soil_springs {
+            for m in &mut def.members {
+                *m = r(MemberId(*m)).0;
+            }
         }
         self.members.sort_by_key(|m| m.id.0);
         self.next_member_id = self.members.iter().map(|m| m.id.0 + 1).max().unwrap_or(0);
@@ -1759,6 +1791,13 @@ impl EditModel {
                 } else {
                     Vec::new()
                 };
+                // B1b: soil-spring definitions follow copied pile
+                // members under the same `opts.boundary`.
+                let soil_protos = if opts.boundary {
+                    self.boundary.soil_springs.clone()
+                } else {
+                    Vec::new()
+                };
                 for k in 1..=times {
                     let xk = x.power(k);
                     let flip = xk.det() < 0.0;
@@ -1774,6 +1813,7 @@ impl EditModel {
                         }
                         map.insert(n, nid);
                     }
+                    let mut member_map: HashMap<MemberId, MemberId> = HashMap::new();
                     for p in &member_protos {
                         let (i, j) = (map[&p.node_i], map[&p.node_j]);
                         if i == j || self.has_member_between(i, j) {
@@ -1803,6 +1843,7 @@ impl EditModel {
                         if opts.loads {
                             self.carry_member_loads_m2(p.id, nid, flip);
                         }
+                        member_map.insert(p.id, nid);
                         out.members.push(nid);
                     }
                     let mut plate_map: HashMap<u32, u32> = HashMap::new();
@@ -1915,6 +1956,33 @@ impl EditModel {
                             nd.flip = !nd.flip;
                         }
                         self.boundary.surface_springs.push(nd);
+                    }
+                    // B1b: cloned definitions for the copied piles.
+                    // ground_z follows the transformed elevation
+                    // (exact for translation / horizontal mirror;
+                    // b0x/b0y are not swapped under rotation —
+                    // partial, edit after a 90° copy).
+                    for def in &soil_protos {
+                        let members: Vec<u32> = def
+                            .members
+                            .iter()
+                            .filter_map(|m| member_map.get(&MemberId(*m)).map(|n| n.0))
+                            .collect();
+                        if members.is_empty() {
+                            continue;
+                        }
+                        let mut nd = def.clone();
+                        nd.id = self.boundary.alloc_soil_spring_id();
+                        nd.name = if def.name.is_empty() {
+                            format!("Soil spring {} (copy)", def.id)
+                        } else if times > 1 {
+                            format!("{} (copy {})", def.name, k)
+                        } else {
+                            format!("{} (copy)", def.name)
+                        };
+                        nd.members = members;
+                        nd.ground_z = xk.apply([0.0, 0.0, def.ground_z])[2];
+                        self.boundary.soil_springs.push(nd);
                     }
                     for p in &solid_protos {
                         let mut ns: Vec<u32> = p.nodes.iter().map(|&n| map[&NodeId(n)].0).collect();

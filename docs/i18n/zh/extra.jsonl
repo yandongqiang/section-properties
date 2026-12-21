@@ -2048,3 +2048,53 @@
 {"en": "full symmetric 6×6 per node with linear / comp.-only / tension-only type stored; manual one-sided springs analysed linear (B2), generated surface springs iterate; no named spring types", "zh": "逐节点全对称 6×6，存线性/仅受压/仅受拉类型；手工单向弹簧按线性（B2），生成的面弹簧迭代；无命名弹簧类型"}
 {"en": "reaction indicators; B1a soil pressure of generated surface springs (cloud + table + CSV, compression +); no reaction search", "zh": "反力指示；B1a 生成面弹簧土压力（云图+表+CSV，受压为正）；无反力搜索"}
 {"en": "supports, point / general / surface spring, elastic / rigid link, end release, end offset tables (read-only); no general link", "zh": "支承、点/通用/面弹簧、弹性/刚性连接、端释放、端偏移表（只读）；无通用连接"}
+{"en": "Soil spring", "zh": "土弹簧"}
+{"en": "m coefficient", "zh": "m 系数"}
+{"en": "Calculated width b0x", "zh": "计算宽度 b0x"}
+{"en": "m (global X springs)", "zh": "m（全局 X 向弹簧）"}
+{"en": "Calculated width b0y", "zh": "计算宽度 b0y"}
+{"en": "m (global Y springs)", "zh": "m（全局 Y 向弹簧）"}
+{"en": "b0 factor (partial)", "zh": "b0 系数（partial）"}
+{"en": "width conversion, default 1", "zh": "宽度换算，默认 1"}
+{"en": "Ground elevation", "zh": "地面标高"}
+{"en": "m (global Z; default chain top)", "zh": "m（全局 Z；默认链顶）"}
+{"en": "m preset (partial)", "zh": "m 预设（partial）"}
+{"en": "Select tier to fill m", "zh": "选档填入 m"}
+{"en": "Fill b0 from section", "zh": "按截面填 b0"}
+{"en": "Preset tiers are partial/secondary order-of-magnitude values — re-check against the printed standard / site investigation. Selecting fills m; the definition stores only the number. Section fill uses the bounding-box width/depth as b0x/b0y — check the pile orientation against global X/Y.", "zh": "预设档位为 partial/secondary 量级值——请对照规范原文/勘察报告复核。选档填入 m；定义只存数值。截面填充以包围盒宽/深作 b0x/b0y——请核对桩朝向与全局 X/Y 的对应。"}
+{"en": "kh = m·z (z = depth below ground), Kx = kh·b0x·L, Ky = kh·b0y·L with L the tributary length along the pile chain. Nodes at/above ground get no spring; put a node at ground level (tributary length is not clipped there). Springs act in global X/Y, bidirectional; vertical pile-tip/shaft springs stay manual point springs (partial).", "zh": "kh = m·z（z = 地面以下深度），Kx = kh·b0x·L，Ky = kh·b0y·L，L 为沿桩链的从属长度。地面处/以上节点不生成弹簧；请在地面标高处设节点（从属长度不在地面处截断）。弹簧沿全局 X/Y 双向作用；桩端/桩侧竖向弹簧维持手工点弹簧（partial）。"}
+{"en": "Partial: one-sided soil springs are analysed as linear (generic one-sided iteration is B2); pile-side soil is bidirectional by default.", "zh": "Partial：单向土弹簧按线性计算（通用单向迭代为 B2）；桩侧土默认双向。"}
+{"en": "Generation preview (not yet applied)", "zh": "生成预览（尚未应用）"}
+{"en": "No spring generated: no selected pile node is below the ground elevation.", "zh": "未生成弹簧：所选桩节点均不在地面标高以下。"}
+{"en": "kh (N/m³)", "zh": "kh (N/m³)"}
+{"en": "L (m)", "zh": "L (m)"}
+{"en": "Kx (N/m)", "zh": "Kx (N/m)"}
+{"en": "Ky (N/m)", "zh": "Ky (N/m)"}
+{"en": "Inclined pile segment(s): springs act in global X/Y, not perpendicular to the pile axis (partial).", "zh": "存在斜桩段：弹簧沿全局 X/Y 作用，并非垂直于桩轴（partial）。"}
+{"en": "Apply is one undo step; editing parameters and re-applying regenerates the springs (definition-based, geometry edits follow automatically). Delete removes the selected elements from their definitions.", "zh": "应用为一步撤销；改参数重新应用即重新生成弹簧（定义式，几何编辑自动跟随）。删除将所选单元移出其定义。"}
+{"en": "Show soil-pressure cloud (vertical legend; pile resultant when no face springs)", "zh": "显示土压力云图（竖排图例；无面弹簧时为桩土压力合力）"}
+{"en": "Soil Spring Table", "zh": "土弹簧表格"}
+{"en": "Soil Spring Result Table", "zh": "土弹簧结果表格"}
+{"en": "Depth z", "zh": "深度 z"}
+{"en": "Trib L", "zh": "从属长度 L"}
+{"en": "Ux", "zh": "Ux"}
+{"en": "Uy", "zh": "Uy"}
+{"en": "Fx", "zh": "Fx"}
+{"en": "Fy", "zh": "Fy"}
+{"en": "F", "zh": "F"}
+{"en": "px", "zh": "px"}
+{"en": "py", "zh": "py"}
+{"en": "p", "zh": "p"}
+{"en": "cleared (envelope/Abs/SRSS: no concurrent spring force)", "zh": "已清场（包络/Abs/SRSS：无并发弹簧力）"}
+{"en": "(no soil springs — Boundary > Soil Spring)", "zh": "（无土弹簧——边界 > 土弹簧）"}
+{"en": "m (N/m⁴)", "zh": "m (N/m⁴)"}
+{"en": "b0x (m)", "zh": "b0x (m)"}
+{"en": "b0y (m)", "zh": "b0y (m)"}
+{"en": "b0 factor", "zh": "b0 系数"}
+{"en": "Ground z (m)", "zh": "地面 z (m)"}
+{"en": "soil_spring needs m_kn_m4 > 0 (kN/m⁴)", "zh": "soil_spring 需要 m_kn_m4 > 0（kN/m⁴）"}
+{"en": "soil_spring ground_z_m must be finite", "zh": "soil_spring ground_z_m 必须为有限值"}
+{"en": "B1a face springs on plates: ks (N/m³, preset tiers partial/secondary), global-Z / plate-normal direction with flip, lumped nodal areas; compression-only (default) / tension-only active-set iteration per load case with lifted-node report, soil-pressure cloud (vertical legend) + table + CSV; partial: no tangential friction, one definition per plate, dynamics / RS / moving / stages / nonlinear bidirectional", "zh": "B1a 板面弹簧：ks（N/m³，预设档 partial/secondary）、全局 Z/板法向+flip、集总节点面积；仅受压（默认）/仅受拉逐工况 active-set 迭代+脱开节点报告，土压力云图（竖排图例）+表+CSV；partial：无切向摩擦、一块板一个定义、动力/反应谱/移动/阶段/非线性双向"}
+{"en": "B1b pile soil springs by the m-method: kh = m*z below a definition ground elevation, K = kh*b0*L per pile node (tributary length, multi-chain definitions), m preset tiers partial/secondary, b0x/b0y + factor GUI-editable with section-width fill, generation preview, spring force / displacement / soil-pressure result table + CSV and resultant cloud (vertical legend); partial: global X/Y directions (inclined piles flagged), vertical tip/shaft springs manual, one-sided kind analysed linear (B2), tributary not clipped at ground", "zh": "B1b 桩土弹簧 m 法：定义地面标高以下 kh = m*z，逐桩节点 K = kh*b0*L（从属长度、多链定义），m 预设档 partial/secondary，b0x/b0y+系数 GUI 可编辑并可按截面宽填入，生成预览，弹簧力/位移/土压力结果表+CSV 与合力云图（竖排图例）；partial：全局 X/Y 方向（斜桩标注）、桩端/桩侧竖向手工、单向类型按线性（B2）、从属长度不在地面截断"}
+{"en": "reaction indicators; B1a soil pressure of generated surface springs (cloud + table + CSV, compression +) and B1b m-method pile soil-spring force/pressure; no reaction search", "zh": "反力指示；B1a 生成面弹簧土压力（云图+表+CSV，受压为正）与 B1b m 法桩土弹簧力/土压力；无反力搜索"}
+{"en": "supports, point / general / surface / soil spring, elastic / rigid link, end release, end offset tables (read-only); no general link", "zh": "支承、点/通用/面/土弹簧、弹性/刚性连接、端释放、端偏移表（只读）；无通用连接"}

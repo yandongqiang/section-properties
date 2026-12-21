@@ -1125,6 +1125,83 @@ pub(crate) fn result_rows(
         );
     };
     let u = model.settings().units;
+    if kind == T::ResultSoilSpring {
+        // B1b: generated m-method pile springs; envelope
+        // combinations cleared with an explicit note row.
+        let h = vec![
+            s("Def"),
+            s("Name"),
+            s("Node"),
+            s("Load"),
+            s("Type"),
+            u.header("Depth z", Quantity::Length),
+            s("kh (N/m³)"),
+            u.header("Trib L", Quantity::Length),
+            s("Kx (N/m)"),
+            s("Ky (N/m)"),
+            u.header("Ux", Quantity::Length),
+            u.header("Uy", Quantity::Length),
+            u.header("Fx", Quantity::Force),
+            u.header("Fy", Quantity::Force),
+            u.header("F", Quantity::Force),
+            u.header("px", Quantity::Stress),
+            u.header("py", Quantity::Stress),
+            u.header("p", Quantity::Stress),
+        ];
+        let mut rows = Vec::new();
+        let rep = &an.soil_springs;
+        let push_rows = |rows: &mut Vec<Vec<String>>,
+                         name: &str,
+                         ty: &str,
+                         src: &[viewport_poc::soil_spring::SoilSpringRow]| {
+            for r in src {
+                rows.push(vec![
+                    r.def_id.to_string(),
+                    r.def_name.clone(),
+                    r.node.to_string(),
+                    name.to_string(),
+                    s(ty),
+                    fmt_num(u.to_display(Quantity::Length, r.depth)),
+                    fmt_num(r.kh),
+                    fmt_num(u.to_display(Quantity::Length, r.trib)),
+                    fmt_num(r.kx),
+                    fmt_num(r.ky),
+                    fmt_num(u.to_display(Quantity::Length, r.ux)),
+                    fmt_num(u.to_display(Quantity::Length, r.uy)),
+                    fmt_num(u.to_display(Quantity::Force, r.fx)),
+                    fmt_num(u.to_display(Quantity::Force, r.fy)),
+                    fmt_num(u.to_display(Quantity::Force, r.force())),
+                    fmt_num(u.to_display(Quantity::Stress, r.px)),
+                    fmt_num(u.to_display(Quantity::Stress, r.py)),
+                    fmt_num(u.to_display(Quantity::Stress, r.pressure())),
+                ]);
+            }
+        };
+        for c in &rep.cases {
+            push_rows(&mut rows, &c.name, "ST", &c.rows);
+        }
+        for combo in &an.combinations {
+            match rep
+                .combo_rows
+                .iter()
+                .find(|(id, _)| *id == combo.combination.0)
+                .and_then(|(_, r)| r.as_ref())
+            {
+                Some(src) => push_rows(&mut rows, &combo.name, "CB", src),
+                None => {
+                    let mut row = vec![s(""); 18];
+                    row[3] = combo.name.clone();
+                    row[4] = s("CB");
+                    row[17] = s("cleared (envelope/Abs/SRSS: no concurrent spring force)");
+                    rows.push(row);
+                }
+            }
+        }
+        if rows.is_empty() {
+            rows.push(vec![s("(no soil springs — Boundary > Soil Spring)")]);
+        }
+        return (h, rows, None);
+    }
     if kind == T::ResultSoilPressure {
         // B1a: generated face springs only, compression positive;
         // envelope combinations cleared with an explicit note row.

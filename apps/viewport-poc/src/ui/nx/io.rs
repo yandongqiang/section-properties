@@ -499,6 +499,9 @@ fn analysis_tables(app: &mut ViewportApp, d: &IoDraft) -> Result<Vec<ResultTable
     if d.inc_soil && !model.surface_springs().is_empty() {
         tables.push(results_export::soil_pressure_table(model, an));
     }
+    if d.inc_soil && !model.soil_springs().is_empty() {
+        tables.push(results_export::soil_spring_table(model, an));
+    }
     Ok(tables)
 }
 

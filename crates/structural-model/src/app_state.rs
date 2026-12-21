@@ -218,6 +218,9 @@ pub struct AnalysisResult {
     /// B1a surface-spring report: compression-only iteration log +
     /// soil pressure per case / combination.
     pub surface_springs: crate::surface_spring::SurfaceSpringReport,
+    /// B1b soil-spring report: m-method spring force / displacement
+    /// / soil pressure per case / combination.
+    pub soil_springs: crate::soil_spring::SoilSpringReport,
     solved_revision: u64,
     solved_backend: SolverBackend,
 }
@@ -265,6 +268,7 @@ impl AnalysisResult {
             cable: None,
             cable_linear: crate::cable::LinearCableReport::default(),
             surface_springs: crate::surface_spring::SurfaceSpringReport::default(),
+            soil_springs: crate::soil_spring::SoilSpringReport::default(),
             solved_revision,
             solved_backend,
         }
@@ -1304,6 +1308,19 @@ pub fn compute_analysis(
         total_springs: expansion.len(),
         ..Default::default()
     };
+    // B1b soil springs (m-method): expansion once (geometry only);
+    // bidirectional linear springs, rows recovered from -K*u.
+    let soil_expansion = edit.soil_spring_expansion().map_err(|e| e.message())?;
+    let mut soil_report = crate::soil_spring::SoilSpringReport {
+        total_springs: soil_expansion.len(),
+        has_defs: !edit.soil_springs().is_empty(),
+        one_sided: edit
+            .soil_springs()
+            .iter()
+            .any(|d| d.kind != crate::boundary::SpringKind::Linear),
+        inclined: soil_expansion.iter().any(|g| g.inclined),
+        ..Default::default()
+    };
     let n_cases = edit.n_load_cases().max(1);
     for (ci, case) in edit.load_cases().iter().enumerate() {
         crate::progress::step(
@@ -1491,6 +1508,15 @@ pub fn compute_analysis(
                     pressures,
                 });
         }
+        if !soil_expansion.is_empty() {
+            soil_report
+                .cases
+                .push(crate::soil_spring::SoilSpringCaseReport {
+                    case: case.id.0,
+                    name: case.name.clone(),
+                    rows: edit.soil_spring_rows(&soil_expansion, &result.displacements),
+                });
+        }
         cases.push(CaseResult {
             case: case.id,
             name: case.name.clone(),
@@ -1662,7 +1688,86 @@ pub fn compute_analysis(
             surface_report.combo_pressures.push((combo.id.0, rows));
         }
     }
+    // B1b combo soil-spring rows: Add combinations superpose the
+    // per-case rows (linear springs, exact); envelope / Abs / SRSS
+    // / interval combinations are cleared, like B1a soil pressure.
+    if !soil_expansion.is_empty() {
+        for combo in edit.combinations() {
+            let ext = edit.loads().combo(combo.id.0);
+            let kind = ext.map(|e| e.kind).unwrap_or_default();
+            let has_dyn = ext.is_some_and(|e| !e.dyn_terms.is_empty());
+            let rows = if kind == crate::loads::ComboKind::Add && !has_dyn {
+                let mut acc: Option<Vec<crate::soil_spring::SoilSpringRow>> = None;
+                let mut ok = true;
+                let add_rows =
+                    |src: &[crate::soil_spring::SoilSpringRow],
+                     factor: f64,
+                     acc: &mut Option<Vec<crate::soil_spring::SoilSpringRow>>| {
+                        match acc {
+                            None => {
+                                *acc = Some(
+                                    src.iter()
+                                        .map(|r| {
+                                            let mut r = r.clone();
+                                            r.ux *= factor;
+                                            r.uy *= factor;
+                                            r.fx *= factor;
+                                            r.fy *= factor;
+                                            r.px *= factor;
+                                            r.py *= factor;
+                                            r
+                                        })
+                                        .collect(),
+                                );
+                            }
+                            Some(rows) => {
+                                for r in rows.iter_mut() {
+                                    if let Some(s) = src
+                                        .iter()
+                                        .find(|s| s.def_id == r.def_id && s.node == r.node)
+                                    {
+                                        r.ux += factor * s.ux;
+                                        r.uy += factor * s.uy;
+                                        r.fx += factor * s.fx;
+                                        r.fy += factor * s.fy;
+                                        r.px += factor * s.px;
+                                        r.py += factor * s.py;
+                                    }
+                                }
+                            }
+                        }
+                    };
+                for term in &combo.terms {
+                    match soil_report.cases.iter().find(|c| c.case == term.case.0) {
+                        Some(c) => {
+                            let src = c.rows.clone();
+                            add_rows(&src, term.factor, &mut acc);
+                        }
+                        None => ok = false,
+                    }
+                }
+                if let Some(e) = ext {
+                    for &(id, factor) in &e.sub {
+                        match soil_report
+                            .combo_rows
+                            .iter()
+                            .find(|(c, _)| *c == id)
+                            .and_then(|(_, r)| r.clone())
+                        {
+                            Some(src) => add_rows(&src, factor, &mut acc),
+                            None => ok = false,
+                        }
+                    }
+                }
+                if ok { acc } else { None }
+            } else {
+                None
+            };
+            soil_report.combo_rows.push((combo.id.0, rows));
+        }
+    }
     result.surface_springs = surface_report;
+    result.soil_springs = soil_report;
     crate::progress::step(1.0, "done")?;
     Ok(result)
 }

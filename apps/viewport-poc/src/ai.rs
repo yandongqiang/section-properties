@@ -1751,6 +1751,35 @@ pub enum AiCommand {
         #[serde(default)]
         delete: Option<bool>,
     },
+    /// B1b soil spring (m-method) on pile elements: one definition
+    /// for the listed elements (several pile chains allowed).
+    /// `m_kn_m4` is the m coefficient in kN/m⁴ (AI force unit),
+    /// kh = m*z below `ground_z_m` (default: chain top);
+    /// `b0_x_m` / `b0_y_m` calculated widths (default 1 m),
+    /// `b0_factor` width conversion (default 1); kind `linear`
+    /// (default, bidirectional), `compression_only` or
+    /// `tension_only` (one-sided analysed linear, B2).  An element
+    /// already in a definition is rejected (delete first).
+    /// `delete: true` removes the elements from their definitions.
+    SoilSpring {
+        elements: Vec<u32>,
+        #[serde(default)]
+        m_kn_m4: Option<f64>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        b0_x_m: Option<f64>,
+        #[serde(default)]
+        b0_y_m: Option<f64>,
+        #[serde(default)]
+        b0_factor: Option<f64>,
+        #[serde(default)]
+        ground_z_m: Option<f64>,
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        delete: Option<bool>,
+    },
     /// Nodal load in the active load case (kN, kN·m, global axes).
     /// All-zero clears the load.
     NodalLoad {
@@ -2246,6 +2275,7 @@ impl AiCommand {
             AiCommand::ModifyElements { .. } => "modify_elements",
             AiCommand::SetBoundary { .. } => "set_boundary",
             AiCommand::SurfaceSpring { .. } => "surface_spring",
+            AiCommand::SoilSpring { .. } => "soil_spring",
             AiCommand::NodalLoad { .. } => "nodal_load",
             AiCommand::ElementLoad { .. } => "element_load",
             AiCommand::DeleteElements { .. } => "delete_elements",
@@ -2338,6 +2368,18 @@ fn allowed_fields(op: &str) -> Option<&'static [&'static str]> {
             "name",
             "direction",
             "flip",
+            "kind",
+            "delete",
+        ],
+        "soil_spring" => &[
+            "op",
+            "elements",
+            "m_kn_m4",
+            "name",
+            "b0_x_m",
+            "b0_y_m",
+            "b0_factor",
+            "ground_z_m",
             "kind",
             "delete",
         ],
@@ -2824,6 +2866,55 @@ fn validate_command_shape(cmd: &AiCommand) -> Result<(), String> {
                 return Err(trf!(
                     "unknown surface_spring kind \"{k}\" (compression_only/linear/tension_only)",
                     "未知 surface_spring kind“{k}”（compression_only/linear/tension_only）"
+                ));
+            }
+            Ok(())
+        }
+        AiCommand::SoilSpring {
+            elements,
+            m_kn_m4,
+            b0_x_m,
+            b0_y_m,
+            b0_factor,
+            ground_z_m,
+            kind,
+            delete,
+            ..
+        } => {
+            check_id_list(elements.len())?;
+            if delete != &Some(true) {
+                match m_kn_m4 {
+                    Some(v) if v.is_finite() && *v > 0.0 => {}
+                    _ => {
+                        return Err(tr("soil_spring needs m_kn_m4 > 0 (kN/m⁴)").to_string());
+                    }
+                }
+                for (v, n) in [
+                    (b0_x_m, "b0_x_m"),
+                    (b0_y_m, "b0_y_m"),
+                    (b0_factor, "b0_factor"),
+                ] {
+                    if let Some(v) = v
+                        && !(v.is_finite() && *v > 0.0)
+                    {
+                        return Err(trf!(
+                            "soil_spring {n} must be > 0",
+                            "soil_spring {n} 必须 > 0"
+                        ));
+                    }
+                }
+                if let Some(z) = ground_z_m
+                    && !z.is_finite()
+                {
+                    return Err(tr("soil_spring ground_z_m must be finite").to_string());
+                }
+            }
+            if let Some(k) = kind
+                && !matches!(k.as_str(), "linear" | "compression_only" | "tension_only")
+            {
+                return Err(trf!(
+                    "unknown soil_spring kind \"{k}\" (linear/compression_only/tension_only)",
+                    "未知 soil_spring kind“{k}”（linear/compression_only/tension_only）"
                 ));
             }
             Ok(())
@@ -4232,6 +4323,93 @@ pub fn apply_batch_with_mesh(
                         ks_kn_m3.unwrap_or(0.0),
                         tr(dir.label()),
                         tr(kind.label())
+                    ));
+                }
+            }
+            AiCommand::SoilSpring {
+                elements,
+                m_kn_m4,
+                name,
+                b0_x_m,
+                b0_y_m,
+                b0_factor,
+                ground_z_m,
+                kind,
+                delete,
+            } => {
+                use crate::boundary::{SoilSpringDef, SpringKind};
+                if *delete == Some(true) {
+                    m.edit_boundary(|b| b.remove_soil_members(elements))
+                        .map_err(|e| step(e.message()))?;
+                    lines.push(trf!(
+                        "Remove soil spring from {} element(s)",
+                        "移除 {} 个单元的土弹簧",
+                        elements.len()
+                    ));
+                } else {
+                    if let Some(def) = m
+                        .soil_springs()
+                        .iter()
+                        .find(|d| d.members.iter().any(|x| elements.contains(x)))
+                    {
+                        return Err(step(trf!(
+                            "element already carries soil spring definition {} ({}) — delete it first (one definition per element)",
+                            "单元已属于土弹簧定义 {}（{}）——请先删除（一个单元一个定义）",
+                            def.id,
+                            def.name
+                        )));
+                    }
+                    let kind = match kind.as_deref() {
+                        Some("compression_only") => SpringKind::CompressionOnly,
+                        Some("tension_only") => SpringKind::TensionOnly,
+                        _ => SpringKind::Linear,
+                    };
+                    let ground_z = ground_z_m
+                        .or_else(|| m.soil_ground_default(elements))
+                        .unwrap_or(0.0);
+                    // Preview first: branching / closed chains and
+                    // missing elements reject the whole batch.
+                    let probe = SoilSpringDef {
+                        id: 0,
+                        name: String::new(),
+                        members: elements.clone(),
+                        m: m_kn_m4.unwrap_or(0.0) * 1000.0,
+                        b0_x: b0_x_m.unwrap_or(1.0),
+                        b0_y: b0_y_m.unwrap_or(1.0),
+                        b0_factor: b0_factor.unwrap_or(1.0),
+                        ground_z,
+                        kind,
+                    };
+                    let generated = m
+                        .soil_spring_preview(&probe)
+                        .map_err(|e| step(e.message()))?
+                        .len();
+                    let mut new_id = 0;
+                    m.edit_boundary(|b| {
+                        new_id = b.alloc_soil_spring_id();
+                        b.soil_springs.push(SoilSpringDef {
+                            id: new_id,
+                            name: name
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|n| !n.is_empty())
+                                .map(str::to_string)
+                                .unwrap_or_else(|| format!("Soil spring {new_id}")),
+                            ..probe.clone()
+                        });
+                    })
+                    .map_err(|e| step(e.message()))?;
+                    lines.push(trf!(
+                        "Soil spring {} on {} element(s): m={} kN/m⁴, b0={}/{} m, ground z={} m, {} — {} spring(s) generated (kh = m·z, bidirectional global X/Y)",
+                        "土弹簧 {} 赋给 {} 个单元：m={} kN/m⁴，b0={}/{} m，地面 z={} m，{}——生成 {} 个弹簧（kh = m·z，全局 X/Y 双向）",
+                        new_id,
+                        elements.len(),
+                        m_kn_m4.unwrap_or(0.0),
+                        probe.b0_x,
+                        probe.b0_y,
+                        ground_z,
+                        tr(kind.label()),
+                        generated
                     ));
                 }
             }
@@ -6402,6 +6580,25 @@ pub fn model_summary(model: &EditModel) -> String {
             ));
         }
     }
+    if model.soil_springs().is_empty() {
+        out.push_str("soil springs: none defined\n");
+    } else {
+        out.push_str("soil springs (m-method, kh = m*z):\n");
+        for d in model.soil_springs().iter().take(50) {
+            out.push_str(&format!(
+                "  {}: {} elements={} m={:.0} kN/m⁴ b0={:.3}/{:.3} m factor={:.3} ground_z={:.3} kind={:?}\n",
+                d.id,
+                d.name,
+                d.members.len(),
+                d.m / 1000.0,
+                d.b0_x,
+                d.b0_y,
+                d.b0_factor,
+                d.ground_z,
+                d.kind
+            ));
+        }
+    }
     {
         let a = &model.loads().analysis;
         let nl = &model.loads().nonlinear;
@@ -7141,6 +7338,7 @@ Commands (\"op\" plus fields; no other fields are allowed):\n\
 - modify_elements {{elements: [ids/refs], section_id?, material_id?}}\n\
 - set_boundary {{node, kind: \"fixed\"|\"pinned\"|\"free\"|\"custom\", dofs?: [ux,uy,uz,rx,ry,rz] booleans for custom}}\n\
 - surface_spring {{plates: [plate ids], ks_kn_m3 (subgrade modulus kN/m³, e.g. 20000), name?, direction?: \"global_z\" (default, soil below) | \"plate_normal\" (local +z from winding), flip?, kind?: \"compression_only\" (default; lift-off iterated per load case) | \"linear\" | \"tension_only\", delete?: true (remove from plates)}} (one definition per plate; an already-assigned plate is rejected — delete first; no tangential friction)\n\
+- soil_spring {{elements: [pile element ids], m_kn_m4 (m coefficient kN/m⁴, e.g. 10000; kh = m*z below ground), name?, b0_x_m?, b0_y_m? (calculated widths, default 1), b0_factor?, ground_z_m? (default chain top), kind?: \"linear\" (default, bidirectional) | \"compression_only\" | \"tension_only\" (one-sided analysed linear), delete?: true (remove from elements)}} (one definition per element, several pile chains allowed; an already-assigned element is rejected — delete first; vertical tip/shaft springs are manual)\n\
 - nodal_load {{node, fx?, fy?, fz?, mx?, my?, mz?}} (active load case, global axes; all zero clears)\n\
 - element_load {{element, qx?, qy?, qz?}} (uniform, local axes; all zero clears)\n\
 - delete_elements {{elements?: [ids/refs], plates?: [plate ids]}}\n\
@@ -7730,6 +7928,48 @@ mod tests {
             .is_err()
         );
         assert!(system_prompt().contains("surface_spring"));
+    }
+
+    #[test]
+    fn soil_spring_command() {
+        // B1b: parse + preview-apply + overlap rejection + delete.
+        let mut model = fixture_model();
+        let top = model.add_node(10.0, 0.0, 0.0).unwrap();
+        let mid = model.add_node(10.0, 0.0, -3.0).unwrap();
+        let toe = model.add_node(10.0, 0.0, -6.0).unwrap();
+        let e1 = model.add_member(top, mid).unwrap().0;
+        let e2 = model.add_member(mid, toe).unwrap().0;
+        let batch = parse_batch_json(&format!(
+            r#"{{"commands":[{{"op":"soil_spring","elements":[{e1},{e2}],"m_kn_m4":10000,"b0_x_m":1.2,"name":"Pile"}}]}}"#
+        ))
+        .unwrap();
+        assert!(batch.has_mutations());
+        let (m, out) = apply_batch(&model, &batch).unwrap();
+        assert!(out.changed);
+        assert_eq!(m.soil_springs().len(), 1);
+        assert_eq!(m.soil_springs()[0].m, 1.0e7);
+        assert_eq!(m.soil_springs()[0].b0_x, 1.2);
+        assert_eq!(m.soil_springs()[0].ground_z, 0.0, "chain-top default");
+        assert_eq!(
+            m.soil_springs()[0].kind,
+            crate::boundary::SpringKind::Linear
+        );
+        assert!(model_summary(&m).contains("soil springs (m-method"));
+        assert!(apply_batch(&m, &batch).is_err(), "overlap rejected");
+        let del = parse_batch_json(&format!(
+            r#"{{"commands":[{{"op":"soil_spring","elements":[{e1},{e2}],"delete":true}}]}}"#
+        ))
+        .unwrap();
+        let (m2, _) = apply_batch(&m, &del).unwrap();
+        assert!(m2.soil_springs().is_empty());
+        assert!(
+            parse_batch_json(&format!(
+                r#"{{"commands":[{{"op":"soil_spring","elements":[{e1}]}}]}}"#
+            ))
+            .is_err(),
+            "m required"
+        );
+        assert!(system_prompt().contains("soil_spring"));
     }
 
     #[test]

@@ -313,6 +313,10 @@ pub enum TableKind {
     SurfaceSpring,
     /// B1a soil-pressure results (generated face springs only).
     ResultSoilPressure,
+    /// B1b soil-spring (m-method) definitions.
+    SoilSpring,
+    /// B1b soil-spring results (force / displacement / pressure).
+    ResultSoilSpring,
     /// P5 load tables.
     Trapezoid,
     SystemTemp,
@@ -407,7 +411,7 @@ pub enum TableKind {
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 91] = [
+    pub const ALL: [TableKind; 93] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -428,6 +432,8 @@ impl TableKind {
         TableKind::NodeAxes,
         TableKind::SurfaceSpring,
         TableKind::ResultSoilPressure,
+        TableKind::SoilSpring,
+        TableKind::ResultSoilSpring,
         TableKind::Trapezoid,
         TableKind::SystemTemp,
         TableKind::ElementTemp,
@@ -542,6 +548,7 @@ impl TableKind {
                 | TableKind::BridgeResult
                 | TableKind::ResultEnvelope
                 | TableKind::ResultSoilPressure
+                | TableKind::ResultSoilSpring
         )
     }
 
@@ -567,6 +574,8 @@ impl TableKind {
             TableKind::NodeAxes => "Node Local Axis Table",
             TableKind::SurfaceSpring => "Surface Spring Supports Table",
             TableKind::ResultSoilPressure => "Soil Pressure Result Table",
+            TableKind::SoilSpring => "Soil Spring Table",
+            TableKind::ResultSoilSpring => "Soil Spring Result Table",
             TableKind::Trapezoid => "Beam Load (Trapezoidal) Table",
             TableKind::SystemTemp => "System Temperature Table",
             TableKind::ElementTemp => "Element Temperatures Table",
@@ -664,6 +673,8 @@ impl TableKind {
             TableKind::NodeAxes => "node_axes",
             TableKind::SurfaceSpring => "surface_spring",
             TableKind::ResultSoilPressure => "result_soil_pressure",
+            TableKind::SoilSpring => "soil_spring",
+            TableKind::ResultSoilSpring => "result_soil_spring",
             TableKind::Trapezoid => "trapezoid",
             TableKind::SystemTemp => "system_temp",
             TableKind::ElementTemp => "element_temp",
@@ -1210,7 +1221,8 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::BeamRelease
         | TableKind::EndOffset
         | TableKind::NodeAxes
-        | TableKind::SurfaceSpring => super::p4::boundary_rows(model, kind),
+        | TableKind::SurfaceSpring
+        | TableKind::SoilSpring => super::p4::boundary_rows(model, kind),
         TableKind::Trapezoid
         | TableKind::SystemTemp
         | TableKind::ElementTemp
@@ -1255,7 +1267,8 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::PunchingResult
         | TableKind::BridgeResult
         | TableKind::ResultEnvelope
-        | TableKind::ResultSoilPressure => (Vec::new(), Vec::new()),
+        | TableKind::ResultSoilPressure
+        | TableKind::ResultSoilSpring => (Vec::new(), Vec::new()),
         TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
         TableKind::SteelDesign => super::steel::model_rows(model),
         TableKind::ConcreteDesign => super::concrete::model_rows(model),

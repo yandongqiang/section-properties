@@ -550,7 +550,7 @@ pub const TABS: &[NxTab] = &[
                         &[
                             part("General Spring", C::Boundary(Bt::GeneralSpring), 4, "full symmetric 6×6 per node with linear / comp.-only / tension-only type stored; manual one-sided springs analysed linear (B2), generated surface springs iterate; no named spring types").sub(&["General Spring Supports", "Define General Spring Type"]),
                             part("Point Spring Supports", C::Boundary(Bt::PointSpring), 4, "6 linear springs (node axes); manual comp./tension-only stored but analysed linear (B2), generated surface springs iterate"),
-                            part("Surface Spring Supports", C::Boundary(Bt::SurfaceSpring), 4, "B1a face springs on plates: ks (N/m³, preset tiers partial/secondary), global-Z / plate-normal direction with flip, lumped nodal areas; compression-only (default) / tension-only active-set iteration per load case with lifted-node report, soil-pressure cloud (vertical legend) + table + CSV; partial: no tangential friction, one definition per plate, dynamics / RS / moving / stages / nonlinear bidirectional, soil-spring m-method is B1b"),
+                            part("Surface Spring Supports", C::Boundary(Bt::SurfaceSpring), 4, "B1a face springs on plates: ks (N/m³, preset tiers partial/secondary), global-Z / plate-normal direction with flip, lumped nodal areas; compression-only (default) / tension-only active-set iteration per load case with lifted-node report, soil-pressure cloud (vertical legend) + table + CSV; partial: no tangential friction, one definition per plate, dynamics / RS / moving / stages / nonlinear bidirectional"),
                         ],
                     ),
                     panel(
@@ -573,7 +573,7 @@ pub const TABS: &[NxTab] = &[
                         "Advanced",
                         &[
                             part("Seismic Device", C::Seismic(Se::Isolation), 6, "F3 isolation/damping devices: lead-rubber / friction-pendulum bearings, viscous and metallic dampers placed between nodes, equivalent stiffness in the linear solver, bilinear/viscous links in the nonlinear solver and nonlinear time history (F4), parameters GUI-editable (partial: horizontal links only)").sub(&["Seismic Device Properties"]),
-                            todo("Soil Spring", 4),
+                            part("Soil Spring", C::Boundary(Bt::SoilSpring), 4, "B1b pile soil springs by the m-method: kh = m*z below a definition ground elevation, K = kh*b0*L per pile node (tributary length, multi-chain definitions), m preset tiers partial/secondary, b0x/b0y + factor GUI-editable with section-width fill, generation preview, spring force / displacement / soil-pressure result table + CSV and resultant cloud (vertical legend); partial: global X/Y directions (inclined piles flagged), vertical tip/shaft springs manual, one-sided kind analysed linear (B2), tributary not clipped at ground"),
                             todo("Linear Constraints", 4),
                             todo("Define Constraint Label Direction", 4),
                             todo("Panel Zone Effects", 9),
@@ -582,7 +582,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Tables",
                         &[
-                            part("Boundary Tables", C::OpenTable(TableKind::Support), 4, "supports, point / general / surface spring, elastic / rigid link, end release, end offset tables (read-only); no general link").sub(&["Supports Table", "Point Spring Supports Table", "General Spring Supports Table", "Surface Spring Table", "Change General Link Property Table", "Elastic Link Table", "General Link Table", "Beam End Release Table", "Beam End Offsets Table", "Plate End Release Table", "Rigid Link Table"]),
+                            part("Boundary Tables", C::OpenTable(TableKind::Support), 4, "supports, point / general / surface / soil spring, elastic / rigid link, end release, end offset tables (read-only); no general link").sub(&["Supports Table", "Point Spring Supports Table", "General Spring Supports Table", "Surface Spring Table", "Soil Spring Table", "Change General Link Property Table", "Elastic Link Table", "General Link Table", "Beam End Release Table", "Beam End Offsets Table", "Plate End Release Table", "Rigid Link Table"]),
                         ],
                     ),
                 ],
@@ -918,7 +918,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Result Display",
                         &[
-                            part("Reactions", C::ResultMode(ResultViewMode::Reaction), 5, "reaction indicators; B1a soil pressure of generated surface springs (cloud + table + CSV, compression +); no reaction search").sub(&["Reaction Forces/Moments", "Search Reaction Forces/Moments", "Soil Pressure"]),
+                            part("Reactions", C::ResultMode(ResultViewMode::Reaction), 5, "reaction indicators; B1a soil pressure of generated surface springs (cloud + table + CSV, compression +) and B1b m-method pile soil-spring force/pressure; no reaction search").sub(&["Reaction Forces/Moments", "Search Reaction Forces/Moments", "Soil Pressure"]),
                             part("Deformations", C::ResultMode(ResultViewMode::Deformed), 5, "deformed shape; contour via Displacement Contour").sub(&["Deformed Shape", "Displacement Contour", "Search Displacements"]),
                             part("Forces", C::ToggleDiagrams, 5, "beam M / V / N diagrams; plate forces / moments (contour + table) via the sub-entry; no truss forces; cutting line via Probe / Section Cut Resultant (PP1)").sub(&["Truss Forces", "Beam Forces/Moments", "Beam Diagrams", "Plate Forces/Moments", "Plate Cutting Line Diagram", "Resultant Force Diagram"]),
                             part("Stresses", C::Plate(Pl::Results), 9, "plate top / bottom σx σy τxy and von Mises (contour + table); solid stresses via the sub-entry; beam section stresses in the Results CSV export; no truss / plane-strain / axisymmetric stresses").sub(&["Truss Stresses", "Beam Stresses", "Beam Stress Diagrams", "Beam Stresses (Equivalent)", "Beam Stresses (PSC)", "Plane-Stress/Plate Stresses", "Plane-Strain Stresses", "Axisymmetric Stresses", "Solid Stresses"]),
