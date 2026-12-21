@@ -331,6 +331,14 @@ pub struct NonlinearSettings {
     pub use_devices: bool,
     /// F4 nonlinear time history: adaptive sub-step depth.
     pub th_substep_depth: u32,
+    /// PP2b hysteresis recording cap (points per hinge / device /
+    /// fibre series; 0 = off).  Default 10 000.
+    #[serde(default = "default_th_history_max_points")]
+    pub th_history_max_points: u32,
+}
+
+fn default_th_history_max_points() -> u32 {
+    10_000
 }
 
 impl Default for NonlinearSettings {
@@ -361,6 +369,7 @@ impl Default for NonlinearSettings {
             hysteresis: HysteresisSettings::default(),
             use_devices: true,
             th_substep_depth: 5,
+            th_history_max_points: 10_000,
         }
     }
 }
@@ -1066,12 +1075,95 @@ pub fn run_nonlinear_settings(
     })
 }
 
+/// One selectable hysteresis loop (PP2b): a hinge, a device link
+/// or a fibre member-end section, with display scaling from the
+/// SI series stored in the result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HysteresisEntry {
+    pub label: String,
+    /// "hinge" / "device" / "fibre".
+    pub kind: &'static str,
+    /// Index into the matching history vec of the result
+    /// (fibre: member index; `axis` picks My-ky / Mz-kz).
+    pub index: usize,
+    pub axis: usize,
+    pub deform_unit: &'static str,
+    pub force_unit: &'static str,
+    pub deform_scale: f64,
+    pub force_scale: f64,
+}
+
 /// Nonlinear time-history output bundle (F4).
 #[derive(Debug, Clone)]
 pub struct NonlinearThOutput {
     pub result: NonlinearThResult,
     pub devices: Vec<NonlinearDeviceRow>,
+    /// Fibre final status rows (PP2b).
+    pub fibres: Vec<NonlinearFibreRow>,
+    /// Selectable hysteresis loops (PP2b; empty when recording
+    /// was off or no hinge/device/fibre was assigned).
+    pub hysteresis: Vec<HysteresisEntry>,
     pub warnings: Vec<String>,
+}
+
+impl NonlinearThOutput {
+    /// The recorded series of one entry (SI units).
+    pub fn series(&self, e: &HysteresisEntry) -> Option<&structural_analysis::HysteresisSeries> {
+        match e.kind {
+            "hinge" => self.result.hinge_history.get(e.index),
+            "device" => self.result.device_history.get(e.index),
+            "fibre" => self
+                .result
+                .fibre_history
+                .get(e.index)
+                .map(|pair| &pair[e.axis.min(1)]),
+            _ => None,
+        }
+    }
+}
+
+/// CSV of every recorded hysteresis loop (PP2b), long format in
+/// display units, plus backbone polylines.
+pub fn hysteresis_csv(out: &NonlinearThOutput) -> String {
+    let mut s =
+        String::from("series,kind,label,index,deform,force,dissipated_J,deform_unit,force_unit\n");
+    for (si, e) in out.hysteresis.iter().enumerate() {
+        let Some(series) = out.series(e) else {
+            continue;
+        };
+        for (i, p) in series.points.iter().enumerate() {
+            s.push_str(&format!(
+                "{},{},{},{},{:.8e},{:.8e},{:.4},{},{}\n",
+                si + 1,
+                e.kind,
+                e.label.replace(',', ";"),
+                i,
+                p[0] * e.deform_scale,
+                p[1] * e.force_scale,
+                p[2],
+                e.deform_unit,
+                e.force_unit
+            ));
+        }
+    }
+    s.push_str("\nbackbone_series,kind,label,index,deform,force\n");
+    for (si, e) in out.hysteresis.iter().enumerate() {
+        let Some(series) = out.series(e) else {
+            continue;
+        };
+        for (i, p) in series.backbone.iter().enumerate() {
+            s.push_str(&format!(
+                "{},{},{},{},{:.8e},{:.8e}\n",
+                si + 1,
+                e.kind,
+                e.label.replace(',', ";"),
+                i,
+                p[0] * e.deform_scale,
+                p[1] * e.force_scale
+            ));
+        }
+    }
+    s
 }
 
 impl NonlinearThOutput {
@@ -1134,6 +1226,7 @@ pub fn run_nonlinear_th(
             max_iterations: s.max_iterations.max(1) as usize,
             tolerance: s.tolerance,
             max_substep_depth: s.th_substep_depth.min(10) as usize,
+            max_history_points: s.th_history_max_points.min(200_000) as usize,
             ..Default::default()
         },
     )
@@ -1161,9 +1254,86 @@ pub fn run_nonlinear_th(
             warnings.push(w.clone());
         }
     }
+    let fibres = result
+        .fibre_status
+        .iter()
+        .enumerate()
+        .map(|(i, f)| NonlinearFibreRow {
+            member_id: built.fibre_ids.get(i).copied().unwrap_or(0),
+            max_curvature: f.max_curvature,
+            max_moment_knm: f.max_moment / 1000.0,
+            axial_kn: f.axial / 1000.0,
+            yielded_fibres: f.yielded_fibres,
+            total_fibres: f.total_fibres,
+        })
+        .collect();
+    let mut hysteresis: Vec<HysteresisEntry> = Vec::new();
+    for (i, h) in result.hinge_status.iter().enumerate() {
+        if result
+            .hinge_history
+            .get(i)
+            .is_some_and(|s| !s.points.is_empty())
+        {
+            hysteresis.push(HysteresisEntry {
+                label: format!(
+                    "hinge member {} end {} axis {}",
+                    built.hinge_ids.get(i).copied().unwrap_or(0),
+                    h.end,
+                    h.axis
+                ),
+                kind: "hinge",
+                index: i,
+                axis: 0,
+                deform_unit: "rad",
+                force_unit: "kN·m",
+                deform_scale: 1.0,
+                force_scale: 0.001,
+            });
+        }
+    }
+    for (i, (device_id, dir)) in built.device_meta.iter().enumerate() {
+        if result
+            .device_history
+            .get(i)
+            .is_some_and(|s| !s.points.is_empty())
+        {
+            hysteresis.push(HysteresisEntry {
+                label: format!("device {} {}", device_id, if *dir == 0 { "X" } else { "Y" }),
+                kind: "device",
+                index: i,
+                axis: 0,
+                deform_unit: "mm",
+                force_unit: "kN",
+                deform_scale: 1000.0,
+                force_scale: 0.001,
+            });
+        }
+    }
+    for (i, axes) in result.fibre_history.iter().enumerate() {
+        for (axis, series) in axes.iter().enumerate() {
+            if !series.points.is_empty() {
+                hysteresis.push(HysteresisEntry {
+                    label: format!(
+                        "fibre member {} {}",
+                        built.fibre_ids.get(i).copied().unwrap_or(0),
+                        if axis == 0 { "My-ky" } else { "Mz-kz" }
+                    ),
+                    kind: "fibre",
+                    index: i,
+                    axis,
+                    deform_unit: "1/m",
+                    force_unit: "kN·m",
+                    deform_scale: 1.0,
+                    force_scale: 0.001,
+                });
+            }
+        }
+    }
     Ok(NonlinearThOutput {
         result,
         devices,
+        fibres,
+        hysteresis,
         warnings,
     })
 }

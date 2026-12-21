@@ -560,3 +560,36 @@
 {"en": "F3 GB 50011 / JGJ 297 style isolation and damping (partial, all coefficients editable): LRB/FPS/viscous/metallic device parameters, equivalent-linearisation period and damping, damping-reduction factor beta, bearing displacement / rubber shear strain / pressure / tension, performance levels (frequent/moderate/rare drift), bridge bearing E1/E2 displacement and force; placed devices enter the solver at equivalent stiffness, bilinear backbone not yet in the nonlinear solver", "zh": "F3 GB 50011 / JGJ 297 风格隔震减震（partial，系数全可编辑）：铅芯橡胶/摩擦摆/黏滞/金属装置参数、等效线性化周期与阻尼、减震系数 β、支座位移/橡胶剪应变/压应力/拉应力、性能水准（小震/中震/大震位移角）、桥梁支座 E1/E2 位移与力；已布置装置以等效刚度进入求解器，双线性骨干尚未进入非线性求解器"}
 {"en": "GB 50011-2010 seismic design: parameters and grade, global checks (drift, shear coefficient, torsion indicator), capacity-design magnification (eta-c / eta-v / joint core), RC detailing and steel slenderness / plate limits. All table values are partial (secondary sources) and editable below; re-check against the printed standard. Performance-based summary and isolation/damping are in Isolation / Damping Design (F3, partial); masonry/timber and foundation seismic are not modelled.", "zh": "GB 50011-2010 抗震设计：参数与抗震等级、整体验算（层间位移角/剪重比/扭转指标）、强柱弱梁/强剪弱弯/节点核心区放大、混凝土构造与钢构件长细比/板件宽厚比限值。全部表格值均为 partial（二手来源），可在下方编辑；请对规范原文复核。性能水准汇总与隔震减震见隔震减震设计（F3，partial）；砌体/木结构抗震与地基抗震未建模。"}
 {"en": "GB 50011 global checks (inter-storey drift, minimum shear coefficient, torsion indicator, rare-earthquake elastoplastic drift demand), axial compression ratio, capacity-design adjusted forces eta-c/eta-v, joint core shear (simplified), RC detailing (stirrup spacing/diameter/volume ratio, longitudinal ratios, beam compression-zone ratio), steel slenderness and plate width-thickness; all table values partial. Performance-based summary and isolation/damping in Isolation / Damping Design (F3, partial); masonry/timber and foundation seismic not modelled", "zh": "GB 50011 整体验算（层间位移角、最小剪重比、扭转指标、罕遇地震弹塑性位移角需求）、轴压比、强柱弱梁/强剪弱弯调整内力、节点核心区受剪（简化）、混凝土构造（箍筋间距/直径/体积配箍率、纵筋率、梁受压区高度比）、钢长细比与板件宽厚比；全部表格值 partial。性能水准汇总与隔震减震见隔震减震设计（F3，partial）；砌体/木结构与地基抗震未建模"}
+{"en": "Hysteresis Viewer", "zh": "滞回查看器"}
+{"en": "Dissipated energy curve", "zh": "耗能曲线"}
+{"en": "Deformation", "zh": "变形"}
+{"en": " (second curve: backbone)", "zh": "（第二条曲线：骨干线）"}
+{"en": "Hysteresis record cap (points, 0 = off)", "zh": "滞回记录上限（点，0 = 关）"}
+{"en": "Force-deformation loops recorded during the last nonlinear time-history run: hinges (theta-M), isolation/damping devices (d-F, viscous force captured at commit) and fibre member-end sections (kappa-M, trapezoidal loop-work energy, partial). Run (background) re-runs the nonlinear time history with the Time History settings. Recording cap and stride are in the Nonlinear settings / result warnings.", "zh": "上次非线性时程记录的力-变形滞回环：铰（θ-M）、隔震/减震装置（d-F，粘滞力在提交时捕获）、纤维杆端截面（κ-M，梯形环功耗能，partial）。「运行（后台）」按时程设置重跑非线性时程。记录上限与步距见非线性设置/结果警告。"}
+{"en": "No recorded hysteresis yet — Run (background) the nonlinear time history first (hinges / devices / fibre from the Nonlinear settings; record cap above 0).", "zh": "尚无滞回记录——先「运行（后台）」非线性时程（铰/装置/纤维来自非线性设置；记录上限须大于 0）。"}
+{"en": "Group…", "zh": "分组…"}
+{"en": "Group… (on)", "zh": "分组…（开）"}
+{"en": "Format…", "zh": "格式…"}
+{"en": "Group statistics", "zh": "分组统计"}
+{"en": "Aggregate column", "zh": "聚合列"}
+{"en": "(no numeric column to aggregate)", "zh": "（无数值列可聚合）"}
+{"en": "Count", "zh": "计数"}
+{"en": "Sum", "zh": "合计"}
+{"en": "Mean", "zh": "平均"}
+{"en": "Table Grouping", "zh": "表格分组"}
+{"en": "By column", "zh": "按列"}
+{"en": "By metadata", "zh": "按元数据"}
+{"en": "Conditional Formatting", "zh": "条件格式"}
+{"en": "threshold", "zh": "阈值"}
+{"en": "Add rule", "zh": "添加规则"}
+{"en": "Clear rules", "zh": "清除规则"}
+{"en": "Red", "zh": "红"}
+{"en": "Amber", "zh": "琥珀"}
+{"en": "Green", "zh": "绿"}
+{"en": "Blue", "zh": "蓝"}
+{"en": "contains", "zh": "包含"}
+{"en": "A row in several structure groups counts in each group, so counts may sum above the row count. Values are the displayed (rounded) numbers unless raw values are on (partial).", "zh": "一行属于多个结构组时在每组各计一次，计数合计可能超过行数。数值取显示（舍入）值，开启原始值时除外（partial）。"}
+{"en": "Group the filtered rows by an existing column, or by model metadata resolved from the first-column entity id (section / storey / structure group; unassigned rows fall into (none)). Saved with the project, per table.", "zh": "按现有列分组筛选后的行，或按首列实体 ID 解析的模型元数据分组（截面/楼层/结构组；未赋值行归入 (none)）。按表随项目保存。"}
+{"en": "Rules colour cell text (first match wins); NG cells are always red and cannot be overridden. Thresholds are in displayed units. Saved with the project, per table. Cell background is not supported yet (partial).", "zh": "规则给单元格文字着色（首个匹配生效）；NG 单元格恒为红色且不可覆盖。阈值按显示单位。按表随项目保存。单元格背景暂不支持（partial）。"}
+{"en": "editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window; all tables: per-column filter, header sort, column visibility/order, filtered CSV/TSV export (tail round G); per-table raw-values (unrounded) filter/sort toggle, default off — core model + reaction/beam-force tables supply raw values, others fall back to displayed values, labelled in the dialog (partial); PP2b group statistics (by column or section/storey/structure-group metadata, count/sum/mean/min/max) and conditional formatting rules (text colour, NG always red, per-table persisted; cell background partial)", "zh": "可编辑：单元格、增删行、可撤销；节点局部坐标表在表格窗口；全部表格：逐列筛选、表头排序、列显隐/顺序、筛选后 CSV/TSV 导出（尾轮 G）；按表原始值（未舍入）筛选/排序开关默认关——核心模型与反力/梁内力表提供原始值，其余回退显示值并在对话框标注（partial）；PP2b 分组统计（按列或截面/楼层/结构组元数据，计数/合计/平均/最小/最大）与条件格式规则（文字色，NG 恒红，按表保存；单元格背景 partial）"}
+{"en": "extra (PP2b): recorded hinge theta-M / device d-F (viscous force captured at commit) / fibre member-end kappa-M loops from nonlinear time history, backbone overlay, dissipated-energy curve, CSV export; record cap GUI-editable default 10000 points with equal-stride sampling (partial: sample-point recording, fibre loop-work trapezoidal)", "zh": "extra（PP2b）：非线性时程记录的铰 θ-M / 装置 d-F（粘滞力提交时捕获）/ 纤维杆端 κ-M 滞回环，骨干叠加、耗能曲线、CSV 导出；记录上限 GUI 可编辑默认 10000 点，等步距抽样（partial：采样点记录，纤维环功梯形近似）"}

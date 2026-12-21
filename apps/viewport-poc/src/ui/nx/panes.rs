@@ -795,6 +795,7 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     );
     // Toolbar + dialogs; edits land in `prefs` and are stored back.
     let before = prefs.clone();
+    let keys = group_keys(app, &rows, &prefs);
     super::tables::toolbar(
         app,
         ui,
@@ -804,6 +805,8 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         viewport_poc::table_view::raw_has_values(raw.as_deref()),
         &mut prefs,
         &view,
+        &keys,
+        raw.as_deref(),
     );
     if prefs != before {
         app.snapview
@@ -869,10 +872,35 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 |ui, r, c| {
                     let orig = view[r];
                     if let Some(cell) = rows[orig].get(visible[c]) {
-                        let resp = ui.add(
-                            egui::Label::new(theme::mono(viewport_poc::i18n::tr_cell(cell)))
-                                .sense(egui::Sense::click()),
+                        // PP2b conditional formatting (NG always red).
+                        let value = if prefs.raw_values {
+                            raw.as_ref()
+                                .and_then(|raw| {
+                                    raw.get(orig)
+                                        .and_then(|r| r.get(visible[c]))
+                                        .copied()
+                                        .flatten()
+                                })
+                                .or_else(|| viewport_poc::table_view::parse_num(cell))
+                        } else {
+                            viewport_poc::table_view::parse_num(cell)
+                        };
+                        let style = viewport_poc::table_view::cond_style(
+                            cell,
+                            value,
+                            visible[c],
+                            &prefs.cond_rules,
                         );
+                        let mut text = theme::mono(viewport_poc::i18n::tr_cell(cell));
+                        if let Some(style) = style {
+                            text = text.color(match style {
+                                0 => theme::ERROR_C,
+                                1 => egui::Color32::from_rgb(0xD9, 0x8A, 0x00),
+                                2 => theme::SUPPORT_C,
+                                _ => theme::accent(app.dark_mode),
+                            });
+                        }
+                        let resp = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
                         if resp.clicked() {
                             row_click =
                                 Some((orig, ui.input(|i| i.modifiers.ctrl || i.modifiers.command)));
@@ -891,6 +919,101 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         prefs.click_sort(col, shift);
         app.snapview.named.set_table_prefs(kind.key(), prefs);
     }
+}
+
+/// PP2b grouping keys per row: the chosen column's cell, or model
+/// metadata (section / storey / structure group) resolved from
+/// the first-column entity id.  Member ids win over node ids when
+/// both exist (member tables dominate the result tables);
+/// unassigned / unknown entities fall into `(none)`.
+fn group_keys(
+    app: &ViewportApp,
+    rows: &[Vec<String>],
+    prefs: &viewport_poc::table_view::TablePrefs,
+) -> Vec<Vec<String>> {
+    let Some(group_by) = &prefs.group_by else {
+        return Vec::new();
+    };
+    if let Some(col) = group_by.column {
+        return rows
+            .iter()
+            .map(|r| {
+                let cell = r.get(col).map(|c| c.trim().to_string()).unwrap_or_default();
+                vec![if cell.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    cell
+                }]
+            })
+            .collect();
+    }
+    let Some(model) = app.project.model.as_ref() else {
+        return rows.iter().map(|_| vec!["(none)".to_string()]).collect();
+    };
+    let storey_name = |id: Option<u32>| -> String {
+        id.and_then(|sid| {
+            model
+                .loads()
+                .storey
+                .storeys
+                .iter()
+                .find(|s| s.id == sid)
+                .map(|s| s.name.clone())
+        })
+        .unwrap_or_else(|| "(none)".to_string())
+    };
+    rows.iter()
+        .map(|r| {
+            let id: Option<u32> = r.first().and_then(|c| c.trim().parse().ok());
+            let Some(id) = id else {
+                return vec!["(none)".to_string()];
+            };
+            let member = model.member(viewport_poc::edit_model::MemberId(id));
+            let node = model.node(viewport_poc::edit_model::NodeId(id));
+            match group_by.meta.as_str() {
+                "section" => vec![
+                    member
+                        .and_then(|m| m.section_id)
+                        .and_then(|sid| model.section_prop(sid))
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| "(none)".to_string()),
+                ],
+                "storey" => vec![if member.is_some() {
+                    storey_name(model.loads().storey.member_storey_of(model, id))
+                } else if node.is_some() {
+                    storey_name(model.loads().storey.node_storey_of(model, id))
+                } else {
+                    "(none)".to_string()
+                }],
+                "group" => {
+                    let cs = model.construction();
+                    let mut names: Vec<String> = Vec::new();
+                    if member.is_some() {
+                        names.extend(
+                            cs.structure_groups
+                                .iter()
+                                .filter(|g| g.ids.contains(&id))
+                                .map(|g| g.name.clone()),
+                        );
+                    }
+                    if names.is_empty() && node.is_some() {
+                        names.extend(
+                            cs.boundary_groups
+                                .iter()
+                                .filter(|g| g.ids.contains(&id))
+                                .map(|g| g.name.clone()),
+                        );
+                    }
+                    if names.is_empty() {
+                        vec!["(none)".to_string()]
+                    } else {
+                        names
+                    }
+                }
+                _ => vec!["(none)".to_string()],
+            }
+        })
+        .collect()
 }
 
 /// Number of data rows `kind` shows for `model`.

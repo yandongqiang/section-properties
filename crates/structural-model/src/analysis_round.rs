@@ -947,6 +947,10 @@ pub fn nonlinear_th_csv(out: &NonlinearThOutput, node: usize, dir: usize) -> Str
             d.dissipated_j
         ));
     }
+    if !out.hysteresis.is_empty() {
+        s.push('\n');
+        s.push_str(&crate::nonlinear::hysteresis_csv(out));
+    }
     s
 }
 
