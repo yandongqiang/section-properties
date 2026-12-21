@@ -1928,3 +1928,44 @@
 {"en": "MX diff", "zh": "MX 差异"}
 {"en": "MY diff", "zh": "MY 差异"}
 {"en": "MZ diff", "zh": "MZ 差异"}
+{"en": "External Result Comparison", "zh": "外部结果对比"}
+{"en": "Result Sanity Checks", "zh": "结果合理性检查"}
+{"en": "Import MGT/MCT/JSON File", "zh": "导入 MGT/MCT/JSON 文件"}
+{"en": "Query: result sanity checks", "zh": "查询：结果合理性检查"}
+{"en": "Compare the active result against an external table (MIDAS / SAP / Excel export, UTF-8 or GBK). Columns map by header name; values convert to SI; entities match by id.", "zh": "将当前结果与外部表格（MIDAS/SAP/Excel 导出，UTF-8 或 GBK）对比。列按表头名映射，数值换算为 SI，实体按编号匹配。"}
+{"en": "External table", "zh": "外部表格"}
+{"en": "Load table", "zh": "加载表格"}
+{"en": "Skip rows", "zh": "跳过行数"}
+{"en": "Delimiter", "zh": "分隔符"}
+{"en": "Unit row under header", "zh": "表头下单位行"}
+{"en": "External units", "zh": "外部单位"}
+{"en": "Header unit hints win", "zh": "表头单位提示优先"}
+{"en": "ID offset", "zh": "编号偏移"}
+{"en": "(ignore)", "zh": "（忽略）"}
+{"en": "Column mapping (saved by header name)", "zh": "列映射（按表头名保存）"}
+{"en": "No external table loaded yet.", "zh": "尚未加载外部表格。"}
+{"en": "Load a table and run the analysis to see differences.", "zh": "加载表格并运行分析后查看差异。"}
+{"en": "Unmatched external nodes", "zh": "未匹配的外部节点"}
+{"en": "Unmatched external elements", "zh": "未匹配的外部单元"}
+{"en": "Nodes missing externally", "zh": "外部缺失的节点"}
+{"en": "Elements missing externally", "zh": "外部缺失的单元"}
+{"en": "External", "zh": "外部"}
+{"en": "Partial: node displacements/reactions + element end forces only (plate/solid deferred); external sign and local-axis conventions are taken as exported; no xlsx.", "zh": "Partial：仅节点位移/反力+单元杆端力（板/实体延期）；外部符号与局部轴口径按导出原样；不支持 xlsx。"}
+{"en": "Hints only — nothing is changed. Balance uses the solver applied-load resultant against constrained reactions (cases and Add combinations; envelope/SRSS results are not checked).", "zh": "仅提示，不改模型。平衡校核以求解器施加荷载合力对约束反力（工况与 Add 组合；包络/SRSS 结果不校）。"}
+{"en": "Balance tolerance", "zh": "平衡容差"}
+{"en": "Outlier ratio", "zh": "异常倍数"}
+{"en": "Jump ratio", "zh": "突变倍数"}
+{"en": "Suppress at supports", "zh": "支座处抑制"}
+{"en": "Suppress at releases", "zh": "释放处抑制"}
+{"en": "Suppress at section changes", "zh": "截面变化处抑制"}
+{"en": "No sanity report yet.", "zh": "尚无合理性报告。"}
+{"en": "Equilibrium balance", "zh": "平衡校核"}
+{"en": "Not checked: this result carries no applied-load resultant.", "zh": "未校：该结果不带施加荷载合力。"}
+{"en": "Legitimate discontinuities (point loads, releases, section changes, supports) can appear here; suppression toggles above hide the common ones.", "zh": "合法不连续（集中荷载、释放、截面变化、支座）也可能出现；上方抑制开关可隐藏常见情形。"}
+{"en": "Comma", "zh": "逗号"}
+{"en": "Tab", "zh": "制表符"}
+{"en": "Semicolon", "zh": "分号"}
+{"en": "Whitespace", "zh": "空白"}
+{"en": "extra (PP4b): external CSV/TSV/text table (UTF-8/GBK/UTF-16, title+header+unit rows, whitespace delimiter, thousands/parenthesis numbers) mapped by header name (preset saved in project), external force/length/angle units converted to SI with header unit hints, node displacement/reaction + element end-force diff by id (absolute + relative % floors, ID offset) with unmatched/missing lists and CSV export; partial: plate/solid external diff deferred, sign/local-axis as exported, no xlsx", "zh": "extra（PP4b）：外部 CSV/TSV/文本表（UTF-8/GBK/UTF-16、标题+表头+单位行、空白分隔、千分位/括号数值）按表头名映射（预设存项目），外部力/长度/转角单位换算 SI 且表头单位提示优先，节点位移/反力+单元杆端力按编号差异（绝对+相对%下限、编号偏移），未匹配/缺失清单与 CSV 导出；partial：板/实体外部对比延期，符号/局部轴按导出原样，无 xlsx"}
+{"en": "extra (PP4b): equilibrium balance from solver applied-load resultant vs constrained reactions (cases + Add combinations, envelope/SRSS not checked), magnitude outliers by median ratio and adjacency end-force jumps with support/release/section-change suppression, thresholds GUI-editable, click-to-select hints only; partial: springs/prescribed displacement residual expected non-zero", "zh": "extra（PP4b）：求解器施加荷载合力对约束反力的平衡校核（工况+Add 组合，包络/SRSS 不校），量级异常（中位数倍数）与邻接杆端力突变（支座/释放/截面变化抑制），阈值 GUI 可编辑，点击定位仅提示；partial：地弹簧/强迫位移残差预期非零"}
+{"en": "Current model has no current analysis — run the analysis first.", "zh": "当前模型无最新分析——请先运行分析。"}

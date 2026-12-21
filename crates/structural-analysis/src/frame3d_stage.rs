@@ -437,6 +437,9 @@ impl StagedResult {
         out.member_end_forces = r.f.clone();
         out.shell_results.clear();
         out.solid_results.clear();
+        // Stage totals accumulate several load patterns / time effects;
+        // no single applied resultant is tracked (PP4b, partial).
+        out.applied_resultant = None;
         out
     }
 

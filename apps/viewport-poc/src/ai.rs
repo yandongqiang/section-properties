@@ -2157,6 +2157,13 @@ pub enum AiCommand {
         top_n: Option<usize>,
     },
     ModelSummary {},
+    /// Result sanity summary (PP4b, auto-run, read-only): equilibrium
+    /// balance + magnitude outliers + adjacency jumps of the current
+    /// result.  No paths / external data are accepted.
+    QuerySanity {
+        #[serde(default)]
+        top_n: Option<usize>,
+    },
 }
 
 impl AiCommand {
@@ -2169,6 +2176,7 @@ impl AiCommand {
                 | AiCommand::ModelSummary {}
                 | AiCommand::RunDesign { .. }
                 | AiCommand::QueryDesign { .. }
+                | AiCommand::QuerySanity { .. }
         )
     }
     pub fn op_name(&self) -> &'static str {
@@ -2209,6 +2217,7 @@ impl AiCommand {
             AiCommand::RunAnalysis { .. } => "run_analysis",
             AiCommand::QueryResults { .. } => "query_results",
             AiCommand::ModelSummary {} => "model_summary",
+            AiCommand::QuerySanity { .. } => "query_sanity",
         }
     }
 }
@@ -2416,6 +2425,7 @@ fn allowed_fields(op: &str) -> Option<&'static [&'static str]> {
         "run_analysis" => &["op", "kind"],
         "query_results" => &["op", "kind", "ids", "top_n"],
         "model_summary" => &["op"],
+        "query_sanity" => &["op", "top_n"],
         _ => return None,
     })
 }
@@ -3019,6 +3029,14 @@ fn validate_command_shape(cmd: &AiCommand) -> Result<(), String> {
             if let Some(ids) = ids {
                 check_id_list(ids.len())?;
             }
+            if let Some(n) = top_n
+                && (*n == 0 || *n > 200)
+            {
+                return Err(tr("top_n must be within 1–200").to_string());
+            }
+            Ok(())
+        }
+        AiCommand::QuerySanity { top_n } => {
             if let Some(n) = top_n
                 && (*n == 0 || *n > 200)
             {
@@ -4539,6 +4557,10 @@ pub fn apply_batch_with_mesh(
                 } else {
                     tr("Run analysis").to_string()
                 });
+            }
+            AiCommand::QuerySanity { .. } => {
+                queries.push(cmd.clone());
+                lines.push(tr("Query: result sanity checks").to_string());
             }
             AiCommand::QueryResults { .. } | AiCommand::ModelSummary {} => {
                 validate_query_ids(&m, cmd).map_err(step)?;
@@ -6208,6 +6230,27 @@ pub fn run_query(
             let top = top_n.unwrap_or(20).clamp(1, 200);
             query_ratios(ratios, kind.as_deref(), ids.as_deref(), top)
         }
+        AiCommand::QuerySanity { top_n } => {
+            let top = top_n.unwrap_or(10).clamp(1, 200);
+            match result {
+                Some(result) => {
+                    let report = crate::sanity::sanity_check(
+                        model,
+                        result,
+                        &crate::sanity::SanitySettings::default(),
+                    );
+                    crate::external_compare::external_sanity_summary(
+                        None,
+                        Some(&report),
+                        top,
+                    )
+                }
+                None => tr(
+                    "No current analysis result. Run the analysis first (stale results are not queried).",
+                )
+                .to_string(),
+            }
+        }
         _ => tr("Not a query command.").to_string(),
     }
 }
@@ -6774,6 +6817,7 @@ Commands (\"op\" plus fields; no other fields are allowed):\n\
 - run_design {{kind}} (starts that design check), query_design {{kind?, ids?, top_n?}} (ratios, NG marked)\n\
 - create_template {{template: \"frame\"|\"continuous_bridge\"|\"truss\"|\"bent\", origin?: [x,y,z], replace?, section_id?, material_id?, x_bays_m?: [..], storeys_m?: [..], y_bays_m?: [..], spans_m?: [..], pier_height_m?, divisions_per_span?, span_m?, height_m?, panels?, truss_kind?: \"pratt\"|\"howe\"|\"warren\"|\"k\", spacing_m?, frames?, base?: \"fixed\"|\"pinned\"|\"free\"}} (only fields of the template; frame/truss/bent/bridge defaults apply when omitted)\n\
 - model_summary {{}}\n\
+- query_sanity {{top_n?}} (equilibrium balance + magnitude outliers + adjacency jumps of current result, read-only)\n\
 \n\
 For a multi-step task, instead of \"commands\" return {{\"plan\": {{\"title\": \"…\", \"steps\": [{{\"title\": \"…\", \"commands\": [...]}}]}}, \"reply\": \"…\"}}. The user approves the plan, then confirms each mutating step separately (queries auto-run). After each step you receive its execution log and a result digest and may revise the remaining steps (reply with a plan containing only the revised remaining steps) or answer NO_REVISION; a revision is re-validated and re-approved by the user before it runs. Keep plans short and each step self-contained.\n\
 \n\

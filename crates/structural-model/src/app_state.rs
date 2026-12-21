@@ -480,6 +480,27 @@ impl AnalysisResult {
                 });
             }
         }
+        // PP4b: only an Add fold keeps an equilibrium meaning — the
+        // factor-weighted sum of the applied resultants (`None` when
+        // any term has none).  Envelope/Abs/SRSS folds destroy
+        // balance by construction.
+        out.applied_resultant = if kind == crate::loads::ComboKind::Add {
+            let mut acc = [0.0f64; 6];
+            let mut ok = true;
+            for (r, f) in &items {
+                match r.applied_resultant {
+                    Some(a) => {
+                        for k in 0..6 {
+                            acc[k] += f * a[k];
+                        }
+                    }
+                    None => ok = false,
+                }
+            }
+            ok.then_some(acc)
+        } else {
+            None
+        };
         Some(out)
     }
 
@@ -495,6 +516,13 @@ impl AnalysisResult {
         };
         scale(&mut out.displacements, first.factor);
         scale(&mut out.reactions, first.factor);
+        // PP4b: Add combination resultant = Σ factor · case resultant;
+        // `None` as soon as one term has none.
+        if let Some(a) = &mut out.applied_resultant {
+            for v in a.iter_mut() {
+                *v *= first.factor;
+            }
+        }
         for f in out.member_end_forces.iter_mut() {
             for x in f.iter_mut() {
                 *x *= first.factor;
@@ -531,6 +559,14 @@ impl AnalysisResult {
                 for (x, &y) in o.iter_mut().zip(s.iter()) {
                     *x += term.factor * y;
                 }
+            }
+            match (out.applied_resultant.as_mut(), src.result.applied_resultant) {
+                (Some(acc), Some(a)) => {
+                    for k in 0..6 {
+                        acc[k] += term.factor * a[k];
+                    }
+                }
+                _ => out.applied_resultant = None,
             }
         }
         Some(out)

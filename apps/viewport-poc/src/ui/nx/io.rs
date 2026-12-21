@@ -48,7 +48,9 @@ use viewport_poc::ifc::export_ifc;
 use viewport_poc::ifc_import::{
     DEFAULT_IFC_TOL_MM, IFC_IMPORT_STATUS, IfcImportOptions, IfcPreview, import_ifc, preview_ifc,
 };
-use viewport_poc::mgt::{export_mgt, import_mgt, merge_models};
+use viewport_poc::mgt::{
+    export_mgt, import_civil_json_bytes, import_mgt, import_mgt_bytes, merge_models,
+};
 use viewport_poc::results_export::{self, Delimiter, ResultTable};
 use viewport_poc::table_import::{
     DEFAULT_TABLE_TOL_MM, DEFAULT_UNIT_SCALE, OnError, TABLE_IMPORT_STATUS, TableImportOptions,
@@ -102,7 +104,7 @@ impl IoTool {
 
     pub const fn label(self) -> &'static str {
         match self {
-            IoTool::ImportMgt => "Import MGT/MCT File",
+            IoTool::ImportMgt => "Import MGT/MCT/JSON File",
             IoTool::ExportMgt => "Export MGT File",
             IoTool::ImportDxf => "Import DXF File",
             IoTool::ExportDxf => "Export DXF File",
@@ -1992,15 +1994,23 @@ fn run_action(app: &mut ViewportApp, d: &mut IoDraft) {
                 );
                 return;
             }
-            let text = match std::fs::read_to_string(&d.path) {
-                Ok(t) => t,
+            let bytes = match std::fs::read(&d.path) {
+                Ok(b) => b,
                 Err(e) => {
                     d.error = Some(trf!("read failed: {e}", "读取失败：{e}"));
                     return;
                 }
             };
+            let text = String::from_utf8_lossy(&bytes).into_owned();
             let parsed = if d.tool == IoTool::ImportMgt {
-                import_mgt(&text).map(|(m, r)| (m, r, None))
+                // PP4b: real Civil NX files are GBK MCT or DBG JSON.
+                let is_json = d.path.to_ascii_lowercase().ends_with(".json")
+                    || bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{');
+                if is_json {
+                    import_civil_json_bytes(&bytes).map(|(m, r)| (m, r, None))
+                } else {
+                    import_mgt_bytes(&bytes).map(|(m, r)| (m, r, None))
+                }
             } else if d.tool == IoTool::ImportIfc {
                 match import_ifc(&text, &d.ifc_options()) {
                     Ok((m, r, p)) => {
@@ -2029,7 +2039,9 @@ fn run_action(app: &mut ViewportApp, d: &mut IoDraft) {
                         app.persist_dxf_prefs(d);
                     }
                     let summary = report.summary();
-                    commit_import(app, d, model, &summary, &report.warnings);
+                    let mut notes = report.warnings.clone();
+                    notes.extend(report.summary_lines().into_iter().skip(1));
+                    commit_import(app, d, model, &summary, &notes);
                 }
                 Err(e) => d.error = Some(e),
             }

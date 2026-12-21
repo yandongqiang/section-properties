@@ -3446,3 +3446,80 @@ mod phase138 {
         assert!((cross[2] - z[2]).abs() < 1e-12, "(x×y)[2] != z[2]");
     }
 }
+
+// ---------------------------------------------------------------------------
+// PP4b: applied-load resultant (`applied_resultant`)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn pp4b_applied_resultant_cantilever_nodal_load() {
+    // Cantilever offset from the origin so r x F exercises every term.
+    let mut model = FrameModel3D::new();
+    let n0 = model.add_node(1.0, 2.0, 3.0).unwrap();
+    let n1 = model.add_node(5.0, 2.0, 3.0).unwrap();
+    model
+        .add_member(n0, n1, phase134_section(), [0.0, 0.0, 1.0])
+        .unwrap();
+    model.fix_node(n0).unwrap();
+    model
+        .add_nodal_load(n1, 1000.0, -2000.0, 3000.0, 10.0, 20.0, 30.0)
+        .unwrap();
+    let result = model.solve().unwrap();
+    let a = result
+        .applied_resultant
+        .expect("static solve has resultant");
+    // F = (1000, -2000, 3000); M = r x F + m, r = (5, 2, 3):
+    // Mx = 2*3000 - 3*(-2000) + 10, My = 3*1000 - 5*3000 + 20,
+    // Mz = 5*(-2000) - 2*1000 + 30.
+    let expect = [1000.0, -2000.0, 3000.0, 12010.0, -11980.0, -11970.0];
+    for k in 0..6 {
+        assert!(
+            (a[k] - expect[k]).abs() < 1e-6,
+            "resultant[{k}] = {}, expected {}",
+            a[k],
+            expect[k]
+        );
+    }
+    // Constrained reactions balance it exactly (force + moment about
+    // the origin, r0 = (1, 2, 3)).
+    let r = &result.reactions;
+    let (rx, ry, rz) = (r[0], r[1], r[2]);
+    let bal = [
+        rx + a[0],
+        ry + a[1],
+        rz + a[2],
+        (2.0 * rz - 3.0 * ry + r[3]) + a[3],
+        (3.0 * rx - 1.0 * rz + r[4]) + a[4],
+        (1.0 * ry - 2.0 * rx + r[5]) + a[5],
+    ];
+    for (k, v) in bal.iter().enumerate() {
+        assert!(v.abs() < 1e-4, "balance[{k}] = {v}");
+    }
+}
+
+#[test]
+fn pp4b_applied_resultant_member_uniform_load() {
+    // Uniform local-y load q on a cantilever along +X: resultant is
+    // qL in +Y acting at the midpoint, Mz = (L/2)(qL).
+    let mut model = FrameModel3D::new();
+    let n0 = model.add_node(0.0, 0.0, 0.0).unwrap();
+    let n1 = model.add_node(L134, 0.0, 0.0).unwrap();
+    let m0 = model
+        .add_member(n0, n1, phase134_section(), [0.0, 1.0, 0.0])
+        .unwrap();
+    model.fix_node(n0).unwrap();
+    model.add_uniform_y(m0, Q135).unwrap();
+    let result = model.solve().unwrap();
+    let a = result
+        .applied_resultant
+        .expect("static solve has resultant");
+    let expect = [0.0, Q135 * L134, 0.0, 0.0, 0.0, Q135 * L134 * L134 / 2.0];
+    for k in 0..6 {
+        assert!(
+            (a[k] - expect[k]).abs() < 1e-6 * Q135,
+            "resultant[{k}] = {}, expected {}",
+            a[k],
+            expect[k]
+        );
+    }
+}

@@ -959,6 +959,9 @@ impl EditModel {
                 ));
                 refs.push(m.ref_vec);
             }
+            // Beam-submodel resultant misses cable weight (already
+            // `None` from the cable solver; keep it explicit).
+            res.applied_resultant = None;
             res.member_end_forces = forces;
             res.member_nodes = nodes;
             res.member_ref_vecs = refs;

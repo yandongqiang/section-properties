@@ -341,7 +341,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 333] = [
+    pub const ALL: [Command; 335] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -647,6 +647,8 @@ impl Command {
         Command::Results(super::nx::results_view::RvCmd::SectionResultant),
         Command::Results(super::nx::results_view::RvCmd::EnvelopeSource),
         Command::Results(super::nx::results_view::RvCmd::ModelCompare),
+        Command::Results(super::nx::results_view::RvCmd::ExternalCompare),
+        Command::Results(super::nx::results_view::RvCmd::SanityCheck),
         Command::Capture(super::nx::capture::CaptureTool::Capture),
         Command::Capture(super::nx::capture::CaptureTool::Animation),
         Command::Capture(super::nx::capture::CaptureTool::InfluenceLinkage),
@@ -1693,13 +1695,13 @@ mod tests {
         let favorites = vec!["tools.palette".to_string(), "no.such.command".into()];
         let recent = vec!["analysis.run".to_string(), "tools.palette".into()];
         let out = search_ranked("", &favorites, &recent);
-        assert_eq!(out.len(), 333);
+        assert_eq!(out.len(), 335);
         assert_eq!(out[0], Command::TogglePalette);
         assert_eq!(out[1], Command::RunAnalysis);
         let mut ids: Vec<String> = out.iter().map(|c| c.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 333, "no duplicates, none dropped");
+        assert_eq!(ids.len(), 335, "no duplicates, none dropped");
         // With a query, a favourite gets a bonus but matching still rules.
         let out = search_ranked("yxfx", &["analysis.run".to_string()], &[]);
         assert_eq!(out[0], Command::RunAnalysis);
