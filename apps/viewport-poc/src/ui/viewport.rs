@@ -174,6 +174,8 @@ pub(crate) fn frame_geometry(
             .contour
             .map(|c| app.legend_for(&super::nx::results_view::solid_key(c)))
             .unwrap_or_default(),
+        // PP4a diff cloud field injection.
+        custom_field: app.compare_custom_field(),
     };
     cache.geometry(&inputs, &app.camera, aspect)
 }
@@ -270,6 +272,10 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // Results round: inactive members of the shown construction stage
         // (key-checked; recomputed only when the stage / options change).
         app.sync_stage_display();
+        // PP4a: keep the diff cache current (key-checked).
+        if app.results_view.compare.is_some() {
+            app.refresh_compare();
+        }
         // Refresh the model size the orthographic depth range uses (view
         // options round): edits change it without re-framing.
         if let Some(scene) = &app.scene {
@@ -623,7 +629,108 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             // first, displacement below); contour lines + extrema markers
             // overlay the same nodal-averaged field the colours show.
             let pv = app.snapview.named.post_viz.sanitised();
-            if let (Some(c), Some((lo, hi))) =
+            // PP4a diff cloud: legend (vertical right, symmetric ± by
+            // default) + contour/extrema overlay + member segments;
+            // replaces the plate / solid / displacement legends.
+            let compare_active =
+                app.results_view.compare_cloud && app.results_view.compare_cache.is_some();
+            if compare_active {
+                if let Some(cache) = &app.results_view.compare_cache {
+                    let leg = app.legend_for(viewport_poc::model_compare::COMPARE_LEGEND_KEY);
+                    let vals: Vec<f64> = if cache.field_values.is_empty() {
+                        cache.member_values.iter().flatten().copied().collect()
+                    } else {
+                        cache.field_values.clone()
+                    };
+                    let (alo, ahi) = vals
+                        .iter()
+                        .filter(|x| x.is_finite())
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+                            (a.min(x), b.max(x))
+                        });
+                    if alo.is_finite() && ahi.is_finite() {
+                        let (lo, hi) = leg.range(alo, ahi);
+                        if !cache.field_values.is_empty() && !app.plate_scene.plates.is_empty() {
+                            draw_field_overlay(
+                                &painter,
+                                rect,
+                                &app.camera,
+                                &cut,
+                                &app.plate_scene.plates,
+                                &scene.node_positions,
+                                &cache.field_values,
+                                lo,
+                                hi,
+                                &pv,
+                                &|v| v,
+                                pal,
+                            );
+                        }
+                        if pv.extrema_markers && !cache.field_values.is_empty() {
+                            draw_extrema(
+                                &painter,
+                                rect,
+                                &app.camera,
+                                &cut,
+                                &scene.node_positions,
+                                &cache.field_values,
+                                &|v| v,
+                                pal,
+                            );
+                        }
+                        // Member-force governing segments.
+                        for (mi, v) in cache.member_values.iter().enumerate() {
+                            let (Some(v), Some(&(ni, nj))) = (v, scene.member_nodes.get(mi)) else {
+                                continue;
+                            };
+                            let (Some(pa), Some(pb)) = (
+                                app.camera.project(scene.node_positions[ni], w, h),
+                                app.camera.project(scene.node_positions[nj], w, h),
+                            ) else {
+                                continue;
+                            };
+                            let col = match leg.colour_t(*v, lo, hi) {
+                                Ok(t) => {
+                                    let [r, g, b] = viewport_poc::display::contour_color(t);
+                                    egui::Color32::from_rgb(r, g, b)
+                                }
+                                Err([r, g, b]) => egui::Color32::from_rgb(r, g, b),
+                            };
+                            painter.line_segment(
+                                [scr(&pa, rect), scr(&pb, rect)],
+                                egui::Stroke::new(4.0_f32, col),
+                            );
+                        }
+                        if !hide_legend && hi > lo {
+                            let ticks = leg.ticks(lo, hi);
+                            draw_range_legend(
+                                &painter,
+                                rect,
+                                &format!(
+                                    "{} ({}){}",
+                                    viewport_poc::i18n::trs(&cache.field_title),
+                                    if app.results_view.compare_percent {
+                                        "%"
+                                    } else {
+                                        "SI"
+                                    },
+                                    if leg.manual {
+                                        format!(" {}", tr("(locked)"))
+                                    } else {
+                                        String::new()
+                                    }
+                                ),
+                                lo,
+                                hi,
+                                &ticks,
+                                &leg,
+                                pal,
+                            );
+                            legend_stack = viewport_poc::result_view::legend_stack_offset(&leg);
+                        }
+                    }
+                }
+            } else if let (Some(c), Some((lo, hi))) =
                 (app.plate_display.contour, app.geom_cache.plate_range())
             {
                 let units = app.display_units();
@@ -1211,6 +1318,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // In GPU mode the member prisms are contoured by the renderer; only the
         // node markers (software) and the legend stay on the painter.
         if app.display.mode == ResultViewMode::Displacement
+            && !(app.results_view.compare_cloud && app.results_view.compare_cache.is_some())
             && let Some(result) = app.analysis_result()
         {
             let mags = displacement_magnitudes(&result.displacements, scene.n_nodes());

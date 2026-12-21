@@ -78,11 +78,13 @@ pub enum RvCmd {
     SectionResultant,
     /// Envelope governing-source dialog (PP2a).
     EnvelopeSource,
+    /// Dual-model comparison dialog (PP4a).
+    ModelCompare,
 }
 
 impl RvCmd {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [RvCmd; 11] = [
+    pub const ALL: [RvCmd; 12] = [
         RvCmd::CsViewOptions,
         RvCmd::Legend,
         RvCmd::ToggleHover,
@@ -94,6 +96,7 @@ impl RvCmd {
         RvCmd::Probe,
         RvCmd::SectionResultant,
         RvCmd::EnvelopeSource,
+        RvCmd::ModelCompare,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -109,6 +112,7 @@ impl RvCmd {
             RvCmd::Probe => "Probe (Along-Line Sampling)",
             RvCmd::SectionResultant => "Section Cut Resultant",
             RvCmd::EnvelopeSource => "Envelope Governing Source",
+            RvCmd::ModelCompare => "Dual-Model Comparison",
         }
     }
 
@@ -125,6 +129,7 @@ impl RvCmd {
             RvCmd::Probe => "results.probe",
             RvCmd::SectionResultant => "results.section_resultant",
             RvCmd::EnvelopeSource => "results.envelope_source",
+            RvCmd::ModelCompare => "results.model_compare",
         }
     }
 }
@@ -168,6 +173,46 @@ impl ProbeSource {
     }
 }
 
+/// PP4a: a loaded + solved reference model (memory only; never part
+/// of the project / history / undo stack).
+pub struct CompareSession {
+    pub path: std::path::PathBuf,
+    pub model: viewport_poc::edit_model::EditModel,
+    pub analysis: viewport_poc::app_state::AnalysisResult,
+}
+
+impl std::fmt::Debug for CompareSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CompareSession({})", self.path.display())
+    }
+}
+
+/// PP4a diff-cloud field source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareFieldKind {
+    Node(viewport_poc::model_compare::DiffField),
+    /// Plate nodal-averaged component (index into `PLATE_COMPONENTS`).
+    Plate(usize),
+    /// Solid nodal-averaged component (index into `SolidComponent::ALL`).
+    Solid(usize),
+    /// Governing member end-force difference (coloured segments).
+    MemberForce,
+}
+
+/// PP4a cached comparison (recomputed only when its key changes).
+#[derive(Debug)]
+pub struct CompareCache {
+    pub key: u64,
+    pub cur_label: String,
+    pub ref_label: String,
+    pub report: viewport_poc::model_compare::DiffReport,
+    /// Nodal diff field in current node order (empty for MemberForce).
+    pub field_values: Vec<f64>,
+    /// Per-member governing diff (MemberForce overlay).
+    pub member_values: Vec<Option<f64>>,
+    pub field_title: String,
+}
+
 /// State of this round.
 #[derive(Debug)]
 pub struct ResultsViewUi {
@@ -199,6 +244,25 @@ pub struct ResultsViewUi {
     pub probe_points_text: String,
     /// Current probe path drawn in the viewport while the dialog is open.
     pub probe_path: Vec<[f64; 3]>,
+    /// PP4a dual-model comparison dialog open.
+    pub compare_dialog: bool,
+    /// Reference path text field (`None` = refill from settings).
+    pub compare_path_text: Option<String>,
+    /// Loaded + solved reference model (memory only).
+    pub compare: Option<CompareSession>,
+    /// Reference model waiting for the compare job slot.
+    pub compare_pending: Option<(std::path::PathBuf, viewport_poc::edit_model::EditModel)>,
+    /// Bumped when a session is installed (cache key ingredient).
+    pub compare_session_gen: u64,
+    /// Chosen current / reference results (`None` = auto-match).
+    pub compare_cur: Option<(viewport_poc::model_compare::DiffKind, u32)>,
+    pub compare_ref: Option<(viewport_poc::model_compare::DiffKind, u32)>,
+    pub compare_field: CompareFieldKind,
+    /// Relative % (true) or absolute SI difference (false).
+    pub compare_percent: bool,
+    /// Show the diff cloud / member segments in the viewport.
+    pub compare_cloud: bool,
+    pub compare_cache: Option<CompareCache>,
 }
 
 impl Default for ResultsViewUi {
@@ -220,6 +284,19 @@ impl Default for ResultsViewUi {
             probe_component: BeamComponent::Mz,
             probe_points_text: String::new(),
             probe_path: Vec::new(),
+            compare_dialog: false,
+            compare_path_text: None,
+            compare: None,
+            compare_pending: None,
+            compare_session_gen: 0,
+            compare_cur: None,
+            compare_ref: None,
+            compare_field: CompareFieldKind::Node(
+                viewport_poc::model_compare::DiffField::DisplacementMag,
+            ),
+            compare_percent: true,
+            compare_cloud: false,
+            compare_cache: None,
         }
     }
 }
@@ -231,6 +308,7 @@ impl ResultsViewUi {
             || self.probe_dialog
             || self.section_dialog
             || self.envelope_dialog
+            || self.compare_dialog
     }
 
     pub fn close_dialogs(&mut self) {
@@ -239,6 +317,7 @@ impl ResultsViewUi {
         self.probe_dialog = false;
         self.section_dialog = false;
         self.envelope_dialog = false;
+        self.compare_dialog = false;
     }
 }
 
@@ -271,7 +350,18 @@ pub const STRIP_H: f32 = 30.0;
 
 impl ViewportApp {
     /// Legend settings of a result-mode key (project file, default = auto).
+    /// PP4a: the diff-cloud key has a per-key default — vertical on the
+    /// right (the PP1 default), symmetric ± range, magenta out-of-range.
     pub(crate) fn legend_for(&self, key: &str) -> LegendSettings {
+        if key == viewport_poc::model_compare::COMPARE_LEGEND_KEY
+            && !self.snapview.named.legends.contains_key(key)
+        {
+            return LegendSettings {
+                symmetric: true,
+                out_of_range: OutOfRange::Magenta,
+                ..Default::default()
+            };
+        }
         self.snapview.named.legend(key)
     }
 
@@ -448,6 +538,7 @@ impl ViewportApp {
             RvCmd::Probe => self.results_view.probe_dialog = true,
             RvCmd::SectionResultant => self.results_view.section_dialog = true,
             RvCmd::EnvelopeSource => self.results_view.envelope_dialog = true,
+            RvCmd::ModelCompare => self.results_view.compare_dialog = true,
         }
     }
 
@@ -458,6 +549,9 @@ impl ViewportApp {
 
     /// Legend key of the result currently drawn with a colour map.
     pub(crate) fn current_legend_key(&self) -> String {
+        if self.results_view.compare_cloud && self.results_view.compare_cache.is_some() {
+            return viewport_poc::model_compare::COMPARE_LEGEND_KEY.to_string();
+        }
         if self.display.mode == ResultViewMode::Displacement {
             return rv::LEGEND_DISPLACEMENT.to_string();
         }
@@ -470,6 +564,21 @@ impl ViewportApp {
 
     /// Automatic range of a legend key for the displayed result.
     fn auto_range(&self, key: &str) -> Option<(f64, f64)> {
+        if key == viewport_poc::model_compare::COMPARE_LEGEND_KEY {
+            let cache = self.results_view.compare_cache.as_ref()?;
+            let vals: Vec<f64> = if cache.field_values.is_empty() {
+                cache.member_values.iter().flatten().copied().collect()
+            } else {
+                cache.field_values.clone()
+            };
+            let (lo, hi) = vals
+                .iter()
+                .filter(|x| x.is_finite())
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+                    (a.min(x), b.max(x))
+                });
+            return (lo.is_finite() && hi > lo).then_some((lo, hi));
+        }
         let r = self.analysis_result()?;
         if key == rv::LEGEND_DISPLACEMENT {
             let n = self.scene.as_ref()?.n_nodes();
@@ -509,6 +618,202 @@ impl ViewportApp {
                 (a.min(x), b.max(x))
             });
         (lo.is_finite() && hi > lo).then_some((lo, hi))
+    }
+
+    // ── PP4a dual-model comparison ────────────────────────────────────
+
+    /// Compare settings (project file, sanitised).
+    pub(crate) fn compare_settings(&self) -> viewport_poc::model_compare::CompareSettings {
+        self.snapview.named.compare.clone().sanitised()
+    }
+
+    /// Chosen (current, reference) results for the comparison:
+    /// explicit picks win, else the active result auto-matched
+    /// (name → id → saved mapping), else the first pair that matches.
+    pub(crate) fn compare_choices(
+        &self,
+    ) -> Option<(
+        viewport_poc::model_compare::ResultChoice,
+        viewport_poc::model_compare::ResultChoice,
+    )> {
+        use viewport_poc::model_compare as mc;
+        let an = self.project.analysis.as_ref()?;
+        let session = self.results_view.compare.as_ref()?;
+        if self.project.analysis_status() != AnalysisStatus::Current {
+            return None;
+        }
+        let cur_choices = mc::result_choices(an);
+        let ref_choices = mc::result_choices(&session.analysis);
+        let settings = self.compare_settings();
+        let matched = mc::auto_match(&cur_choices, &ref_choices, &settings.case_map);
+        let pick = |want: Option<(mc::DiffKind, u32)>, list: &[mc::ResultChoice]| {
+            want.and_then(|(k, id)| list.iter().find(|c| c.kind == k && c.id == id).cloned())
+        };
+        if let (Some(c), Some(r)) = (
+            pick(self.results_view.compare_cur, &cur_choices),
+            pick(self.results_view.compare_ref, &ref_choices),
+        ) {
+            return Some((c, r));
+        }
+        // Active result first.
+        let active = match self.project.active_result_kind() {
+            ActiveResult::Case => Some((mc::DiffKind::Case, self.project.active_result_id().0)),
+            ActiveResult::Combination => {
+                Some((mc::DiffKind::Combination, self.project.active_result_id().0))
+            }
+            ActiveResult::CombinationMin => Some((
+                mc::DiffKind::CombinationMin,
+                self.project.active_result_id().0,
+            )),
+            _ => None,
+        };
+        let order = |c: &mc::ResultChoice| {
+            if Some((c.kind, c.id)) == active { 0 } else { 1 }
+        };
+        let mut idx: Vec<usize> = (0..cur_choices.len()).collect();
+        idx.sort_by_key(|&i| order(&cur_choices[i]));
+        for i in idx {
+            if let Some(r) = &matched[i] {
+                return Some((cur_choices[i].clone(), r.clone()));
+            }
+        }
+        None
+    }
+
+    /// Recompute the cached diff report / field when anything it
+    /// depends on changed (cheap key check every frame).
+    pub(crate) fn refresh_compare(&mut self) {
+        use std::hash::{Hash, Hasher};
+        use viewport_poc::model_compare as mc;
+        let Some((cur_choice, ref_choice)) = self.compare_choices() else {
+            self.results_view.compare_cache = None;
+            return;
+        };
+        let settings = self.compare_settings();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.results_view.compare_session_gen.hash(&mut h);
+        self.project
+            .model
+            .as_ref()
+            .map(|m| m.revision())
+            .hash(&mut h);
+        (cur_choice.kind as u8, cur_choice.id).hash(&mut h);
+        (ref_choice.kind as u8, ref_choice.id).hash(&mut h);
+        settings.coord_tol.to_bits().hash(&mut h);
+        settings.rel_floor_disp.to_bits().hash(&mut h);
+        settings.rel_floor_force.to_bits().hash(&mut h);
+        self.results_view.compare_percent.hash(&mut h);
+        match self.results_view.compare_field {
+            CompareFieldKind::Node(f) => {
+                0u8.hash(&mut h);
+                format!("{f:?}").hash(&mut h);
+            }
+            CompareFieldKind::Plate(i) => (1u8, i).hash(&mut h),
+            CompareFieldKind::Solid(i) => (2u8, i).hash(&mut h),
+            CompareFieldKind::MemberForce => 3u8.hash(&mut h),
+        }
+        let key = h.finish();
+        if self
+            .results_view
+            .compare_cache
+            .as_ref()
+            .is_some_and(|c| c.key == key)
+        {
+            return;
+        }
+        let (Some(model), Some(an), Some(session)) = (
+            self.project.model.as_ref(),
+            self.project.analysis.as_ref(),
+            self.results_view.compare.as_ref(),
+        ) else {
+            self.results_view.compare_cache = None;
+            return;
+        };
+        let (Some(cur_r), Some(ref_r)) = (
+            mc::result_of(an, &cur_choice),
+            mc::result_of(&session.analysis, &ref_choice),
+        ) else {
+            self.results_view.compare_cache = None;
+            return;
+        };
+        let percent = self.results_view.compare_percent;
+        let report = mc::compute_diff(model, cur_r, &session.model, ref_r, &settings);
+        let (field_values, member_values, field_title) = match self.results_view.compare_field {
+            CompareFieldKind::Node(f) => (
+                mc::node_diff_field(model, cur_r, &session.model, ref_r, f, percent, &settings),
+                Vec::new(),
+                f.label(),
+            ),
+            CompareFieldKind::Plate(i) => {
+                let c = PLATE_COMPONENTS[i.min(PLATE_COMPONENTS.len() - 1)];
+                let cur_v = structural_analysis::nodal_averaged_shell_results(cur_r, c);
+                let ref_v = structural_analysis::nodal_averaged_shell_results(ref_r, c);
+                (
+                    mc::nodal_field_diff(
+                        model,
+                        &cur_v,
+                        &session.model,
+                        &ref_v,
+                        percent,
+                        settings.rel_floor_force,
+                    ),
+                    Vec::new(),
+                    format!("Plate {} diff", shell_component_label(c)),
+                )
+            }
+            CompareFieldKind::Solid(i) => {
+                let c = SolidComponent::ALL[i.min(SolidComponent::ALL.len() - 1)];
+                let cur_v = hover::nodal_averaged_solid_values(cur_r, c, model.nodes().len());
+                let ref_v =
+                    hover::nodal_averaged_solid_values(ref_r, c, session.model.nodes().len());
+                (
+                    mc::nodal_field_diff(
+                        model,
+                        &cur_v,
+                        &session.model,
+                        &ref_v,
+                        percent,
+                        settings.rel_floor_force,
+                    ),
+                    Vec::new(),
+                    format!("Solid {} diff", solid_component_label(c)),
+                )
+            }
+            CompareFieldKind::MemberForce => (
+                Vec::new(),
+                mc::member_diff_values(model, cur_r, &session.model, ref_r, percent, &settings),
+                "Element end-force diff".to_string(),
+            ),
+        };
+        self.results_view.compare_cache = Some(CompareCache {
+            key,
+            cur_label: cur_choice.label(),
+            ref_label: ref_choice.label(),
+            report,
+            field_values,
+            member_values,
+            field_title,
+        });
+    }
+
+    /// The diff field to inject into the renderer, when the cloud is
+    /// on and a comparison is cached (nodal fields only; member-force
+    /// segments are a painter overlay).
+    pub(crate) fn compare_custom_field(
+        &self,
+    ) -> Option<super::super::gl_renderer::CustomField<'_>> {
+        if !self.results_view.compare_cloud {
+            return None;
+        }
+        let cache = self.results_view.compare_cache.as_ref()?;
+        if cache.field_values.is_empty() {
+            return None;
+        }
+        Some(super::super::gl_renderer::CustomField {
+            values: &cache.field_values,
+            legend: self.legend_for(viewport_poc::model_compare::COMPARE_LEGEND_KEY),
+            generation: cache.key,
+        })
     }
 }
 
@@ -1483,6 +1788,406 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     probe_dialog(app, ctx);
     section_dialog(app, ctx);
     envelope_dialog(app, ctx);
+    compare_dialog(app, ctx);
+}
+
+/// PP4a dual-model comparison dialog: reference model load + solve
+/// (background job slot, editing locked), case/combination mapping,
+/// diff summary + top rows, unmatched / coordinate warnings, diff
+/// cloud controls and CSV export.
+fn compare_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    use viewport_poc::model_compare as mc;
+    if !app.results_view.compare_dialog {
+        return;
+    }
+    app.refresh_compare();
+    let mut settings = app.compare_settings();
+    let settings_before = settings.clone();
+    if app.results_view.compare_path_text.is_none() {
+        app.results_view.compare_path_text = Some(settings.reference_path.clone());
+    }
+    let mut path_text = app
+        .results_view
+        .compare_path_text
+        .clone()
+        .unwrap_or_default();
+    let current = app.project.analysis_status() == AnalysisStatus::Current;
+    let cur_choices: Vec<mc::ResultChoice> = match app.project.analysis.as_ref() {
+        Some(an) if current => mc::result_choices(an),
+        _ => Vec::new(),
+    };
+    let ref_choices: Vec<mc::ResultChoice> = match app.results_view.compare.as_ref() {
+        Some(s) => mc::result_choices(&s.analysis),
+        None => Vec::new(),
+    };
+    let matched = mc::auto_match(&cur_choices, &ref_choices, &settings.case_map);
+    let chosen = app.compare_choices();
+    let mut open = true;
+    let mut load_solve = false;
+    let mut browse = false;
+    let mut export = false;
+    let mut open_legend = false;
+    let mut clear_cloud = false;
+    // (current choice, new reference choice) manual mapping edit.
+    let mut remap: Option<(mc::ResultChoice, Option<mc::ResultChoice>)> = None;
+    let mut pick_pair: Option<(mc::ResultChoice, mc::ResultChoice)> = None;
+    let id = egui::Id::unique("nx_model_compare_dialog");
+    egui::Window::new(trs(RvCmd::ModelCompare.label()))
+        .id(id)
+        .resizable(false)
+        .default_pos(egui::pos2(760.0, 120.0))
+        .dockable(ctx, id, trs(RvCmd::ModelCompare.label()))
+        .open(&mut open)
+        .show_scrolled(ctx, |ui| {
+            ui.set_width(640.0);
+            ui.add(egui::Label::new(theme::small(tr(
+                "Reference .saproject is solved in memory (no results stored) and diffed by entity id; only path, mapping and tolerances are saved.",
+            ))).wrap());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Reference model"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut path_text)
+                        .desired_width(260.0)
+                        .hint_text("reference.saproject"),
+                );
+                if ui.button(tr("Browse…")).clicked() {
+                    browse = true;
+                }
+                if ui
+                    .add_enabled(!path_text.trim().is_empty(), egui::Button::new(tr("Load & solve reference")))
+                    .clicked()
+                {
+                    load_solve = true;
+                }
+            });
+            match &app.results_view.compare {
+                Some(s) => ui.label(theme::small(trf!(
+                    "Reference solved: {} ({} nodes, {} elements)",
+                    "参考模型已求解：{}（{} 节点，{} 单元）",
+                    s.path.display(),
+                    s.model.nodes().len(),
+                    s.model.members().len()
+                ))),
+                None => ui.label(theme::small(tr("No reference model loaded yet."))),
+            };
+            if !current {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    tr("Current model has no current analysis — run the analysis first (loading the reference also solves the current model when stale)."),
+                );
+            }
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Coordinate tolerance (mm)"));
+                let mut mm = settings.coord_tol * 1000.0;
+                if ui
+                    .add(egui::DragValue::new(&mut mm).range(0.0..=1000.0).speed(0.1))
+                    .changed()
+                {
+                    settings.coord_tol = mm / 1000.0;
+                }
+                ui.label(tr("Relative floor, displacement (mm)"));
+                let mut fmm = settings.rel_floor_disp * 1000.0;
+                if ui
+                    .add(egui::DragValue::new(&mut fmm).range(0.0..=1000.0).speed(0.001))
+                    .changed()
+                {
+                    settings.rel_floor_disp = fmm / 1000.0;
+                }
+                ui.label(tr("Relative floor, force (N)"));
+                ui.add(
+                    egui::DragValue::new(&mut settings.rel_floor_force)
+                        .range(0.0..=1e9)
+                        .speed(1.0),
+                );
+                if ui
+                    .add_enabled(!settings.is_default(), egui::Button::new(tr("Defaults")))
+                    .clicked()
+                {
+                    let path = settings.reference_path.clone();
+                    settings = mc::CompareSettings {
+                        reference_path: path,
+                        ..Default::default()
+                    };
+                }
+            });
+            if cur_choices.is_empty() || ref_choices.is_empty() {
+                ui.label(theme::small(tr(
+                    "Case / combination mapping appears once both models are solved.",
+                )));
+                return;
+            }
+            ui.separator();
+            ui.strong(tr("Result mapping (current → reference)"));
+            ui.add(egui::Label::new(theme::small(tr(
+                "Auto-matched by name, then id; edit a row to override (saved by name). Click a row to diff that pair.",
+            ))).wrap());
+            egui::Grid::new("compare_map_grid")
+                .num_columns(3)
+                .spacing([10.0, 2.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for (i, c) in cur_choices.iter().enumerate() {
+                        let is_chosen = chosen
+                            .as_ref()
+                            .is_some_and(|(cc, _)| cc.kind == c.kind && cc.id == c.id);
+                        if ui
+                            .selectable_label(is_chosen, c.label())
+                            .on_hover_text(tr("Diff this pair"))
+                            .clicked()
+                            && let Some(r) = &matched[i]
+                        {
+                            pick_pair = Some((c.clone(), r.clone()));
+                        }
+                        ui.label("→");
+                        let mut sel: Option<mc::ResultChoice> = matched[i].clone();
+                        let before = sel.clone();
+                        egui::ComboBox::from_id_salt(("compare_map", c.kind.tag(), c.id))
+                            .selected_text(
+                                sel.as_ref()
+                                    .map(|r| r.label())
+                                    .unwrap_or_else(|| tr("(unmatched)").to_string()),
+                            )
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut sel, None, tr("(unmatched)"));
+                                for r in ref_choices.iter().filter(|r| r.kind == c.kind) {
+                                    ui.selectable_value(
+                                        &mut sel,
+                                        Some(r.clone()),
+                                        r.label(),
+                                    );
+                                }
+                            });
+                        if sel != before {
+                            remap = Some((c.clone(), sel));
+                        }
+                        ui.end_row();
+                    }
+                });
+            let Some(cache) = &app.results_view.compare_cache else {
+                ui.label(theme::small(tr("No matched result pair to diff.")));
+                return;
+            };
+            ui.separator();
+            ui.strong(trf!(
+                "Difference: {} vs reference {}",
+                "差异：{} 对参考 {}",
+                cache.cur_label,
+                cache.ref_label
+            ));
+            for g in mc::DiffGroup::ALL {
+                let s = cache.report.summary(g);
+                let fmt_row = |r: &Option<mc::DiffRow>| match r {
+                    Some(r) => format!(
+                        "#{} {} {:+.4e} ({:+.2}%)",
+                        r.id, r.component, r.abs_diff, r.rel_pct
+                    ),
+                    None => "-".to_string(),
+                };
+                ui.add(egui::Label::new(theme::small(format!(
+                    "{}: {} — {} {} · {} {}",
+                    trs(g.label()),
+                    trf!("{} rows", "{} 行", s.n_rows),
+                    tr("max |abs|"),
+                    fmt_row(&s.max_abs),
+                    tr("max |rel|"),
+                    fmt_row(&s.max_rel)
+                ))).wrap());
+            }
+            for k in mc::EntityKind::ALL {
+                let m = cache.report.mapping.kind(k);
+                if !m.only_current.is_empty() || !m.only_reference.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(trf!(
+                            "{}: {} matched, only current {:?}, only reference {:?}",
+                            "{}：{} 匹配，仅当前 {:?}，仅参考 {:?}",
+                            trs(k.label()),
+                            m.matched.len(),
+                            m.only_current,
+                            m.only_reference
+                        )).color(ui.visuals().warn_fg_color)).wrap());
+                }
+            }
+            for (nid, d) in cache.report.mapping.coord_mismatch.iter().take(10) {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    trf!(
+                        "Node {} coordinates differ by {:.3} mm (same id, still diffed)",
+                        "节点 {} 坐标相差 {:.3} mm（同号，仍参与对比）",
+                        nid,
+                        d * 1000.0
+                    ),
+                );
+            }
+            ui.strong(tr("Largest relative differences"));
+            egui::Grid::new("compare_top_grid")
+                .num_columns(6)
+                .spacing([10.0, 2.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for h in ["Group", "ID", "Component", "Current", "Reference", "Diff (rel)"] {
+                        ui.label(theme::small(tr(h)));
+                    }
+                    ui.end_row();
+                    for r in cache.report.top_by_rel(15) {
+                        ui.label(theme::small(trs(r.group.label())));
+                        ui.label(theme::mono(r.id.to_string()));
+                        ui.label(theme::mono(&r.component));
+                        ui.label(theme::mono(format!("{:.6e}", r.current)));
+                        ui.label(theme::mono(format!("{:.6e}", r.reference)));
+                        ui.label(theme::mono(format!("{:+.4e} ({:+.2}%)", r.abs_diff, r.rel_pct)));
+                        ui.end_row();
+                    }
+                });
+            ui.separator();
+            ui.strong(tr("Diff cloud"));
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut app.results_view.compare_cloud, tr("Show diff cloud"));
+                ui.radio_value(&mut app.results_view.compare_percent, true, tr("Relative %"));
+                ui.radio_value(&mut app.results_view.compare_percent, false, tr("Absolute (SI)"));
+                if ui.button(tr("Legend…")).clicked() {
+                    open_legend = true;
+                }
+                if app.results_view.compare_cloud && ui.button(tr("Hide cloud")).clicked() {
+                    clear_cloud = true;
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                let field_label = match app.results_view.compare_field {
+                    CompareFieldKind::Node(f) => trs(&f.label()).to_string(),
+                    CompareFieldKind::Plate(i) => format!(
+                        "{} {}",
+                        tr("Plate"),
+                        trs(shell_component_label(
+                            PLATE_COMPONENTS[i.min(PLATE_COMPONENTS.len() - 1)]
+                        ))
+                    ),
+                    CompareFieldKind::Solid(i) => format!(
+                        "{} {}",
+                        tr("Solid"),
+                        trs(solid_component_label(
+                            SolidComponent::ALL[i.min(SolidComponent::ALL.len() - 1)]
+                        ))
+                    ),
+                    CompareFieldKind::MemberForce => tr("Element end forces (governing)").to_string(),
+                };
+                egui::ComboBox::from_id_salt("compare_field")
+                    .selected_text(field_label)
+                    .show_ui(ui, |ui| {
+                        use mc::DiffField as DF;
+                        for f in [
+                            DF::DisplacementMag,
+                            DF::Displacement(0),
+                            DF::Displacement(1),
+                            DF::Displacement(2),
+                            DF::Displacement(3),
+                            DF::Displacement(4),
+                            DF::Displacement(5),
+                            DF::Reaction(0),
+                            DF::Reaction(1),
+                            DF::Reaction(2),
+                            DF::Reaction(3),
+                            DF::Reaction(4),
+                            DF::Reaction(5),
+                        ] {
+                            ui.selectable_value(
+                                &mut app.results_view.compare_field,
+                                CompareFieldKind::Node(f),
+                                trs(&f.label()),
+                            );
+                        }
+                        for (i, c) in PLATE_COMPONENTS.iter().enumerate() {
+                            ui.selectable_value(
+                                &mut app.results_view.compare_field,
+                                CompareFieldKind::Plate(i),
+                                format!("{} {}", tr("Plate"), trs(shell_component_label(*c))),
+                            );
+                        }
+                        for (i, c) in SolidComponent::ALL.iter().enumerate() {
+                            ui.selectable_value(
+                                &mut app.results_view.compare_field,
+                                CompareFieldKind::Solid(i),
+                                format!("{} {}", tr("Solid"), trs(solid_component_label(*c))),
+                            );
+                        }
+                        ui.selectable_value(
+                            &mut app.results_view.compare_field,
+                            CompareFieldKind::MemberForce,
+                            tr("Element end forces (governing)"),
+                        );
+                    });
+            });
+            ui.add(egui::Label::new(theme::small(tr(
+                "Legend defaults to vertical on the right, symmetric ±, magenta out-of-range. Plate / solid fields exist only for cases and Add combinations (envelope fold clears them — shown as no value).",
+            ))).wrap());
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr("Export diff CSV…")).clicked() {
+                    export = true;
+                }
+            });
+            ui.add(egui::Label::new(theme::small(tr(
+                "Partial: cases + combinations only (response spectrum / moving / construction stage deferred); design-utilisation diff deferred; no coordinate/topology fallback matching — unmatched ids are listed above.",
+            ))).wrap());
+        });
+    app.results_view.compare_dialog = open;
+    app.results_view.compare_path_text = Some(path_text.clone());
+    if settings != settings_before {
+        app.snapview.named.compare = settings.sanitised();
+    }
+    if browse
+        && let Some(p) = rfd::FileDialog::new()
+            .set_title(tr("Reference model"))
+            .add_filter("Apus project", &["saproject"])
+            .pick_file()
+    {
+        app.results_view.compare_path_text = Some(p.display().to_string());
+    }
+    if load_solve {
+        let path = std::path::PathBuf::from(path_text.trim());
+        match viewport_poc::persistence::load_project_with_section(&path) {
+            Ok(loaded) => {
+                let mut s = app.compare_settings();
+                s.reference_path = path.display().to_string();
+                app.snapview.named.compare = s;
+                app.results_view.compare_pending = Some((path, loaded.model));
+                app.start_job(super::super::jobs::JobKind::ModelCompare);
+            }
+            Err(e) => app.messages.push(AppMessage::error(trf!(
+                "Reference model load failed: {e}",
+                "参考模型加载失败：{e}"
+            ))),
+        }
+    }
+    if let Some((c, r)) = pick_pair {
+        app.results_view.compare_cur = Some((c.kind, c.id));
+        app.results_view.compare_ref = Some((r.kind, r.id));
+    }
+    if let Some((c, sel)) = remap {
+        let mut s = app.compare_settings();
+        s.case_map
+            .retain(|e| !(e.kind == c.kind.tag() && e.current == c.name));
+        if let Some(r) = &sel {
+            s.case_map.push(mc::CaseMapEntry {
+                kind: c.kind.tag().to_string(),
+                current: c.name.clone(),
+                reference: r.name.clone(),
+            });
+            app.results_view.compare_cur = Some((c.kind, c.id));
+            app.results_view.compare_ref = Some((r.kind, r.id));
+        }
+        app.snapview.named.compare = s;
+    }
+    if clear_cloud {
+        app.results_view.compare_cloud = false;
+    }
+    if open_legend {
+        app.results_view.legend_key = Some(mc::COMPARE_LEGEND_KEY.to_string());
+        app.results_view.legend_dialog = true;
+    }
+    if export && let Some(cache) = &app.results_view.compare_cache {
+        let csv = mc::diff_csv(&cache.report, &cache.cur_label, &cache.ref_label);
+        export_csv(app, "model-compare.csv", &csv);
+    }
+    app.refresh_compare();
 }
 
 fn cs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
@@ -1546,6 +2251,9 @@ fn cs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
 }
 
 fn legend_label(key: &str) -> String {
+    if key == viewport_poc::model_compare::COMPARE_LEGEND_KEY {
+        return tr("Dual-model diff cloud").to_string();
+    }
     if key == rv::LEGEND_DISPLACEMENT {
         return tr("Displacement contour").to_string();
     }
@@ -1562,6 +2270,10 @@ fn legend_label(key: &str) -> String {
 }
 
 fn legend_quantity(key: &str) -> Quantity {
+    if key == viewport_poc::model_compare::COMPARE_LEGEND_KEY {
+        // Relative % by default (dimensionless); absolute mode is SI.
+        return Quantity::None;
+    }
     if let Some(c) = SolidComponent::ALL
         .into_iter()
         .find(|c| solid_key(*c) == key)
@@ -1606,6 +2318,9 @@ fn legend_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                     .selected_text(legend_label(&sel))
                     .show_ui(ui, |ui| {
                         let keys = std::iter::once(rv::LEGEND_DISPLACEMENT.to_string())
+                            .chain(std::iter::once(
+                                viewport_poc::model_compare::COMPARE_LEGEND_KEY.to_string(),
+                            ))
                             .chain(PLATE_COMPONENTS.iter().map(|c| plate_key(*c)))
                             .chain(SolidComponent::ALL.iter().map(|c| solid_key(*c)));
                         for k in keys {
@@ -2587,6 +3302,58 @@ pub fn apply_demo(app: &mut ViewportApp) {
             app.selected.add_member(members[1]);
             app.camera.set_view(viewport_poc::camera::StandardView::Iso);
             app.fit_view_tight(1.6);
+        }
+        "pp4a" | "pp4a_cloud" => {
+            // PP4a screenshot: portal current vs a reference with
+            // heavier lateral load + one extra node (unmatched list),
+            // diff cloud on (|u| relative %, vertical legend right).
+            use viewport_poc::edit_model::NodalLoadSpec;
+            let build = |fx: f64, extra: bool| {
+                let mut m = viewport_poc::model::PresetModel::Portal.build_edit();
+                let nodes: Vec<_> = m.nodes().iter().map(|n| n.id).collect();
+                let wl = m.add_load_case("WL").unwrap();
+                m.set_active_case(wl).unwrap();
+                m.set_nodal_load(nodes[2], NodalLoadSpec::new(fx, 0.0, -20e3, 0.0, 0.0, 0.0))
+                    .unwrap();
+                m.set_nodal_load(
+                    nodes[3],
+                    NodalLoadSpec::new(fx * 0.6, 0.0, -35e3, 0.0, 0.0, 0.0),
+                )
+                .unwrap();
+                if extra {
+                    // Extra node + member (unmatched lists); connected
+                    // so the reference still solves.
+                    if let Ok(n) = m.add_node(9.0, 0.0, 0.0) {
+                        let _ = m.add_member(nodes[3], n);
+                    }
+                }
+                m
+            };
+            let cur = build(10e3, false);
+            let refr = build(16e3, true);
+            app.project.load_model("PP4a compare demo".into(), cur);
+            app.history.clear();
+            app.rebuild_scene();
+            app.run_solve();
+            let ref_analysis =
+                viewport_poc::app_state::compute_analysis(&refr, app.project.solver_backend())
+                    .expect("reference demo solves");
+            app.results_view.compare = Some(CompareSession {
+                path: std::path::PathBuf::from("reference-portal.saproject"),
+                model: refr,
+                analysis: ref_analysis,
+            });
+            app.results_view.compare_session_gen += 1;
+            app.results_view.compare_cloud = true;
+            app.results_view.compare_dialog = v == "pp4a";
+            tab_results(app);
+            app.left_panel_collapsed = true;
+            app.inspector_collapsed = true;
+            app.bottom_dock_collapsed = true;
+            app.display.show_node_labels = false;
+            app.camera.set_view(viewport_poc::camera::StandardView::Iso);
+            app.fit_view_tight(1.6);
+            app.refresh_compare();
         }
         "pp1" | "pp1_probe" | "pp1_section" => apply_pp1_demo(app, &v),
         "slider" | "wire" | "csopts" | "hover_moment" => {

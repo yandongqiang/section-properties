@@ -112,6 +112,9 @@ pub enum JobKind {
     BridgeDesign,
     ConnectionDesign,
     AnalysisRound,
+    /// PP4a: solve the reference model for dual-model comparison
+    /// (serial reuse of the single job slot; editing locked).
+    ModelCompare,
 }
 
 impl JobKind {
@@ -131,6 +134,7 @@ impl JobKind {
             JobKind::BridgeDesign => "Bridge design",
             JobKind::ConnectionDesign => "Connection design",
             JobKind::AnalysisRound => "Analysis (time history / pushover / harmonic)",
+            JobKind::ModelCompare => "Reference model analysis",
         }
     }
 }
@@ -150,6 +154,7 @@ enum Output {
     Bridge(Box<BridgeResults>),
     Connections(Box<ConnResults>),
     AnalysisRound(Box<viewport_poc::analysis_round::AnalysisRoundOutput>),
+    Compare(Box<super::nx::results_view::CompareSession>),
 }
 
 type Payload = Result<(Option<Box<AnalysisResult>>, Output), String>;
@@ -224,6 +229,11 @@ impl ViewportApp {
         let revision = model.revision();
         let analysis_request = if kind == JobKind::AnalysisRound {
             self.analysis_round.request.take()
+        } else {
+            None
+        };
+        let compare_pending = if kind == JobKind::ModelCompare {
+            self.results_view.compare_pending.take()
         } else {
             None
         };
@@ -338,6 +348,19 @@ impl ViewportApp {
                                 None => return Err("no analysis request".to_string()),
                             };
                             Output::AnalysisRound(Box::new(out))
+                        }
+                        JobKind::ModelCompare => {
+                            progress::phase(0.0, 1.0, "Reference model analysis")?;
+                            let Some((path, ref_model)) = compare_pending else {
+                                return Err("no reference model".to_string());
+                            };
+                            let ref_analysis =
+                                viewport_poc::app_state::compute_analysis(&ref_model, backend)?;
+                            Output::Compare(Box::new(super::nx::results_view::CompareSession {
+                                path,
+                                model: ref_model,
+                                analysis: ref_analysis,
+                            }))
                         }
                     };
                     progress::step(1.0, "done")?;
@@ -538,6 +561,20 @@ impl ViewportApp {
                             "连接设计完成：{n} 个连接 NG"
                         )));
                         self.open_table(super::nx::panes::TableKind::ConnectionResult);
+                    }
+                    Output::Compare(session) => {
+                        self.messages.push(AppMessage::info(trf!(
+                            "Reference model solved: {}",
+                            "参考模型已求解：{}",
+                            session.path.display()
+                        )));
+                        self.results_view.compare = Some(*session);
+                        self.results_view.compare_session_gen =
+                            self.results_view.compare_session_gen.wrapping_add(1);
+                        self.results_view.compare_cur = None;
+                        self.results_view.compare_ref = None;
+                        self.results_view.compare_dialog = true;
+                        self.refresh_compare();
                     }
                 }
                 self.messages

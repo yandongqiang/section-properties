@@ -130,6 +130,11 @@ pub struct ProjectViews {
     /// written at defaults, older files load with defaults).
     #[serde(skip_serializing_if = "crate::report::ReportSettings::is_default")]
     pub report: crate::report::ReportSettings,
+    /// Dual-model comparison settings (PP4a: reference path + case
+    /// mapping + tolerances only — results/diffs never stored; not
+    /// written at defaults, older files load with defaults).
+    #[serde(skip_serializing_if = "crate::model_compare::CompareSettings::is_default")]
+    pub compare: crate::model_compare::CompareSettings,
 }
 
 impl ProjectViews {
@@ -144,6 +149,7 @@ impl ProjectViews {
             && self.underlays.is_empty()
             && self.post_viz.is_default()
             && self.report.is_default()
+            && self.compare.is_default()
     }
 
     /// Legend of a result mode (default when never edited).
@@ -247,6 +253,7 @@ impl ProjectViews {
             .collect();
         self.capture = self.capture.sanitized();
         self.report = self.report.clone().sanitized();
+        self.compare = self.compare.clone().sanitised();
         self.mesh_quality = self.mesh_quality.sanitized();
         self.underlays = self
             .underlays
