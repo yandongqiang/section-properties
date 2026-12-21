@@ -80,7 +80,12 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .open(&mut open)
         .show_scrolled_ro(ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.label(theme::header("雨燕 Apus"));
+            // Brand lockup; text title only if the artwork is
+            // unavailable.  The lockup already carries the English
+            // tagline, so the translated subtitle stays for ZH.
+            if !super::super::brand::logo(ui, 64.0) {
+                ui.label(theme::header("雨燕 Apus"));
+            }
             ui.label(theme::small(tr(
                 "Structural analysis and design for bridges and buildings.",
             )));

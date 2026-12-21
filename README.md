@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="apps/viewport-poc/assets/logo-horizontal.png" alt="APUS 雨燕" width="520">
+</p>
+
 # 雨燕 Apus
 
 面向桥梁与建筑的**结构分析与设计**桌面软件。工作流与命令组织参考

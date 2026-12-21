@@ -11,6 +11,17 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+### 品牌图标 Brand icon/logo
+
+- **新品牌图标与 logo**：采用 APUS logo 素材包（橙色雨燕 +
+  青色几何 A + 深海军蓝底）替换原程序化绘制图标——窗口/
+  任务栏图标、Windows exe 资源图标（build.rs 生成 .ico，
+  安装包图标随之更新）、开始页与关于对话框横版 logo、
+  README 顶部 logo。素材经调色板量化后 base64 内嵌源码
+  （文本形式，仓库无需二进制文件即可推送）；原程序化
+  图标保留为解码失败回退。源图约 390 px，256 px 以上
+  为放大，矢量重绘/高清源图待后续。
+
 ### 后处理报告出图 PP3b（配筋剖面 DXF）Post-processing rebar DXF PP3b
 
 - **配筋剖面 DXF**（partial）：由 GB 50010 设计面积 As
