@@ -36,7 +36,8 @@ use viewport_poc::analysis_round::AnalysisRoundOutput;
 use viewport_poc::app_state::{AnalysisStatus, AppMessage};
 use viewport_poc::camera::StandardView;
 use viewport_poc::capture::{
-    AnimationSource, CaptureBackground, CaptureSettings, RampKind, RgbaImage, Snapshot, Timeline,
+    AnimationSource, CaptureBackground, CaptureSettings, MovingFrame, RampKind, RgbaImage,
+    Snapshot, Timeline,
 };
 use viewport_poc::display::ResultViewMode;
 use viewport_poc::i18n::{tr, trs};
@@ -54,16 +55,25 @@ pub enum CaptureTool {
     Capture,
     /// Deformation animation dialog.
     Animation,
+    /// Influence-line linkage: animation dialog preset to the moving
+    /// load with case/lane/component selectors + 2D influence plot
+    /// (PP2a; ribbon + palette only).
+    InfluenceLinkage,
 }
 
 impl CaptureTool {
     #[allow(dead_code)]
-    pub const ALL: [CaptureTool; 2] = [CaptureTool::Capture, CaptureTool::Animation];
+    pub const ALL: [CaptureTool; 3] = [
+        CaptureTool::Capture,
+        CaptureTool::Animation,
+        CaptureTool::InfluenceLinkage,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
             CaptureTool::Capture => "Capture PNG",
             CaptureTool::Animation => "Deformation Animation",
+            CaptureTool::InfluenceLinkage => "Influence Line Linkage",
         }
     }
 
@@ -71,6 +81,7 @@ impl CaptureTool {
         match self {
             CaptureTool::Capture => "capture.png",
             CaptureTool::Animation => "capture.animation",
+            CaptureTool::InfluenceLinkage => "capture.influence_linkage",
         }
     }
 }
@@ -148,6 +159,11 @@ pub struct CaptureUi {
     /// the viewport every frame; the crop source for captures.
     pub viewport: Option<(egui::Rect, f32)>,
     anim: Option<AnimState>,
+    /// PP2a influence-line linkage selection: moving case id, lane id
+    /// and response component (shared with the p7 influence view).
+    pub link_case: Option<u32>,
+    pub link_lane: Option<u32>,
+    pub link_comp: super::p7::CompSel,
     /// Display override result while an animation is loaded.
     pub override_result: Option<FrameAnalysisResult3D>,
     /// Bumped on every animation frame change (geometry-cache key).
@@ -169,6 +185,9 @@ impl Default for CaptureUi {
             folder: String::new(),
             viewport: None,
             anim: None,
+            link_case: None,
+            link_lane: None,
+            link_comp: super::p7::CompSel::default(),
             override_result: None,
             frame_gen: 0,
             saved_display: None,
@@ -197,6 +216,12 @@ impl CaptureUi {
 
     pub fn anim_active(&self) -> bool {
         self.anim.is_some()
+    }
+
+    /// Current moving-load animation position (PP2a linkage), when a
+    /// moving-load animation is loaded.
+    pub fn moving_frame(&self) -> Option<MovingFrame> {
+        self.anim.as_ref().and_then(|a| a.timeline.moving_at(a.u))
     }
 
     /// Palette for this frame: white / transparent captures render with
@@ -305,6 +330,17 @@ impl ViewportApp {
         match tool {
             CaptureTool::Capture => self.capture.capture_dialog = true,
             CaptureTool::Animation => self.capture.animation_dialog = true,
+            CaptureTool::InfluenceLinkage => {
+                // Preset the animation to the moving load and load it
+                // (the linkage panel lives in the animation dialog).
+                let mut s = self.capture_settings();
+                s.source = AnimationSource::Moving;
+                self.set_capture_settings(s);
+                self.capture.animation_dialog = true;
+                if let Err(e) = self.load_animation() {
+                    self.messages.push(AppMessage::warning(trs(&e).to_string()));
+                }
+            }
         }
     }
 
@@ -433,14 +469,18 @@ impl ViewportApp {
                     .and_then(|a| a.moving.as_ref())
                     .filter(|m| !m.cases.is_empty())
                     .ok_or("No moving-load results (define a moving load case and analyse)")?;
-                let case = &moving.cases[0];
-                let frames = moving.animation_snapshots(case.id, 49);
+                let case = self
+                    .capture
+                    .link_case
+                    .and_then(|id| moving.case(id))
+                    .unwrap_or(&moving.cases[0]);
+                let frames = moving.animation_frames(case.id, 49);
                 if frames.len() < 2 {
                     return Err("Moving-load animation has too few positions".into());
                 }
                 let snaps = frames
                     .into_iter()
-                    .map(|(label, d)| Snapshot::new(label, d))
+                    .map(|(label, d, frame)| Snapshot::with_moving(label, d, frame))
                     .collect();
                 Ok((
                     Timeline::new(source, ramp, snaps),
@@ -1225,6 +1265,92 @@ fn animation_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
         None => (0.0, false, 0, 0, String::new()),
     };
     let mut slider_u = u;
+    // PP2a influence-line linkage panel data (moving source only).
+    let mut link_case = app.capture.link_case;
+    let mut link_lane = app.capture.link_lane;
+    let mut link_comp = app.capture.link_comp;
+    let link_cases: Vec<(u32, String)> = app
+        .project
+        .model
+        .as_ref()
+        .map(|m| {
+            m.moving()
+                .cases
+                .iter()
+                .map(|c| (c.id, c.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if link_case.is_none() {
+        link_case = app
+            .capture
+            .moving_frame()
+            .map(|f| f.case)
+            .or_else(|| link_cases.first().map(|c| c.0));
+    }
+    let link_lanes: Vec<(u32, String)> = app
+        .project
+        .model
+        .as_ref()
+        .map(|m| {
+            m.moving()
+                .lanes
+                .iter()
+                .map(|l| (l.id, l.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if link_lane.is_none() {
+        link_lane = app
+            .p7
+            .il
+            .map(|v| v.lane)
+            .or_else(|| link_lanes.first().map(|l| l.0));
+    }
+    // Influence series + current value for the linked lane/component.
+    #[allow(clippy::type_complexity)]
+    let link_view: Option<(Vec<f64>, Vec<f64>, Vec<(f64, f64)>, Option<String>)> = (|| {
+        if settings.source != AnimationSource::Moving {
+            return None;
+        }
+        let model = app.project.model.as_ref()?;
+        let mv = app.project.analysis.as_ref()?.moving.as_ref()?;
+        let lane_id = link_lane?;
+        let li = mv.lanes.iter().position(|l| l.id == lane_id)?;
+        let rc = link_comp.resolve(model)?;
+        let lane = &mv.lanes[li];
+        let ci = rc.index(lane.table.n_nodes);
+        if ci >= lane.table.n_components() {
+            return None;
+        }
+        let frame = app.capture.moving_frame();
+        let markers = frame
+            .as_ref()
+            .map(|f| f.axles.iter().map(|a| (a.s, a.load)).collect())
+            .unwrap_or_default();
+        let note = frame.and_then(|f| {
+            let v = mv.frame_response(&f, li, rc)?;
+            let integral = mv.lane_integral(li, rc).unwrap_or(0.0);
+            Some(if f.lane_q != 0.0 {
+                trf!(
+                    "Front s = {:.2} m · current value = {:.4e} (q\u{b7}\u{222b}\u{3b7}ds = {:.4e}, \u{222b}\u{3b7}ds = {:.4e} m, this lane)",
+                    "车头 s = {:.2} m · 当前量值 = {:.4e}（q·∫ηds = {:.4e}，∫ηds = {:.4e} m，本车道）",
+                    f.front_s,
+                    v,
+                    f.lane_q * integral,
+                    integral
+                )
+            } else {
+                trf!(
+                    "Front s = {:.2} m · current value = {:.4e} (\u{3a3}p\u{b7}\u{3b7}(s), this lane)",
+                    "车头 s = {:.2} m · 当前量值 = {:.4e}（Σp·η(s)，本车道）",
+                    f.front_s,
+                    v
+                )
+            })
+        });
+        Some((lane.table.s(), lane.table.line(ci), markers, note))
+    })();
     egui::Window::new(trs(CaptureTool::Animation.label()))
         .id(id)
         .resizable(false)
@@ -1278,6 +1404,62 @@ fn animation_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                 });
                 ui.label(theme::small(&label));
             }
+            if settings.source == AnimationSource::Moving {
+                ui.separator();
+                ui.strong(tr("Influence line linkage"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr("Moving load case"));
+                    let cur = link_case
+                        .and_then(|id| link_cases.iter().find(|c| c.0 == id))
+                        .map(|c| c.1.clone())
+                        .unwrap_or_else(|| "(none)".into());
+                    egui::ComboBox::from_id_salt("link_case")
+                        .selected_text(trs(cur))
+                        .show_ui(ui, |ui| {
+                            for c in &link_cases {
+                                if ui
+                                    .selectable_value(&mut link_case, Some(c.0), trs(&c.1))
+                                    .changed()
+                                {
+                                    action = Some("link_load");
+                                }
+                            }
+                        });
+                    ui.label(tr("Lane"));
+                    let cur = link_lane
+                        .and_then(|id| link_lanes.iter().find(|l| l.0 == id))
+                        .map(|l| l.1.clone())
+                        .unwrap_or_else(|| "(none)".into());
+                    egui::ComboBox::from_id_salt("link_lane")
+                        .selected_text(trs(cur))
+                        .show_ui(ui, |ui| {
+                            for l in &link_lanes {
+                                ui.selectable_value(&mut link_lane, Some(l.0), trs(&l.1));
+                            }
+                        });
+                });
+                super::p7::comp_editor(ui, "link_comp", &mut link_comp);
+                match &link_view {
+                    Some((s_axis, eta, markers, note)) => {
+                        super::p7::il_plot(ui, s_axis, eta, markers);
+                        if let Some(note) = note {
+                            ui.label(theme::small(note));
+                        } else {
+                            ui.label(theme::small(tr(
+                                "Load the animation to link the axle positions to the influence line.",
+                            )));
+                        }
+                    }
+                    None => {
+                        ui.label(theme::small(tr(
+                            "No moving-load result for the selected lane / component: define moving load cases and run the analysis.",
+                        )));
+                    }
+                }
+                ui.label(theme::small(tr(
+                    "Axle markers and the current value follow the animation frame; ordinates at a shear jump take the travel-direction single-sided limit. The value counts the selected lane only (all lanes of the case are loaded in the viewport). Lane-load q covers the full lane in the animation (partial convention).",
+                )));
+            }
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 if ui.button(tr("Export GIF…")).clicked() {
@@ -1292,8 +1474,17 @@ fn animation_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
             )));
         });
     app.capture.animation_dialog = open;
+    app.capture.link_case = link_case;
+    app.capture.link_lane = link_lane;
+    app.capture.link_comp = link_comp;
+    if let Some(lane) = link_lane {
+        app.p7.il = Some(super::p7::IlView {
+            lane,
+            comp: link_comp,
+        });
+    }
     match action {
-        Some("load") => {
+        Some("load") | Some("link_load") => {
             if let Err(e) = app.load_animation() {
                 app.messages.push(AppMessage::error(trs(&e).to_string()));
             }
@@ -1414,6 +1605,46 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
     let Ok(scenario) = std::env::var("NX_CAPTURE_DEMO") else {
         return;
     };
+    if scenario == "pp2a_il" {
+        // PP2a screenshot: P7 bridge, moving-load animation mid-way,
+        // influence-line linkage panel + viewport axle markers.
+        app.project.load_model(
+            "PP2a influence linkage demo".into(),
+            viewport_poc::moving::p7_demo_bridge(),
+        );
+        app.history.clear();
+        app.rebuild_scene();
+        app.run_solve();
+        app.display.show_node_labels = false;
+        app.left_panel_collapsed = true;
+        app.inspector_collapsed = true;
+        app.bottom_dock_collapsed = true;
+        if let Some(t) = super::registry::tab_named("Results") {
+            app.nx_tab = t;
+        }
+        let mid = app
+            .project
+            .model
+            .as_ref()
+            .and_then(|m| m.members().get(9).map(|x| x.id.0))
+            .unwrap_or(1);
+        let lane = app
+            .project
+            .model
+            .as_ref()
+            .and_then(|m| m.moving().lanes.first().map(|l| l.id));
+        app.capture.link_lane = lane;
+        app.capture.link_comp = super::p7::CompSel {
+            kind: 2,
+            id: mid,
+            dof: 4,
+            end_j: false,
+        };
+        app.open_capture_tool(CaptureTool::InfluenceLinkage);
+        app.set_anim_u(0.45);
+        app.fit_view_tight(1.6);
+        return;
+    }
     app.project.load_model(
         "Capture demo portal".into(),
         viewport_poc::model::PresetModel::Portal.build_edit(),

@@ -398,10 +398,12 @@ pub enum TableKind {
     /// Bridge design deepening tables (round 4 bridge).
     BridgeDesign,
     BridgeResult,
+    /// PP2a cross-combination envelope with governing sources.
+    ResultEnvelope,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 88] = [
+    pub const ALL: [TableKind; 89] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -490,6 +492,7 @@ impl TableKind {
         TableKind::PunchingResult,
         TableKind::BridgeDesign,
         TableKind::BridgeResult,
+        TableKind::ResultEnvelope,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -531,6 +534,7 @@ impl TableKind {
                 | TableKind::PlateRcResult
                 | TableKind::PunchingResult
                 | TableKind::BridgeResult
+                | TableKind::ResultEnvelope
         )
     }
 
@@ -624,6 +628,7 @@ impl TableKind {
             TableKind::PunchingResult => "Punching Shear Result Table",
             TableKind::BridgeDesign => "Bridge Design Table",
             TableKind::BridgeResult => "Bridge Design Result Table",
+            TableKind::ResultEnvelope => "Combination Envelope Result Table",
         }
     }
     /// Stable key for persisted per-kind table preferences (tail round
@@ -718,6 +723,7 @@ impl TableKind {
             TableKind::PunchingResult => "punching_result",
             TableKind::BridgeDesign => "bridge_design",
             TableKind::BridgeResult => "bridge_result",
+            TableKind::ResultEnvelope => "result_envelope",
         }
     }
 }
@@ -1112,7 +1118,8 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::SrcResult
         | TableKind::PlateRcResult
         | TableKind::PunchingResult
-        | TableKind::BridgeResult => (Vec::new(), Vec::new()),
+        | TableKind::BridgeResult
+        | TableKind::ResultEnvelope => (Vec::new(), Vec::new()),
         TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
         TableKind::SteelDesign => super::steel::model_rows(model),
         TableKind::ConcreteDesign => super::concrete::model_rows(model),

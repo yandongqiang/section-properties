@@ -47,11 +47,15 @@ pub enum AnalysisTool {
     FibreSection,
     /// Section optimisation to a target ratio (F4; ribbon + palette).
     SectionOptimize,
+    /// FFT amplitude spectrum + peak statistics + SDOF floor
+    /// response spectrum of the last time-history run (PP2a;
+    /// ribbon + palette only).
+    Spectrum,
 }
 
 impl AnalysisTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [AnalysisTool; 9] = [
+    pub const ALL: [AnalysisTool; 10] = [
         AnalysisTool::TimeHistory,
         AnalysisTool::Pushover,
         AnalysisTool::Harmonic,
@@ -61,6 +65,7 @@ impl AnalysisTool {
         AnalysisTool::Nonlinear,
         AnalysisTool::FibreSection,
         AnalysisTool::SectionOptimize,
+        AnalysisTool::Spectrum,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -74,6 +79,7 @@ impl AnalysisTool {
             AnalysisTool::Nonlinear => "Nonlinear (Hinge/Gap/Arc-Length)",
             AnalysisTool::FibreSection => "Fibre Section (M-φ / P-M)",
             AnalysisTool::SectionOptimize => "Section Optimization",
+            AnalysisTool::Spectrum => "Time History Spectrum (FFT)",
         }
     }
 }
@@ -112,6 +118,51 @@ pub struct AnalysisState {
     pub output: Option<(u64, AnalysisRoundOutput)>,
     pub request: Option<AnalysisRequest>,
     pub pin_right: bool,
+    /// PP2a FFT / floor-spectrum cache (the dialog clones the output
+    /// every frame, so the spectrum is computed once per key).
+    pub spectrum_cache: Option<SpectrumCache>,
+}
+
+/// Cached PP2a spectrum view of one time-history output.
+#[derive(Clone)]
+pub struct SpectrumCache {
+    key: u64,
+    /// Decimated amplitude-spectrum plot series `[f Hz, amplitude]`.
+    series: Vec<[f64; 2]>,
+    peak: Option<(f64, f64)>,
+    n_samples: usize,
+    n_fft: usize,
+    dt: f64,
+    channel: viewport_poc::signal::ThChannel,
+    node: usize,
+    dir: usize,
+    has_excitation: bool,
+    /// Per-channel peak statistics at the output node / direction.
+    stats: Vec<(
+        viewport_poc::signal::ThChannel,
+        viewport_poc::signal::PeakStats,
+    )>,
+    /// Floor response spectrum `[log10(T), Sa]` + peak `(T, Sa)`.
+    floor_series: Vec<[f64; 2]>,
+    floor_peak: Option<(f64, f64)>,
+    csv: String,
+}
+
+/// Decimate a plot series to at most `max` points keeping the
+/// largest |y| of every bucket (spectrum peaks survive).
+fn decimate_max(series: &[[f64; 2]], max: usize) -> Vec<[f64; 2]> {
+    if series.len() <= max {
+        return series.to_vec();
+    }
+    let bucket = series.len().div_ceil(max);
+    series
+        .chunks(bucket)
+        .map(|c| {
+            *c.iter()
+                .max_by(|a, b| a[1].abs().total_cmp(&b[1].abs()))
+                .unwrap()
+        })
+        .collect()
 }
 
 impl ViewportApp {
@@ -526,6 +577,110 @@ fn fibre_section_ui(ui: &mut egui::Ui, lw: f32, d: &mut AnalysisDraft) {
     }
 }
 
+/// PP2a: build the spectrum cache from the last time-history output
+/// (linear or nonlinear) and the draft FFT / floor settings.
+fn compute_spectrum_cache(
+    app: &ViewportApp,
+    th: &viewport_poc::analysis_round::ThSettings,
+    key: u64,
+) -> Option<SpectrumCache> {
+    use viewport_poc::signal::{
+        FftOptions, ThChannel, ThHistories, amplitude_spectrum, peak_stats, period_grid,
+        sdof_response_spectrum,
+    };
+    let (_, output) = app.analysis_round.output.as_ref()?;
+    let (hist, node, dir) = match output {
+        AnalysisRoundOutput::TimeHistory {
+            result, node, dir, ..
+        } => (
+            ThHistories {
+                times: &result.times,
+                disp: &result.disp,
+                vel: &result.vel,
+                accel: &result.accel,
+                ground_accel: &result.ground_accel,
+                base_shear: &result.base_shear,
+            },
+            *node,
+            *dir,
+        ),
+        AnalysisRoundOutput::NonlinearTimeHistory { output, node, dir } => {
+            let r = &output.result;
+            (
+                ThHistories {
+                    times: &r.times,
+                    disp: &r.disp,
+                    vel: &r.vel,
+                    accel: &r.accel,
+                    ground_accel: &r.ground_accel,
+                    base_shear: &r.base_shear,
+                },
+                *node,
+                *dir,
+            )
+        }
+        _ => return None,
+    };
+    let dt = hist.dt();
+    let channel = ThChannel::ALL
+        .get(th.fft_channel as usize)
+        .copied()
+        .unwrap_or(ThChannel::AccelAbs);
+    let samples = hist.channel(channel, node, dir);
+    let spec = amplitude_spectrum(
+        &samples,
+        dt,
+        FftOptions {
+            hann: th.fft_hann,
+            demean: th.fft_demean,
+        },
+    )?;
+    let full: Vec<[f64; 2]> = spec
+        .freqs
+        .iter()
+        .zip(&spec.amps)
+        .map(|(&f, &a)| [f, a])
+        .collect();
+    let stats: Vec<_> = ThChannel::ALL
+        .iter()
+        .filter_map(|&ch| peak_stats(&hist.channel(ch, node, dir)).map(|st| (ch, st)))
+        .collect();
+    let abs_accel = hist.channel(ThChannel::AccelAbs, node, dir);
+    let periods = period_grid(th.floor_t_min, th.floor_t_max, th.floor_count as usize);
+    let floor = sdof_response_spectrum(&abs_accel, dt, &periods, th.floor_zeta);
+    let floor_peak = floor
+        .iter()
+        .max_by(|a, b| a.sa_abs.total_cmp(&b.sa_abs))
+        .map(|p| (p.period, p.sa_abs));
+    let mut csv = String::from("freq_hz,amplitude\n");
+    for p in &full {
+        csv.push_str(&format!("{:.6},{:.8e}\n", p[0], p[1]));
+    }
+    csv += "\nperiod_s,sa_abs_m_s2,sd_m,sv_m_s\n";
+    for p in &floor {
+        csv.push_str(&format!(
+            "{:.6},{:.8e},{:.8e},{:.8e}\n",
+            p.period, p.sa_abs, p.sd, p.sv
+        ));
+    }
+    Some(SpectrumCache {
+        key,
+        series: decimate_max(&full, 1600),
+        peak: spec.peak(),
+        n_samples: spec.n_samples,
+        n_fft: spec.n_fft,
+        dt,
+        channel,
+        node,
+        dir,
+        has_excitation: hist.has_excitation(),
+        stats,
+        floor_series: floor.iter().map(|p| [p.period.log10(), p.sa_abs]).collect(),
+        floor_peak,
+        csv,
+    })
+}
+
 pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let Some(mut d) = app.analysis_round.draft.take() else {
         return;
@@ -549,10 +704,44 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         })
         .unwrap_or_default();
     let output = app.analysis_round.output.as_ref().map(|(_, o)| o.clone());
+    // PP2a spectrum cache: keyed by output revision + channel +
+    // FFT / floor-spectrum settings, so the FFT runs once per change
+    // instead of every frame.
+    let spectrum_view: Option<SpectrumCache> = if d.tool == AnalysisTool::Spectrum {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let th = &d.data.th;
+        let mut h = DefaultHasher::new();
+        app.analysis_round
+            .output
+            .as_ref()
+            .map(|(rev, _)| *rev)
+            .hash(&mut h);
+        th.fft_channel.hash(&mut h);
+        th.fft_hann.hash(&mut h);
+        th.fft_demean.hash(&mut h);
+        th.floor_zeta.to_bits().hash(&mut h);
+        th.floor_t_min.to_bits().hash(&mut h);
+        th.floor_t_max.to_bits().hash(&mut h);
+        th.floor_count.hash(&mut h);
+        let key = h.finish();
+        if app
+            .analysis_round
+            .spectrum_cache
+            .as_ref()
+            .is_none_or(|c| c.key != key)
+        {
+            app.analysis_round.spectrum_cache = compute_spectrum_cache(app, th, key);
+        }
+        app.analysis_round.spectrum_cache.clone()
+    } else {
+        None
+    };
     let footer = |ui: &mut egui::Ui| {
         let (_, escape) = theme::footer_row(ui, |ui| {
             match tool {
                 AnalysisTool::TimeHistory
+                | AnalysisTool::Spectrum
                 | AnalysisTool::Pushover
                 | AnalysisTool::Harmonic
                 | AnalysisTool::SectionOptimize
@@ -703,6 +892,180 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             result.peak_disp,
                             result.peak_time
                         )));
+                    }
+                }
+                AnalysisTool::Spectrum => {
+                    use viewport_poc::signal::ThChannel;
+                    ui.label(theme::small(tr(
+                        "FFT amplitude spectrum, per-channel peak statistics and the SDOF floor response spectrum of the last time-history run (direct / modal / nonlinear). Run (background) re-runs the time history with the Time History settings. Absolute acceleration = relative + stored ground excitation (PP2a).",
+                    )));
+                    let s = &mut d.data.th;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("Channel"));
+                        for (i, ch) in ThChannel::ALL.iter().enumerate() {
+                            ui.radio_value(&mut s.fft_channel, i as u8, trs(ch.label()));
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(&mut s.fft_hann, tr("Hann window"));
+                        ui.checkbox(&mut s.fft_demean, tr("Remove mean"));
+                        ui.label(tr("Plot f max (Hz, 0 = Nyquist)"));
+                        ui.add(
+                            egui::DragValue::new(&mut s.fft_f_max)
+                                .range(0.0..=500.0)
+                                .speed(0.5),
+                        );
+                    });
+                    match &spectrum_view {
+                        None => {
+                            ui.label(theme::small(tr(
+                                "No time-history result yet — Run (background) first.",
+                            )));
+                        }
+                        Some(v) => {
+                            ui.label(theme::small(trf!(
+                                "Output node index {} · direction {} · {} samples · dt = {} s",
+                                "输出节点序号 {} · 方向 {} · {} 个采样点 · dt = {} s",
+                                v.node,
+                                ["X", "Y", "Z"][v.dir.min(2)],
+                                v.n_samples,
+                                format!("{:.4}", v.dt)
+                            )));
+                            if !v.has_excitation {
+                                ui.colored_label(
+                                    ui.visuals().warn_fg_color,
+                                    tr("No stored ground excitation (force excitation or old result): absolute acceleration equals relative."),
+                                );
+                            }
+                            let f_max = if s.fft_f_max > 0.0 {
+                                s.fft_f_max
+                            } else {
+                                f64::INFINITY
+                            };
+                            let series: Vec<[f64; 2]> = v
+                                .series
+                                .iter()
+                                .copied()
+                                .filter(|p| p[0] <= f_max)
+                                .collect();
+                            plot(
+                                ui,
+                                &series,
+                                None,
+                                v.peak.map(|(f, a)| [f, a]),
+                                "f (Hz)",
+                                &format!("{} ({})", tr("Amplitude"), v.channel.unit()),
+                            );
+                            if let Some((f, a)) = v.peak {
+                                ui.label(theme::small(trf!(
+                                    "Peak: {:.3} Hz, amplitude {:.4e} {} (record resolution {:.3} Hz{})",
+                                    "峰值：{:.3} Hz，幅值 {:.4e} {}（记录分辨率 {:.3} Hz{}）",
+                                    f,
+                                    a,
+                                    v.channel.unit(),
+                                    if v.n_samples > 0 && v.dt > 0.0 {
+                                        1.0 / (v.n_samples as f64 * v.dt)
+                                    } else {
+                                        0.0
+                                    },
+                                    if v.n_fft > v.n_samples {
+                                        trf!(
+                                            "; zero-padded {} \u{2192} {} (grid interpolation only, partial)",
+                                            "；补零 {} \u{2192} {}（仅网格插值，partial）",
+                                            v.n_samples,
+                                            v.n_fft
+                                        )
+                                    } else {
+                                        String::new()
+                                    }
+                                )));
+                            }
+                            ui.strong(tr("Peak statistics (output node / direction)"));
+                            egui::Grid::new("th_peak_stats")
+                                .num_columns(6)
+                                .spacing([10.0, 2.0])
+                                .striped(true)
+                                .show(ui, |ui| {
+                                    for h in [
+                                        tr("Channel"),
+                                        tr("Max"),
+                                        tr("Min"),
+                                        tr("RMS"),
+                                        tr("Crest factor"),
+                                        tr("Peak time (s)"),
+                                    ] {
+                                        ui.label(theme::small(h));
+                                    }
+                                    ui.end_row();
+                                    for (ch, st) in &v.stats {
+                                        ui.label(trs(ch.label()));
+                                        ui.label(theme::mono(format!("{:.4e}", st.max)));
+                                        ui.label(theme::mono(format!("{:.4e}", st.min)));
+                                        ui.label(theme::mono(format!("{:.4e}", st.rms)));
+                                        ui.label(theme::mono(format!("{:.2}", st.crest_factor)));
+                                        let arg = if st.max.abs() >= st.min.abs() {
+                                            st.argmax
+                                        } else {
+                                            st.argmin
+                                        };
+                                        ui.label(theme::mono(format!(
+                                            "{:.2}",
+                                            arg as f64 * v.dt
+                                        )));
+                                        ui.end_row();
+                                    }
+                                });
+                            ui.separator();
+                            ui.strong(tr("Floor response spectrum (SDOF on absolute acceleration)"));
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(tr("Damping ratio ζ"));
+                                ui.add(
+                                    egui::DragValue::new(&mut s.floor_zeta)
+                                        .range(0.001..=0.5)
+                                        .speed(0.005),
+                                );
+                                ui.label(tr("T min (s)"));
+                                ui.add(
+                                    egui::DragValue::new(&mut s.floor_t_min)
+                                        .range(0.001..=10.0)
+                                        .speed(0.01),
+                                );
+                                ui.label(tr("T max (s)"));
+                                ui.add(
+                                    egui::DragValue::new(&mut s.floor_t_max)
+                                        .range(0.01..=100.0)
+                                        .speed(0.1),
+                                );
+                                ui.label(tr("Points"));
+                                ui.add(egui::DragValue::new(&mut s.floor_count).range(2..=1000));
+                            });
+                            if s.floor_t_min < 10.0 * v.dt {
+                                ui.colored_label(
+                                    ui.visuals().warn_fg_color,
+                                    trf!(
+                                        "T min < 10\u{b7}dt ({} s): short periods are integrated coarsely (partial).",
+                                        "T min < 10·dt（{} s）：短周期积分较粗（partial）。",
+                                        format!("{:.3}", 10.0 * v.dt)
+                                    ),
+                                );
+                            }
+                            plot(
+                                ui,
+                                &v.floor_series,
+                                None,
+                                v.floor_peak.map(|(t, sa)| [t.log10(), sa]),
+                                "log10 T (s)",
+                                "Sa (m/s\u{b2})",
+                            );
+                            if let Some((t, sa)) = v.floor_peak {
+                                ui.label(theme::small(trf!(
+                                    "Peak Sa = {:.3} m/s\u{b2} at T = {:.3} s (elastic SDOF, single component — partial)",
+                                    "峰值 Sa = {:.3} m/s²，T = {:.3} s（弹性 SDOF，单分量——partial）",
+                                    sa,
+                                    t
+                                )));
+                            }
+                        }
                     }
                 }
                 AnalysisTool::Harmonic => {
@@ -1325,6 +1688,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             if matches!(
                 d.tool,
                 AnalysisTool::TimeHistory
+                    | AnalysisTool::Spectrum
                     | AnalysisTool::Pushover
                     | AnalysisTool::Harmonic
                     | AnalysisTool::Nonlinear
@@ -1443,23 +1807,32 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }
     }
     if export_csv {
-        let text = match &app.analysis_round.output {
-            Some((
-                _,
-                AnalysisRoundOutput::TimeHistory {
-                    result, node, dir, ..
-                },
-            )) => Some(th_csv(result, *node, *dir)),
-            Some((_, AnalysisRoundOutput::Harmonic { result, node, dir })) => {
-                Some(harmonic_csv(result, *node, *dir))
+        let text = if d.tool == AnalysisTool::Spectrum {
+            app.analysis_round
+                .spectrum_cache
+                .as_ref()
+                .map(|c| c.csv.clone())
+        } else {
+            match &app.analysis_round.output {
+                Some((
+                    _,
+                    AnalysisRoundOutput::TimeHistory {
+                        result, node, dir, ..
+                    },
+                )) => Some(th_csv(result, *node, *dir)),
+                Some((_, AnalysisRoundOutput::Harmonic { result, node, dir })) => {
+                    Some(harmonic_csv(result, *node, *dir))
+                }
+                Some((_, AnalysisRoundOutput::Pushover { result, .. })) => {
+                    Some(pushover_csv(result))
+                }
+                Some((_, AnalysisRoundOutput::Nonlinear { output })) => Some(nonlinear_csv(output)),
+                Some((_, AnalysisRoundOutput::NonlinearTimeHistory { output, node, dir })) => {
+                    Some(nonlinear_th_csv(output, *node, *dir))
+                }
+                Some((_, AnalysisRoundOutput::Optimize { .. })) => None,
+                None => None,
             }
-            Some((_, AnalysisRoundOutput::Pushover { result, .. })) => Some(pushover_csv(result)),
-            Some((_, AnalysisRoundOutput::Nonlinear { output })) => Some(nonlinear_csv(output)),
-            Some((_, AnalysisRoundOutput::NonlinearTimeHistory { output, node, dir })) => {
-                Some(nonlinear_th_csv(output, *node, *dir))
-            }
-            Some((_, AnalysisRoundOutput::Optimize { .. })) => None,
-            None => None,
         };
         match text {
             Some(text) => match std::fs::write(&d.csv_path, &text) {
@@ -1506,7 +1879,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     if run && apply_settings(app, &d) {
         let request = match d.tool {
-            AnalysisTool::TimeHistory => {
+            AnalysisTool::TimeHistory | AnalysisTool::Spectrum => {
                 if d.data.th.source == GroundSource::File {
                     match std::fs::read_to_string(&d.data.th.record_path) {
                         Ok(text) => match parse_record(&text, d.data.th.dt) {
@@ -1603,6 +1976,23 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                     output: Box::new(out),
                 },
             ));
+        }
+        return;
+    }
+    if scenario == "pp2a_fft" {
+        // PP2a screenshot: pre-run the time history, open the FFT /
+        // floor-spectrum dialog on the absolute-acceleration channel.
+        app.load_preset(crate::model::PresetModel::Portal);
+        app.open_analysis_tool(AnalysisTool::Spectrum);
+        app.analysis_round.pin_right = true;
+        if let Some(model) = app.project.model.clone() {
+            let mut m = model;
+            if let Some(d) = app.analysis_round.draft.as_ref() {
+                let _ = m.edit_loads(|l| l.analysis_round = d.data.clone());
+            }
+            if let Ok(out) = viewport_poc::analysis_round::run_time_history(&m, None) {
+                app.analysis_round.output = Some((m.revision(), out));
+            }
         }
         return;
     }

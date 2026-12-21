@@ -120,6 +120,24 @@ pub enum ThExcitation {
 }
 
 impl ThExcitation {
+    /// Ground-acceleration vector at sample value `s` (PP2a: stored
+    /// with the result so absolute acceleration can be recovered;
+    /// zero for force excitation).
+    pub(crate) fn ground_vector(&self, s: f64) -> [f64; 3] {
+        match self {
+            ThExcitation::Ground { dir, .. } => {
+                let nrm = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+                let d = if nrm > 0.0 {
+                    [dir[0] / nrm, dir[1] / nrm, dir[2] / nrm]
+                } else {
+                    [1.0, 0.0, 0.0]
+                };
+                [d[0] * s, d[1] * s, d[2] * s]
+            }
+            ThExcitation::Force { .. } => [0.0; 3],
+        }
+    }
+
     fn series(&self) -> &[f64] {
         match self {
             ThExcitation::Ground { accel, .. } => accel,
@@ -179,6 +197,11 @@ pub struct TimeHistoryResult {
     pub accel: Vec<Vec<f64>>,
     /// Base shear per global direction (N): `r_dᵀ·M·a_abs`.
     pub base_shear: Vec<[f64; 3]>,
+    /// Ground-acceleration vector per sample (m/s², PP2a).  `accel`
+    /// is **relative** acceleration; absolute acceleration of a
+    /// translational DOF is `accel + ground_accel[dir]`.  Zero for
+    /// force excitation.
+    pub ground_accel: Vec<[f64; 3]>,
     /// Peak |displacement| over all DOFs and steps, and its time.
     pub peak_disp: f64,
     pub peak_time: f64,
@@ -293,6 +316,7 @@ fn finish_result(
     vel_r: Vec<Vec<f64>>,
     accel_r: Vec<Vec<f64>>,
     ground_r: &[Vec<f64>],
+    ground_accel: Vec<[f64; 3]>,
 ) -> TimeHistoryResult {
     let mut out = TimeHistoryResult::default();
     for (i, u) in disp_r.iter().enumerate() {
@@ -321,6 +345,7 @@ fn finish_result(
         }
         out.base_shear.push(bs);
     }
+    out.ground_accel = ground_accel;
     out
 }
 
@@ -419,7 +444,15 @@ pub fn time_history_direct(
         accel_r.push(acc.clone());
         ground_r.push(g);
     }
-    Ok(finish_result(&sys, dt, disp_r, vel_r, accel_r, &ground_r))
+    Ok(finish_result(
+        &sys,
+        dt,
+        disp_r,
+        vel_r,
+        accel_r,
+        &ground_r,
+        series.iter().map(|&s| exc.ground_vector(s)).collect(),
+    ))
 }
 
 /// Modal-superposition time history: `n_modes` modes, uniform modal
@@ -505,7 +538,15 @@ pub fn time_history_modal(
         .iter()
         .map(|&s| excitation_load(&sys, exc, s).1)
         .collect();
-    Ok(finish_result(&sys, dt, disp_r, vel_r, accel_r, &ground_r))
+    Ok(finish_result(
+        &sys,
+        dt,
+        disp_r,
+        vel_r,
+        accel_r,
+        &ground_r,
+        series.iter().map(|&s| exc.ground_vector(s)).collect(),
+    ))
 }
 
 // ---------------------------------------------------------------------------

@@ -592,8 +592,11 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
     }
 }
 
-fn il_plot(ui: &mut egui::Ui, s: &[f64], eta: &[f64]) {
-    let (rect, _) = ui.allocate_exact_size(
+/// Influence-line plot.  PP2a: `markers` are `(s, load N)` axle
+/// positions drawn on the line (animation linkage), and hovering
+/// shows the ordinate readout at the cursor station.
+pub(crate) fn il_plot(ui: &mut egui::Ui, s: &[f64], eta: &[f64], markers: &[(f64, f64)]) {
+    let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width().min(420.0), 140.0),
         egui::Sense::hover(),
     );
@@ -626,6 +629,27 @@ fn il_plot(ui: &mut egui::Ui, s: &[f64], eta: &[f64]) {
         pts,
         egui::Stroke::new(2.0_f32, vis.hyperlink_color),
     ));
+    // PP2a axle markers at their current stations.
+    let axle_col = egui::Color32::from_rgb(220, 40, 200);
+    for &(ms, load) in markers {
+        if ms < 0.0 || ms > smax {
+            continue;
+        }
+        let e = structural_analysis::moving::ordinate(s, eta, ms);
+        let top = to(ms, e);
+        let base = to(ms, 0.0);
+        p.line_segment([base, top], egui::Stroke::new(1.5_f32, axle_col));
+        p.circle_filled(top, 3.5, axle_col);
+        if load != 0.0 {
+            p.text(
+                top + egui::vec2(0.0, -4.0),
+                egui::Align2::CENTER_BOTTOM,
+                format!("{:.0} kN", load / 1e3),
+                egui::FontId::proportional(9.0),
+                axle_col,
+            );
+        }
+    }
     let font = egui::FontId::proportional(10.0);
     let (lo, hi) = eta
         .iter()
@@ -641,9 +665,33 @@ fn il_plot(ui: &mut egui::Ui, s: &[f64], eta: &[f64]) {
         rect.right_bottom() - egui::vec2(3.0, 3.0),
         egui::Align2::RIGHT_BOTTOM,
         format!("s (m) 0 – {}", fmt_num(smax)),
-        font,
+        font.clone(),
         vis.text_color(),
     );
+    // PP2a hover readout: station + ordinate under the cursor.
+    if let Some(pos) = response.hover_pos() {
+        let frac = ((pos.x - rect.left() - 8.0) / (rect.width() - 16.0)).clamp(0.0, 1.0);
+        let ms = frac as f64 * smax;
+        let e = structural_analysis::moving::ordinate(s, eta, ms);
+        let top = to(ms, e);
+        p.line_segment(
+            [to(ms, 0.0), top],
+            egui::Stroke::new(1.0_f32, vis.warn_fg_color),
+        );
+        p.circle_stroke(top, 4.0, egui::Stroke::new(1.5_f32, vis.warn_fg_color));
+        p.text(
+            rect.left_bottom() + egui::vec2(3.0, -3.0),
+            egui::Align2::LEFT_BOTTOM,
+            trf!(
+                "s = {:.2} m, \u{3b7} = {:.4e}",
+                "s = {:.2} m，η = {:.4e}",
+                ms,
+                e
+            ),
+            font,
+            vis.warn_fg_color,
+        );
+    }
 }
 
 /// P7 dialog window.
@@ -1107,7 +1155,31 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             if d.tool == MovingTool::InfluenceLines {
                                 if let Some(l) = mv.lanes.iter().find(|l| l.id == d.il_lane) {
                                     let ci = rc.index(l.table.n_nodes);
-                                    il_plot(ui, &l.table.s(), &l.table.line(ci));
+                                    // PP2a: axle markers from the
+                                    // moving-load animation frame.
+                                    let markers: Vec<(f64, f64)> = app
+                                        .capture
+                                        .moving_frame()
+                                        .map(|f| {
+                                            f.axles
+                                                .iter()
+                                                .map(|a| (a.s, a.load))
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                    il_plot(ui, &l.table.s(), &l.table.line(ci), &markers);
+                                    if let Some(f) = app.capture.moving_frame()
+                                        && let Some(li) =
+                                            mv.lanes.iter().position(|x| x.id == d.il_lane)
+                                        && let Some(v) = mv.frame_response(&f, li, rc)
+                                    {
+                                        ui.label(theme::small(trf!(
+                                            "Animation frame: front s = {:.2} m, current value = {:.4e} (this lane)",
+                                            "动画帧：车头 s = {:.2} m，当前量值 = {:.4e}（本车道）",
+                                            f.front_s,
+                                            v
+                                        )));
+                                    }
                                     if ui.button(tr("Show in viewport")).clicked() {
                                         show_il = Some(IlView { lane: d.il_lane, comp: d.comp });
                                     }
@@ -1249,12 +1321,15 @@ fn lane_nodes(model: &EditModel, lane: &TrafficLane) -> Vec<[f64; 3]> {
 }
 
 fn offset(p: [f64; 3], dir: [f64; 3], e: f64) -> [f64; 3] {
-    let n = [-dir[2], 0.0, dir[0]];
-    let nn = (n[0] * n[0] + n[2] * n[2]).sqrt();
+    // Horizontal perpendicular `dir x up` side, matching
+    // `moving::lane_point` (PP2a: was a vertical offset, a Z-up
+    // migration leftover).
+    let n = [dir[1], -dir[0], 0.0];
+    let nn = (n[0] * n[0] + n[1] * n[1]).sqrt();
     if nn < 1e-12 {
         return p;
     }
-    [p[0] + e * n[0] / nn, p[1], p[2] + e * n[2] / nn]
+    [p[0] + e * n[0] / nn, p[1] + e * n[1] / nn, p[2]]
 }
 
 fn model_extent(model: &EditModel) -> f64 {
@@ -1411,7 +1486,7 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             });
             for (k, col) in [(kmax, pos_c), (kmin, neg_c)] {
                 if let Some(base) = lane_point(l, l.table.stations[k].s)
-                    && let Some(t) = proj([base[0], base[1] + scale * eta[k], base[2]])
+                    && let Some(t) = proj([base[0], base[1], base[2] + scale * eta[k]])
                 {
                     crate::ui::labels::text(
                         painter,
@@ -1477,8 +1552,8 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                     (lo, egui::Color32::from_rgb(60, 140, 255)),
                 ] {
                     // Sagging (positive) drawn downwards, as Civil NX.
-                    let ta = [pa[0], pa[1] - scale * v[0], pa[2]];
-                    let tb = [pb[0], pb[1] - scale * v[1], pb[2]];
+                    let ta = [pa[0], pa[1], pa[2] - scale * v[0]];
+                    let tb = [pb[0], pb[1], pb[2] - scale * v[1]];
                     if let (Some(a0), Some(a1), Some(b0), Some(b1)) =
                         (proj(*pa), proj(ta), proj(*pb), proj(tb))
                     {
@@ -1536,7 +1611,7 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                 match *x {
                     TracerLoad::Point { s, p } => {
                         if let Some(b) = lane_point(l, s) {
-                            let top = [b[0], b[1] + len * (p.abs() / pmax).max(0.25), b[2]];
+                            let top = [b[0], b[1], b[2] + len * (p.abs() / pmax).max(0.25)];
                             if let (Some(pb), Some(pt)) = (proj(b), proj(top)) {
                                 painter.arrow(pt, pb - pt, egui::Stroke::new(2.5_f32, col));
                                 crate::ui::labels::text(
@@ -1558,7 +1633,7 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                         for k in 0..=n {
                             let s = a + (b - a) * k as f64 / n as f64;
                             if let Some(pb) = lane_point(l, s) {
-                                let top = [pb[0], pb[1] + hq, pb[2]];
+                                let top = [pb[0], pb[1], pb[2] + hq];
                                 if let (Some(p0), Some(p1)) = (proj(pb), proj(top)) {
                                     painter.arrow(
                                         p1,
@@ -1604,6 +1679,65 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             egui::FontId::proportional(13.0),
             col,
         );
+    }
+    // PP2a influence-line linkage: axle markers of the moving-load
+    // animation frame on every loaded lane + the current value of
+    // the linked component (capture dialog selection, falling back
+    // to the viewport influence line).
+    if let Some(frame) = app.capture.moving_frame() {
+        let col = egui::Color32::from_rgb(220, 40, 200);
+        let len = 0.08 * ext;
+        let pmax = frame
+            .axles
+            .iter()
+            .map(|a| a.load.abs())
+            .fold(0.0f64, f64::max)
+            .max(1e-9);
+        for &li in &frame.lanes {
+            let Some(l) = mv.lanes.get(li) else { continue };
+            for a in &frame.axles {
+                if let Some(b) = lane_point(l, a.s) {
+                    let top = [b[0], b[1], b[2] + len * (a.load.abs() / pmax).max(0.25)];
+                    if let (Some(pb), Some(pt)) = (proj(b), proj(top)) {
+                        painter.arrow(pt, pb - pt, egui::Stroke::new(2.5_f32, col));
+                        crate::ui::labels::text(
+                            painter,
+                            pt,
+                            egui::Align2::CENTER_BOTTOM,
+                            format!("{:.0} kN", a.load / 1e3),
+                            font.clone(),
+                            col,
+                            crate::ui::labels::PRIO_VALUE,
+                        );
+                    }
+                }
+            }
+        }
+        // Current linked value on the selected lane.
+        let (lane_id, comp) = match (app.capture.link_lane, app.p7.il) {
+            (Some(id), _) => (Some(id), app.capture.link_comp),
+            (None, Some(v)) => (Some(v.lane), v.comp),
+            (None, None) => (None, app.capture.link_comp),
+        };
+        if let (Some(lane_id), Some(rc)) = (lane_id, comp.resolve(model))
+            && let Some(li) = mv.lanes.iter().position(|l| l.id == lane_id)
+            && let Some(v) = mv.frame_response(&frame, li, rc)
+        {
+            painter.text(
+                rect.min + egui::vec2(10.0, 48.0),
+                egui::Align2::LEFT_TOP,
+                trf!(
+                    "Influence linkage: front s = {:.2} m, {} = {:.4e} on {}",
+                    "影响线联动：车头 s = {:.2} m，{} = {:.4e}（{}）",
+                    frame.front_s,
+                    viewport_poc::i18n::trs(comp.label()),
+                    v,
+                    mv.lanes[li].name
+                ),
+                egui::FontId::proportional(13.0),
+                col,
+            );
+        }
     }
 }
 

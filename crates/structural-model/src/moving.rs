@@ -941,6 +941,21 @@ impl MovingResults {
     /// The multi-lane factor for loading all lanes of the case and
     /// the case multiplier (scale × (1+μ) × longitudinal) are applied.
     pub fn animation_snapshots(&self, case_id: u32, frames: usize) -> Vec<(String, Vec<f64>)> {
+        self.animation_frames(case_id, frames)
+            .into_iter()
+            .map(|(label, disp, _)| (label, disp))
+            .collect()
+    }
+
+    /// As [`animation_snapshots`](Self::animation_snapshots) plus the
+    /// structured load position of every frame (PP2a influence-line
+    /// linkage — axle positions / loads and lane `q`, factors
+    /// included, instead of parsing the label).
+    pub fn animation_frames(
+        &self,
+        case_id: u32,
+        frames: usize,
+    ) -> Vec<(String, Vec<f64>, crate::capture::MovingFrame)> {
         let Some(c) = self.case(case_id) else {
             return Vec::new();
         };
@@ -1024,10 +1039,89 @@ impl MovingResults {
                         }
                     }
                 }
-                (format!("{} s={pos:.2} m", c.name), disp)
+                let (axles, lane_q) = match &c.model {
+                    MovingLoadModel::Vehicle { train, .. } => (
+                        train
+                            .positions(pos, backward)
+                            .into_iter()
+                            .map(|(s, p)| crate::capture::MovingAxle { s, load: p * scale })
+                            .collect(),
+                        0.0,
+                    ),
+                    MovingLoadModel::Lane { q, p, .. } => (
+                        vec![crate::capture::MovingAxle {
+                            s: pos,
+                            load: p * scale,
+                        }],
+                        q * scale,
+                    ),
+                };
+                (
+                    format!("{} s={pos:.2} m", c.name),
+                    disp,
+                    crate::capture::MovingFrame {
+                        case: case_id,
+                        front_s: pos,
+                        backward,
+                        lanes: c.lane_idx.clone(),
+                        axles,
+                        lane_q,
+                    },
+                )
             })
             .collect()
     }
+
+    /// Current value of `component` on lane `lane` (index into
+    /// [`MovingResults::lanes`]) for an animation frame (PP2a):
+    /// `Σ p·η(s)` over the frame axles plus `q·∫η ds` for a lane
+    /// load.  Ordinates at a shear jump take the single-sided limit
+    /// of the travel direction (`ordinate_side`, right limit
+    /// travelling forward — the same side the displacement snapshot
+    /// weights use).  Only the selected lane's contribution is
+    /// counted (the influence line is per lane), even though the
+    /// animation loads every lane of the case simultaneously.
+    pub fn frame_response(
+        &self,
+        frame: &crate::capture::MovingFrame,
+        lane: usize,
+        component: ResponseComponent,
+    ) -> Option<f64> {
+        let l = self.lanes.get(lane)?;
+        let ci = component.index(l.table.n_nodes);
+        if ci >= l.table.n_components() {
+            return None;
+        }
+        let s = l.table.s();
+        let eta = l.table.line(ci);
+        let right = !frame.backward;
+        let mut v = frame.lane_q * influence_integral(&s, &eta);
+        for a in &frame.axles {
+            v += a.load * structural_analysis::moving::ordinate_side(&s, &eta, a.s, right);
+        }
+        Some(v)
+    }
+
+    /// `∫η ds` of one component's influence line on lane `lane`
+    /// (trapezoidal over the stations; duplicate stations at a jump
+    /// contribute no width).
+    pub fn lane_integral(&self, lane: usize, component: ResponseComponent) -> Option<f64> {
+        let l = self.lanes.get(lane)?;
+        let ci = component.index(l.table.n_nodes);
+        if ci >= l.table.n_components() {
+            return None;
+        }
+        Some(influence_integral(&l.table.s(), &l.table.line(ci)))
+    }
+}
+
+/// Trapezoidal `∫η ds` over station distances `s` (ascending,
+/// duplicates allowed at ordinate jumps).
+pub fn influence_integral(s: &[f64], eta: &[f64]) -> f64 {
+    s.windows(2)
+        .zip(eta.windows(2))
+        .map(|(sw, ew)| (sw[1] - sw[0]).max(0.0) * 0.5 * (ew[0] + ew[1]))
+        .sum()
 }
 
 /// Add the station weights of a point load `p` at lane distance `x`
@@ -1547,6 +1641,128 @@ mod tests {
         assert_eq!(snaps[0].1[2], -50.0); // q only at station 1, p at s=0
         assert_eq!(snaps[1].1[2], -100.0); // q 50 + p ½·100
         assert_eq!(snaps[2].1[2], -150.0); // q 50 + p 100 at s=10
+    }
+
+    #[test]
+    fn animation_frames_response_integral_and_jump() {
+        use structural_analysis::moving::{AxleTrain, LaneStation, ResponseComponent};
+        // Simply-supported-like influence line with a shear jump at
+        // s=5: stations 0, 5-, 5+, 10 with ordinates 0, -0.5, +0.5, 0
+        // (component 2 = uz of node 0).  Integral: trapezoid
+        // (0-0.5)/2*5 + 0 + (0.5+0)/2*5 = 0.
+        let station = |s: f64| LaneStation {
+            member: 0,
+            xi: s / 10.0,
+            s,
+            point: [s, 0.0, 0.0],
+        };
+        let rows: Vec<Vec<f64>> = [0.0, -0.5, 0.5, 0.0]
+            .iter()
+            .map(|&e| {
+                let mut r = vec![0.0; 12];
+                r[2] = e;
+                r
+            })
+            .collect();
+        let lane = LaneInfluence {
+            id: 1,
+            name: "L1".into(),
+            table: InfluenceTable {
+                stations: vec![station(0.0), station(5.0), station(5.0), station(10.0)],
+                values: rows,
+                n_nodes: 1,
+                n_members: 0,
+            },
+            eccentricity: 0.0,
+            width: 3.5,
+        };
+        let comp = ResponseComponent::Displacement { node: 0, dof: 2 };
+        assert_eq!(
+            influence_integral(&[0.0, 5.0, 5.0, 10.0], &[0.0, -0.5, 0.5, 0.0]),
+            0.0
+        );
+        // Triangular line peak 2 at s=4 over 0..10: integral 10.
+        assert_eq!(
+            influence_integral(&[0.0, 4.0, 10.0], &[0.0, 2.0, 0.0]),
+            10.0
+        );
+        let case = |model: MovingLoadModel| MovingCaseResult {
+            id: 7,
+            name: "MV".into(),
+            max: Default::default(),
+            min: Default::default(),
+            mu: 0.0,
+            frequency: None,
+            l0: 10.0,
+            lane_load: None,
+            longitudinal: 1.0,
+            lane_idx: vec![0],
+            model,
+            min_lanes: 1,
+            max_lanes: 1,
+            factors: vec![1.0],
+            multiplier: 2.0,
+        };
+        // Vehicle: axles 100 N at front, 50 N 2 m behind; multiplier 2.
+        let res = MovingResults {
+            lanes: vec![lane.clone()],
+            cases: vec![case(MovingLoadModel::Vehicle {
+                train: AxleTrain {
+                    axles: vec![(0.0, 100.0), (2.0, 50.0)],
+                },
+                dirs: TravelDirection::Forward,
+            })],
+            tracer: None,
+        };
+        assert_eq!(res.lane_integral(0, comp), Some(0.0));
+        let frames = res.animation_frames(7, 11);
+        assert_eq!(frames.len(), 11);
+        // Frame metadata is structured (no label parsing): front
+        // travels 0 -> 12 (lane end + train length), loads scaled.
+        assert_eq!(frames[0].2.case, 7);
+        assert_eq!(frames[0].2.front_s, 0.0);
+        assert!((frames[10].2.front_s - 12.0).abs() < 1e-12);
+        assert_eq!(frames[5].2.axles.len(), 2);
+        assert_eq!(frames[5].2.axles[0].load, 200.0);
+        assert_eq!(frames[5].2.lane_q, 0.0);
+        // Front at s=6 (frame 5): axles at 6 (eta=+0.4) and 4
+        // (eta=-0.4): value = 200*0.4 + 100*(-0.4) = 40.
+        let v = res.frame_response(&frames[5].2, 0, comp).unwrap();
+        assert!((v - 40.0).abs() < 1e-9, "frame response {v}");
+        // Axle exactly at the jump s=5, travelling forward: right
+        // limit +0.5 (not -0.5).  Hand-built frame, single axle.
+        let at_jump = crate::capture::MovingFrame {
+            case: 7,
+            front_s: 5.0,
+            backward: false,
+            lanes: vec![0],
+            axles: vec![crate::capture::MovingAxle {
+                s: 5.0,
+                load: 100.0,
+            }],
+            lane_q: 0.0,
+        };
+        assert_eq!(res.frame_response(&at_jump, 0, comp), Some(50.0));
+        let mut back = at_jump.clone();
+        back.backward = true;
+        assert_eq!(res.frame_response(&back, 0, comp), Some(-50.0));
+        // Lane load: q=10 (scaled 20) over the full lane integrates
+        // to 20*0=0 here; p=100 (scaled 200) at s=7.5, eta=0.25.
+        let res2 = MovingResults {
+            lanes: vec![lane],
+            cases: vec![case(MovingLoadModel::Lane {
+                q: 10.0,
+                p: 100.0,
+                p_shear: 120.0,
+            })],
+            tracer: None,
+        };
+        let frames = res2.animation_frames(7, 5);
+        let f = &frames[3].2; // pos = 7.5
+        assert_eq!(f.lane_q, 20.0);
+        assert_eq!(f.axles[0].load, 200.0);
+        let v = res2.frame_response(f, 0, comp).unwrap();
+        assert!((v - 50.0).abs() < 1e-9, "lane response {v}");
     }
 
     #[test]

@@ -835,44 +835,60 @@ pub(crate) fn result_rows(
     let u = model.settings().units;
     let f = |v: f64| fmt_num(u.to_display(Quantity::Force, v));
     let mo = |v: f64| fmt_num(u.to_display(Quantity::Moment, v));
-    let mut sets: Vec<(String, String, &structural_analysis::FrameAnalysisResult3D)> = an
+    // PP2a: each set also carries its typed combination identity
+    // (envelope combinations only) for the governing columns.
+    type Set<'a> = (
+        String,
+        String,
+        &'a structural_analysis::FrameAnalysisResult3D,
+        Option<(u32, viewport_poc::envelope::EnvelopeSide)>,
+    );
+    let mut sets: Vec<Set> = an
         .cases
         .iter()
-        .map(|c| (c.name.clone(), s("ST"), &c.result))
+        .map(|c| (c.name.clone(), s("ST"), &c.result, None))
         .collect();
     for c in &an.combinations {
         let kind = model.loads().combo_kind(c.combination.0);
+        let gov = |side| kind.is_envelope().then_some((c.combination.0, side));
         match &c.min {
             Some(mn) => {
                 sets.push((
                     c.name.clone(),
                     trf!("{} max", "{} 最大", viewport_poc::i18n::trs(kind.label())),
                     &c.result,
+                    gov(viewport_poc::envelope::EnvelopeSide::Max),
                 ));
                 sets.push((
                     c.name.clone(),
                     trf!("{} min", "{} 最小", viewport_poc::i18n::trs(kind.label())),
                     mn,
+                    gov(viewport_poc::envelope::EnvelopeSide::Min),
                 ));
             }
-            None => sets.push((c.name.clone(), s(kind.label()), &c.result)),
+            None => sets.push((
+                c.name.clone(),
+                s(kind.label()),
+                &c.result,
+                gov(viewport_poc::envelope::EnvelopeSide::Max),
+            )),
         }
     }
     // P6: response-spectrum load cases (absolute values).
     for r in &an.dynamics.spectrum {
-        sets.push((r.name.clone(), s("RS"), &r.result));
+        sets.push((r.name.clone(), s("RS"), &r.result, None));
     }
     // P7: moving-load envelopes (component-wise max / min).
     if let Some(mv) = &an.moving {
         for c in &mv.cases {
-            sets.push((c.name.clone(), s("MV max"), &c.max));
-            sets.push((c.name.clone(), s("MV min"), &c.min));
+            sets.push((c.name.clone(), s("MV max"), &c.max, None));
+            sets.push((c.name.clone(), s("MV min"), &c.min, None));
         }
     }
     // P8: final-stage CS cases and the displayed stage step.
     if let Some(st) = &an.stages {
         for (n, r) in &st.cs_cases {
-            sets.push((n.clone(), s("CS"), r));
+            sets.push((n.clone(), s("CS"), r, None));
         }
     }
     if let Some((id, r)) = &an.stage_display {
@@ -881,9 +897,103 @@ pub(crate) fn result_rows(
             .as_ref()
             .and_then(|st| st.step_label(*id as usize))
             .unwrap_or_default();
-        sets.push((label, s("CS step"), r));
+        sets.push((label, s("CS step"), r, None));
     }
+    // PP2a governing cell for one component of an envelope set.
+    let gov_cell = |set_gov: &Option<(u32, viewport_poc::envelope::EnvelopeSide)>,
+                    c: viewport_poc::envelope::ResultComponent|
+     -> String {
+        match set_gov {
+            Some((id, side)) => {
+                viewport_poc::envelope::governing_source(model, an, LoadCaseId(*id), c, *side)
+                    .map(|g| super::results_view::governing_label(&g))
+                    .unwrap_or_else(|| "-".into())
+            }
+            None => "-".into(),
+        }
+    };
     match kind {
+        T::ResultEnvelope => {
+            // PP2a cross-combination envelope: one component per row,
+            // min / max with typed governing sources.
+            use viewport_poc::envelope::{ResultComponent, cross_combination_envelope};
+            let h = vec![
+                s("Entity"),
+                s("Component"),
+                s("Min"),
+                s("Governing (min)"),
+                s("Max"),
+                s("Governing (max)"),
+            ];
+            let mut rows = Vec::new();
+            let push = |entity: String,
+                        comp: &str,
+                        qq: Quantity,
+                        c: ResultComponent,
+                        rows: &mut Vec<Vec<String>>| {
+                if let Some((lo, hi)) = cross_combination_envelope(an, c) {
+                    let v = |x: f64| fmt_num(u.to_display(qq, x));
+                    rows.push(vec![
+                        entity,
+                        s(comp),
+                        v(lo.factored_value),
+                        super::results_view::governing_label(&lo),
+                        v(hi.factored_value),
+                        super::results_view::governing_label(&hi),
+                    ]);
+                }
+            };
+            const D: [&str; 6] = ["DX", "DY", "DZ", "RX", "RY", "RZ"];
+            const R: [&str; 6] = ["FX", "FY", "FZ", "MX", "MY", "MZ"];
+            for (ni, node) in model.nodes().iter().enumerate() {
+                for (a, name) in D.iter().enumerate() {
+                    push(
+                        trf!("Node {}", "节点 {}", node.id.0),
+                        name,
+                        if a < 3 {
+                            Quantity::Length
+                        } else {
+                            Quantity::Rotation
+                        },
+                        ResultComponent::Displacement { node: ni, dof: a },
+                        &mut rows,
+                    );
+                    push(
+                        trf!("Node {}", "节点 {}", node.id.0),
+                        R[a],
+                        if a < 3 {
+                            Quantity::Force
+                        } else {
+                            Quantity::Moment
+                        },
+                        ResultComponent::Reaction { node: ni, dof: a },
+                        &mut rows,
+                    );
+                }
+            }
+            const F: [&str; 6] = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"];
+            for (mi, m) in model.members().iter().enumerate() {
+                for (part, off) in [("I", 0usize), ("J", 6usize)] {
+                    for (a, name) in F.iter().enumerate() {
+                        push(
+                            trf!("Elem {}", "单元 {}", m.id.0),
+                            &format!("{part} {name}"),
+                            if a < 3 {
+                                Quantity::Force
+                            } else {
+                                Quantity::Moment
+                            },
+                            ResultComponent::MemberEndForce {
+                                member: mi,
+                                index: off + a,
+                            },
+                            &mut rows,
+                        );
+                    }
+                }
+            }
+            (h, rows, None)
+        }
         T::ResultReaction => {
             let mut h = vec![s("Node"), s("Load"), s("Type")];
             for (n, q) in [
@@ -903,13 +1013,16 @@ pub(crate) fn result_rows(
                     },
                 ));
             }
+            for n in ["FX", "FY", "FZ", "MX", "MY", "MZ"] {
+                h.push(format!("Gov {n}"));
+            }
             let mut rows = Vec::new();
             let mut raw = Vec::new();
             for (ni, node) in model.nodes().iter().enumerate() {
                 if model.support(node.id).is_none() {
                     continue;
                 }
-                for (name, ty, r) in &sets {
+                for (name, ty, r, set_gov) in &sets {
                     let mut row = vec![node.id.0.to_string(), name.clone(), ty.clone()];
                     let mut raw_row = vec![Some(node.id.0 as f64), None, None];
                     for a in 0..6 {
@@ -923,6 +1036,13 @@ pub(crate) fn result_rows(
                             },
                             v,
                         )));
+                    }
+                    for a in 0..6 {
+                        row.push(gov_cell(
+                            set_gov,
+                            viewport_poc::envelope::ResultComponent::Reaction { node: ni, dof: a },
+                        ));
+                        raw_row.push(None);
                     }
                     rows.push(row);
                     raw.push(raw_row);
@@ -949,10 +1069,15 @@ pub(crate) fn result_rows(
                     },
                 ));
             }
+            for n in [
+                "Axial", "Shear-y", "Shear-z", "Torsion", "Moment-y", "Moment-z",
+            ] {
+                h.push(format!("Gov {n}"));
+            }
             let mut rows = Vec::new();
             let mut raw = Vec::new();
             for (mi, m) in model.members().iter().enumerate() {
-                for (name, ty, r) in &sets {
+                for (name, ty, r, set_gov) in &sets {
                     let Some(e) = r.member_end_forces.get(mi) else {
                         continue;
                     };
@@ -970,6 +1095,16 @@ pub(crate) fn result_rows(
                                 },
                                 v,
                             )));
+                        }
+                        for a in 0..6 {
+                            row.push(gov_cell(
+                                set_gov,
+                                viewport_poc::envelope::ResultComponent::MemberEndForce {
+                                    member: mi,
+                                    index: off + a,
+                                },
+                            ));
+                            raw_row.push(None);
                         }
                         rows.push(row);
                         raw.push(raw_row);

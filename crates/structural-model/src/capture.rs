@@ -639,6 +639,61 @@ pub fn encode_gif(
 
 // ── Animation timeline ─────────────────────────────────────────────────
 
+/// One axle / concentrated load of a moving-load animation frame
+/// (PP2a structured position metadata — never parse the label).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MovingAxle {
+    /// Lane distance `s` (m) of the load.
+    pub s: f64,
+    /// Load (N), multi-lane factor and case multiplier included.
+    pub load: f64,
+}
+
+/// Structured moving-load position of one animation frame (PP2a
+/// influence-line linkage): which case, where the vehicle front /
+/// lane-load point is, the axle loads (applied at the same `s` on
+/// every lane of the case, as the displacement snapshots do) and the
+/// uniform lane load `q` (scaled; 0 for vehicles).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MovingFrame {
+    /// Moving load case id.
+    pub case: u32,
+    /// Front-axle / concentrated-load lane distance (m).
+    pub front_s: f64,
+    /// Travelling in decreasing `s`.
+    pub backward: bool,
+    /// Indices into `MovingResults::lanes` loaded simultaneously.
+    pub lanes: Vec<usize>,
+    pub axles: Vec<MovingAxle>,
+    /// Uniform lane load q (N/m, scaled) over the full lane length
+    /// (the animation convention; 0 for vehicle cases).
+    pub lane_q: f64,
+}
+
+impl MovingFrame {
+    /// Linear interpolation towards `other` (same case / axle set):
+    /// positions move, loads stay.
+    pub fn lerp(&self, other: &MovingFrame, t: f64) -> MovingFrame {
+        let t = t.clamp(0.0, 1.0);
+        MovingFrame {
+            case: self.case,
+            front_s: self.front_s + t * (other.front_s - self.front_s),
+            backward: self.backward,
+            lanes: self.lanes.clone(),
+            axles: self
+                .axles
+                .iter()
+                .zip(&other.axles)
+                .map(|(a, b)| MovingAxle {
+                    s: a.s + t * (b.s - a.s),
+                    load: a.load,
+                })
+                .collect(),
+            lane_q: self.lane_q,
+        }
+    }
+}
+
 /// One displacement state of an animation (full DOF vector, `6·n_nodes`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
@@ -647,6 +702,8 @@ pub struct Snapshot {
     pub displacements: Vec<f64>,
     /// Construction-stage index, when the source is stages.
     pub stage: Option<usize>,
+    /// Moving-load position, when the source is a moving load (PP2a).
+    pub moving: Option<MovingFrame>,
 }
 
 impl Snapshot {
@@ -655,6 +712,7 @@ impl Snapshot {
             label: label.into(),
             displacements,
             stage: None,
+            moving: None,
         }
     }
 
@@ -663,6 +721,20 @@ impl Snapshot {
             label: label.into(),
             displacements,
             stage: Some(stage),
+            moving: None,
+        }
+    }
+
+    pub fn with_moving(
+        label: impl Into<String>,
+        displacements: Vec<f64>,
+        moving: MovingFrame,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            displacements,
+            stage: None,
+            moving: Some(moving),
         }
     }
 }
@@ -780,6 +852,33 @@ impl Timeline {
         let n = self.snapshots.len();
         let i = ((u * (n - 1) as f64).round() as usize).min(n - 1);
         self.snapshots[i].label.clone()
+    }
+
+    /// Interpolated moving-load position at cycle position `u`
+    /// (PP2a influence-line linkage; `None` for other sources).
+    /// Positions interpolate linearly between snapshots, matching
+    /// [`Timeline::interpolate`].
+    pub fn moving_at(&self, u: f64) -> Option<MovingFrame> {
+        if self.source != AnimationSource::Moving {
+            return None;
+        }
+        let u = if u.is_finite() {
+            u.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        match self.snapshots.len() {
+            0 => None,
+            1 => self.snapshots[0].moving.clone(),
+            n => {
+                let pos = u * (n - 1) as f64;
+                let i = (pos.floor() as usize).min(n - 2);
+                let t = pos - i as f64;
+                let a = self.snapshots[i].moving.as_ref()?;
+                let b = self.snapshots[i + 1].moving.as_ref()?;
+                Some(a.lerp(b, t))
+            }
+        }
     }
 
     /// `n` evenly spaced frames over the cycle, endpoints included

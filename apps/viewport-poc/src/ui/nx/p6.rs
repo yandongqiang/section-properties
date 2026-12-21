@@ -1046,34 +1046,57 @@ pub(crate) fn result_rows(
             ] {
                 h.push(u.header(n, q));
             }
-            let mut sets: Vec<(String, String, &structural_analysis::FrameAnalysisResult3D)> = an
+            type Set<'a> = (
+                String,
+                String,
+                &'a structural_analysis::FrameAnalysisResult3D,
+                Option<(u32, viewport_poc::envelope::EnvelopeSide)>,
+            );
+            let mut sets: Vec<Set> = an
                 .cases
                 .iter()
-                .map(|c| (c.name.clone(), s("ST"), &c.result))
+                .map(|c| (c.name.clone(), s("ST"), &c.result, None))
                 .collect();
             for c in &an.combinations {
-                let k = model.loads().combo_kind(c.combination.0).label();
+                let kind = model.loads().combo_kind(c.combination.0);
+                let k = kind.label();
+                let gov = |side| kind.is_envelope().then_some((c.combination.0, side));
                 match &c.min {
                     Some(mn) => {
-                        sets.push((c.name.clone(), trf!("{k} max", "{k} 最大"), &c.result));
-                        sets.push((c.name.clone(), trf!("{k} min", "{k} 最小"), mn));
+                        sets.push((
+                            c.name.clone(),
+                            trf!("{k} max", "{k} 最大"),
+                            &c.result,
+                            gov(viewport_poc::envelope::EnvelopeSide::Max),
+                        ));
+                        sets.push((
+                            c.name.clone(),
+                            trf!("{k} min", "{k} 最小"),
+                            mn,
+                            gov(viewport_poc::envelope::EnvelopeSide::Min),
+                        ));
                     }
-                    None => sets.push((c.name.clone(), s(k), &c.result)),
+                    None => sets.push((
+                        c.name.clone(),
+                        s(k),
+                        &c.result,
+                        gov(viewport_poc::envelope::EnvelopeSide::Max),
+                    )),
                 }
             }
             for r in &dy.spectrum {
-                sets.push((r.name.clone(), s("RS"), &r.result));
+                sets.push((r.name.clone(), s("RS"), &r.result, None));
             }
             if let Some(mv) = &an.moving {
                 for c in &mv.cases {
-                    sets.push((c.name.clone(), s("MV max"), &c.max));
-                    sets.push((c.name.clone(), s("MV min"), &c.min));
+                    sets.push((c.name.clone(), s("MV max"), &c.max, None));
+                    sets.push((c.name.clone(), s("MV min"), &c.min, None));
                 }
             }
             // P8: final-stage CS cases and the displayed stage step.
             if let Some(st) = &an.stages {
                 for (n, r) in &st.cs_cases {
-                    sets.push((n.clone(), s("CS"), r));
+                    sets.push((n.clone(), s("CS"), r, None));
                 }
             }
             if let Some((id, r)) = &an.stage_display {
@@ -1082,11 +1105,14 @@ pub(crate) fn result_rows(
                     .as_ref()
                     .and_then(|st| st.step_label(*id as usize))
                     .unwrap_or_default();
-                sets.push((label, s("CS step"), r));
+                sets.push((label, s("CS step"), r, None));
+            }
+            for n in ["DX", "DY", "DZ", "RX", "RY", "RZ"] {
+                h.push(format!("Gov {n}"));
             }
             let mut rows = Vec::new();
             for (ni, node) in model.nodes().iter().enumerate() {
-                for (name, ty, r) in &sets {
+                for (name, ty, r, set_gov) in &sets {
                     let mut row = vec![node.id.0.to_string(), name.clone(), ty.clone()];
                     for a in 0..6 {
                         let v = r.displacements.get(6 * ni + a).copied().unwrap_or(0.0);
@@ -1096,6 +1122,24 @@ pub(crate) fn result_rows(
                             Quantity::Rotation
                         };
                         row.push(fmt_num(u.to_display(q, v)));
+                    }
+                    // PP2a governing columns (envelope sets only).
+                    for a in 0..6 {
+                        row.push(match set_gov {
+                            Some((id, side)) => viewport_poc::envelope::governing_source(
+                                model,
+                                an,
+                                viewport_poc::edit_model::LoadCaseId(*id),
+                                viewport_poc::envelope::ResultComponent::Displacement {
+                                    node: ni,
+                                    dof: a,
+                                },
+                                *side,
+                            )
+                            .map(|g| super::results_view::governing_label(&g))
+                            .unwrap_or_else(|| "-".into()),
+                            None => "-".into(),
+                        });
                     }
                     rows.push(row);
                 }
