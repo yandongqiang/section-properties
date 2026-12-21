@@ -162,9 +162,9 @@ pub use crate::frame3d::moving;
 pub use crate::frame3d::nonlinear;
 pub use crate::frame3d::nonlinear::{
     ControlMode, DeviceKind, DeviceLink, DeviceStatus, FibreAssignment, FibreStatus, GapKind,
-    GapLink, GapStatus, HingeAssignment, HingeBackbone, HingeState, HingeStatus, NonlinearOptions,
-    NonlinearResult, NonlinearState, NonlinearThOptions, NonlinearThResult, nonlinear_frame,
-    nonlinear_stages, nonlinear_time_history,
+    GapLink, GapStatus, HingeAssignment, HingeBackbone, HingeState, HingeStatus, HysteresisSeries,
+    NonlinearOptions, NonlinearResult, NonlinearState, NonlinearThOptions, NonlinearThResult,
+    nonlinear_frame, nonlinear_stages, nonlinear_time_history,
 };
 pub use crate::frame3d::stage;
 pub use crate::frame3d::{

@@ -155,6 +155,237 @@ pub struct SortKey {
     pub descending: bool,
 }
 
+/// Grouping key of the group-statistics view (PP2b): either an
+/// existing column or a model metadata dimension resolved by the
+/// caller (`"section"` / `"storey"` / `"group"`; a row may carry
+/// several metadata keys, e.g. multiple structure groups, and is
+/// then counted in each — the UI labels that count != row count).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroupBy {
+    /// Existing column index; `None` = metadata key in `meta`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<usize>,
+    /// Metadata dimension name; empty when `column` is set.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub meta: String,
+}
+
+/// Conditional-formatting comparison (PP2b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CondOp {
+    #[default]
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+    Eq,
+    Ne,
+    Contains,
+}
+
+impl CondOp {
+    pub const ALL: [CondOp; 7] = [
+        CondOp::Gt,
+        CondOp::Gte,
+        CondOp::Lt,
+        CondOp::Lte,
+        CondOp::Eq,
+        CondOp::Ne,
+        CondOp::Contains,
+    ];
+    pub const fn label(self) -> &'static str {
+        match self {
+            CondOp::Gt => ">",
+            CondOp::Gte => ">=",
+            CondOp::Lt => "<",
+            CondOp::Lte => "<=",
+            CondOp::Eq => "=",
+            CondOp::Ne => "!=",
+            CondOp::Contains => "contains",
+        }
+    }
+}
+
+/// One user conditional-formatting rule (PP2b), persisted per
+/// table in [`TablePrefs`].  `style`: 0 red / 1 amber / 2 green /
+/// 3 blue (text colour + marker; cell background is partial).
+/// The semantic NG style always wins over user rules.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CondRule {
+    pub column: usize,
+    pub op: CondOp,
+    /// Threshold as typed (number, or text for Contains / Eq).
+    pub threshold: String,
+    pub style: u8,
+}
+
+impl Default for CondRule {
+    fn default() -> Self {
+        Self {
+            column: 0,
+            op: CondOp::Gt,
+            threshold: String::new(),
+            style: 0,
+        }
+    }
+}
+
+impl CondRule {
+    /// Does this rule match `cell` (numeric value `value` when the
+    /// cell / raw value parses)?
+    pub fn matches(&self, cell: &str, value: Option<f64>) -> bool {
+        match self.op {
+            CondOp::Contains => {
+                !self.threshold.trim().is_empty()
+                    && cell
+                        .to_lowercase()
+                        .contains(&self.threshold.trim().to_lowercase())
+            }
+            CondOp::Eq | CondOp::Ne => {
+                if let (Some(v), Some(t)) = (value, parse_num(&self.threshold)) {
+                    if self.op == CondOp::Eq {
+                        v == t
+                    } else {
+                        v != t
+                    }
+                } else {
+                    let eq = cell.trim().eq_ignore_ascii_case(self.threshold.trim());
+                    if self.op == CondOp::Eq { eq } else { !eq }
+                }
+            }
+            _ => {
+                let (Some(v), Some(t)) = (value, parse_num(&self.threshold)) else {
+                    return false;
+                };
+                match self.op {
+                    CondOp::Gt => v > t,
+                    CondOp::Gte => v >= t,
+                    CondOp::Lt => v < t,
+                    CondOp::Lte => v <= t,
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+}
+
+/// Style index for one cell (PP2b): semantic NG (style 0) beats
+/// every user rule; otherwise the first matching rule of the
+/// column wins.  `None` = plain.
+pub fn cond_style(cell: &str, value: Option<f64>, column: usize, rules: &[CondRule]) -> Option<u8> {
+    if cell.trim().eq_ignore_ascii_case("NG") {
+        return Some(0);
+    }
+    rules
+        .iter()
+        .filter(|r| r.column == column)
+        .find(|r| r.matches(cell, value))
+        .map(|r| r.style.min(3))
+}
+
+/// Per-column numeric aggregate inside one group (PP2b).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColStats {
+    pub count: usize,
+    pub sum: f64,
+    pub mean: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
+/// One group of the group-statistics view (PP2b).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupStats {
+    pub key: String,
+    /// Rows counted in this group (a row with several metadata
+    /// keys counts once per key, so group counts may sum above
+    /// the row count).
+    pub count: usize,
+    /// `(column, stats)` for every column with at least one
+    /// numeric cell in the group.
+    pub numeric: Vec<(usize, ColStats)>,
+}
+
+/// Group the `view` rows by `keys` (aligned with `rows`; several
+/// keys per row allowed) and aggregate every numeric column.
+/// Values use raw numbers when the raw toggle is on and supplied,
+/// else the parsed display strings (rounded — partial, labelled
+/// in the UI).  Groups keep first-appearance order in the view.
+pub fn group_stats(
+    rows: &[Vec<String>],
+    view: &[usize],
+    keys: &[Vec<String>],
+    raw: Option<&[Vec<Option<f64>>]>,
+    prefs: &TablePrefs,
+) -> Vec<GroupStats> {
+    let raw = if prefs.raw_values { raw } else { None };
+    let value = |r: usize, c: usize| -> Option<f64> {
+        raw.and_then(|raw| raw.get(r).and_then(|row| row.get(c)).copied().flatten())
+            .filter(|v| v.is_finite())
+            .or_else(|| {
+                rows.get(r)
+                    .and_then(|row| row.get(c))
+                    .and_then(|s| parse_num(s))
+            })
+    };
+    let n_cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: Vec<(usize, Vec<Vec<f64>>)> = Vec::new();
+    for &r in view {
+        let row_keys: &[String] = keys.get(r).map_or(&[], Vec::as_slice);
+        let row_keys: &[String] = if row_keys.is_empty() {
+            &["(none)".to_string()]
+        } else {
+            row_keys
+        };
+        for key in row_keys {
+            let gi = match order.iter().position(|k| k == key) {
+                Some(i) => i,
+                None => {
+                    order.push(key.clone());
+                    groups.push((0, vec![Vec::new(); n_cols]));
+                    order.len() - 1
+                }
+            };
+            groups[gi].0 += 1;
+            for (c, col) in groups[gi].1.iter_mut().enumerate() {
+                if let Some(v) = value(r, c) {
+                    col.push(v);
+                }
+            }
+        }
+    }
+    order
+        .into_iter()
+        .zip(groups)
+        .map(|(key, (count, cols))| GroupStats {
+            key,
+            count,
+            numeric: cols
+                .into_iter()
+                .enumerate()
+                .filter(|(_, vals)| !vals.is_empty())
+                .map(|(c, vals)| {
+                    let sum: f64 = vals.iter().sum();
+                    (
+                        c,
+                        ColStats {
+                            count: vals.len(),
+                            sum,
+                            mean: sum / vals.len() as f64,
+                            min: vals.iter().copied().fold(f64::INFINITY, f64::min),
+                            max: vals.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                        },
+                    )
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 /// Persisted view preferences of one table kind.  The default (no
 /// filter, no sort, all columns visible in natural order) is not
 /// written to the project file.
@@ -179,6 +410,12 @@ pub struct TablePrefs {
     /// off, so older files load with it off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub raw_values: bool,
+    /// PP2b group-statistics key; `None` = grouping off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_by: Option<GroupBy>,
+    /// PP2b conditional-formatting rules.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cond_rules: Vec<CondRule>,
 }
 
 impl TablePrefs {
@@ -190,6 +427,8 @@ impl TablePrefs {
             && self.hidden.is_empty()
             && self.order.is_empty()
             && !self.raw_values
+            && self.group_by.is_none()
+            && self.cond_rules.is_empty()
     }
 
     /// Number of filters that actually restrict rows.
@@ -370,6 +609,14 @@ impl TablePrefs {
             });
             list.truncate(512);
         }
+        if let Some(g) = &self.group_by
+            && (g.column.is_some_and(|c| c >= 512)
+                || (g.column.is_none() && g.meta.trim().is_empty()))
+        {
+            self.group_by = None;
+        }
+        self.cond_rules.retain(|r| r.column < 512 && r.style <= 3);
+        self.cond_rules.truncate(64);
         self
     }
 }
@@ -1049,5 +1296,111 @@ mod tests {
         // Sorted descending by column 2.
         let vals: Vec<f64> = view.iter().map(|&i| parse_num(&r[i][2]).unwrap()).collect();
         assert!(vals.windows(2).all(|w| w[0] >= w[1]));
+    }
+
+    #[test]
+    fn pp2b_group_stats_and_cond_rules() {
+        let r = rows(&[
+            &["1", "BEAM", "10", "OK"],
+            &["2", "BEAM", "20", "NG"],
+            &["3", "TRUSS", "5", "OK"],
+            &["4", "TRUSS", "abc", "OK"],
+        ]);
+        // Group by column 1 keys; row 0 also in a second group
+        // (multi-group metadata) so counts sum above the row count.
+        let keys: Vec<Vec<String>> = vec![
+            vec!["BEAM".into(), "G1".into()],
+            vec!["BEAM".into()],
+            vec!["TRUSS".into()],
+            vec![],
+        ];
+        let prefs = TablePrefs::default();
+        let groups = group_stats(&r, &[0, 1, 2, 3], &keys, None, &prefs);
+        assert_eq!(
+            groups.iter().map(|g| g.key.as_str()).collect::<Vec<_>>(),
+            vec!["BEAM", "G1", "TRUSS", "(none)"]
+        );
+        let beam = &groups[0];
+        assert_eq!(beam.count, 2);
+        let col2 = beam.numeric.iter().find(|(c, _)| *c == 2).unwrap().1;
+        assert_eq!(
+            (col2.count, col2.sum, col2.mean, col2.min, col2.max),
+            (2, 30.0, 15.0, 10.0, 20.0)
+        );
+        assert_eq!(groups.iter().map(|g| g.count).sum::<usize>(), 5);
+        // Non-numeric cell excluded from its column aggregate.
+        let none = &groups[3];
+        assert!(none.numeric.iter().all(|(c, _)| *c != 2));
+        // Raw values win when the toggle is on.
+        let raw: RawRows = vec![
+            vec![None, None, Some(10.4), None],
+            vec![None, None, Some(20.6), None],
+            vec![None, None, Some(5.0), None],
+            vec![None, None, None, None],
+        ];
+        let mut prefs_raw = TablePrefs::default();
+        prefs_raw.raw_values = true;
+        let groups = group_stats(&r, &[0, 1], &keys, Some(&raw), &prefs_raw);
+        let col2 = groups[0].numeric.iter().find(|(c, _)| *c == 2).unwrap().1;
+        assert!((col2.sum - 31.0).abs() < 1e-12);
+
+        // Conditional rules: first match wins, NG beats user rules.
+        let rules = vec![
+            CondRule {
+                column: 2,
+                op: CondOp::Gt,
+                threshold: "15".into(),
+                style: 1,
+            },
+            CondRule {
+                column: 2,
+                op: CondOp::Gt,
+                threshold: "5".into(),
+                style: 2,
+            },
+            CondRule {
+                column: 3,
+                op: CondOp::Contains,
+                threshold: "ok".into(),
+                style: 2,
+            },
+            CondRule {
+                column: 3,
+                op: CondOp::Eq,
+                threshold: "NG".into(),
+                style: 3,
+            },
+        ];
+        assert_eq!(cond_style("20", Some(20.0), 2, &rules), Some(1));
+        assert_eq!(cond_style("10", Some(10.0), 2, &rules), Some(2));
+        assert_eq!(cond_style("5", Some(5.0), 2, &rules), None);
+        assert_eq!(cond_style("OK", None, 3, &rules), Some(2));
+        assert_eq!(
+            cond_style("NG", None, 3, &rules),
+            Some(0),
+            "semantic NG wins"
+        );
+        assert_eq!(cond_style("abc", None, 2, &rules), None);
+
+        // Persistence: group key + rules round-trip; old files off.
+        let mut p = TablePrefs::default();
+        p.group_by = Some(GroupBy {
+            column: None,
+            meta: "section".into(),
+        });
+        p.cond_rules = rules;
+        assert!(!p.is_default());
+        let json = serde_json::to_string(&p).unwrap();
+        let back: TablePrefs = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, p);
+        let old: TablePrefs = serde_json::from_str("{}").unwrap();
+        assert!(old.group_by.is_none() && old.cond_rules.is_empty() && old.is_default());
+        // Sanitise drops nonsense.
+        let bad: TablePrefs = serde_json::from_str::<TablePrefs>(
+            r#"{"group_by":{"meta":""},"cond_rules":[{"column":9999,"op":"gt","threshold":"1","style":0},{"column":1,"op":"gt","threshold":"1","style":9}]}"#,
+        )
+        .unwrap()
+        .sanitized();
+        assert!(bad.group_by.is_none() && bad.cond_rules.is_empty());
     }
 }

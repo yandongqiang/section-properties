@@ -20,8 +20,8 @@ use viewport_poc::analysis_round::{
 };
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::nonlinear::{
-    FibrePreview, GapDef, HingeAssignDef, NonlinearSettings, fibre_preview, nonlinear_csv,
-    nonlinear_report,
+    FibrePreview, GapDef, HingeAssignDef, NonlinearSettings, fibre_preview, hysteresis_csv,
+    nonlinear_csv, nonlinear_report,
 };
 use viewport_poc::section_optimize::{OptimizeSettings, apply_proposal};
 
@@ -51,11 +51,14 @@ pub enum AnalysisTool {
     /// response spectrum of the last time-history run (PP2a;
     /// ribbon + palette only).
     Spectrum,
+    /// Hysteresis loop viewer of the last nonlinear time-history
+    /// run (PP2b; ribbon + palette only).
+    Hysteresis,
 }
 
 impl AnalysisTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [AnalysisTool; 10] = [
+    pub const ALL: [AnalysisTool; 11] = [
         AnalysisTool::TimeHistory,
         AnalysisTool::Pushover,
         AnalysisTool::Harmonic,
@@ -66,6 +69,7 @@ impl AnalysisTool {
         AnalysisTool::FibreSection,
         AnalysisTool::SectionOptimize,
         AnalysisTool::Spectrum,
+        AnalysisTool::Hysteresis,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -80,6 +84,7 @@ impl AnalysisTool {
             AnalysisTool::FibreSection => "Fibre Section (M-φ / P-M)",
             AnalysisTool::SectionOptimize => "Section Optimization",
             AnalysisTool::Spectrum => "Time History Spectrum (FFT)",
+            AnalysisTool::Hysteresis => "Hysteresis Viewer",
         }
     }
 }
@@ -108,6 +113,9 @@ pub struct AnalysisDraft {
     pub fibre_preview: Option<Result<FibrePreview, String>>,
     pub fibre_preview_key: Option<NonlinearSettings>,
     pub vehicle_idx: usize,
+    /// PP2b hysteresis viewer selection + energy-curve toggle.
+    pub hysteresis_idx: usize,
+    pub hysteresis_energy: bool,
     pub error: Option<String>,
     pub message: Option<String>,
 }
@@ -188,6 +196,8 @@ impl ViewportApp {
             fibre_preview: None,
             fibre_preview_key: None,
             vehicle_idx: 0,
+            hysteresis_idx: 0,
+            hysteresis_energy: true,
             error: None,
             message: None,
         });
@@ -742,6 +752,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             match tool {
                 AnalysisTool::TimeHistory
                 | AnalysisTool::Spectrum
+                | AnalysisTool::Hysteresis
                 | AnalysisTool::Pushover
                 | AnalysisTool::Harmonic
                 | AnalysisTool::SectionOptimize
@@ -776,6 +787,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         gen_lateral = true;
                     }
                 }
+
                 AnalysisTool::VehicleLibrary => {
                     if theme::footer_button(ui, tr("Add to vehicle library"), true, true) {
                         add_vehicle = true;
@@ -1245,6 +1257,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         tr("Include isolation/damping devices as nonlinear links (F4)"),
                     );
                     theme::int_range_row(ui, lw, "Nonlinear TH sub-step depth", &mut s.th_substep_depth, 0..=10);
+                        theme::int_range_row(ui, lw, "Hysteresis record cap (points, 0 = off)", &mut s.th_history_max_points, 0..=200_000);
                     if s.control == 2 {
                         ui.label(theme::small(tr(
                             "Arc-length takes the set number of increments of ds in the displacement norm; the final displacement may differ from the target.",
@@ -1672,6 +1685,120 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                     }
                 }
+                AnalysisTool::Hysteresis => {
+                    ui.label(theme::small(tr(
+                        "Force-deformation loops recorded during the last nonlinear time-history run: hinges (theta-M), isolation/damping devices (d-F, viscous force captured at commit) and fibre member-end sections (kappa-M, trapezoidal loop-work energy, partial). Run (background) re-runs the nonlinear time history with the Time History settings. Recording cap and stride are in the Nonlinear settings / result warnings.",
+                    )));
+                    // Record cap editable here too (same settings).
+                    theme::int_range_row(
+                        ui,
+                        lw,
+                        "Hysteresis record cap (points, 0 = off)",
+                        &mut d.nl.th_history_max_points,
+                        0..=200_000,
+                    );
+                    match &output {
+                        Some(AnalysisRoundOutput::NonlinearTimeHistory { output: out, .. })
+                            if !out.hysteresis.is_empty() =>
+                        {
+                            if d.hysteresis_idx >= out.hysteresis.len() {
+                                d.hysteresis_idx = 0;
+                            }
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(tr("Loop"));
+                                egui::ComboBox::from_id_salt("hysteresis_loop")
+                                    .selected_text(out.hysteresis[d.hysteresis_idx].label.clone())
+                                    .width(320.0)
+                                    .show_ui(ui, |ui| {
+                                        for (i, e) in out.hysteresis.iter().enumerate() {
+                                            ui.selectable_value(
+                                                &mut d.hysteresis_idx,
+                                                i,
+                                                e.label.clone(),
+                                            );
+                                        }
+                                    });
+                                ui.checkbox(&mut d.hysteresis_energy, tr("Dissipated energy curve"));
+                            });
+                            let e = &out.hysteresis[d.hysteresis_idx];
+                            if let Some(series) = out.series(e) {
+                                // Display decimation: stride to <= 4000
+                                // segments, endpoints kept.
+                                let stride = series.points.len().div_ceil(4000).max(1);
+                                let mut loop_pts: Vec<[f64; 2]> = series
+                                    .points
+                                    .iter()
+                                    .step_by(stride)
+                                    .map(|p| [p[0] * e.deform_scale, p[1] * e.force_scale])
+                                    .collect();
+                                if let Some(last) = series.points.last() {
+                                    let lp = [last[0] * e.deform_scale, last[1] * e.force_scale];
+                                    if loop_pts.last() != Some(&lp) {
+                                        loop_pts.push(lp);
+                                    }
+                                }
+                                let backbone: Vec<[f64; 2]> = series
+                                    .backbone
+                                    .iter()
+                                    .map(|p| [p[0] * e.deform_scale, p[1] * e.force_scale])
+                                    .collect();
+                                plot(
+                                    ui,
+                                    &loop_pts,
+                                    if backbone.len() >= 2 {
+                                        Some(&backbone)
+                                    } else {
+                                        None
+                                    },
+                                    None,
+                                    &format!("{} ({})", tr("Deformation"), e.deform_unit),
+                                    &format!("{} ({})", tr("Force"), e.force_unit),
+                                );
+                                ui.label(theme::small(trf!(
+                                    "{} stored point(s), record stride {}, peak |deformation| = {:.4e} {}, peak |force| = {:.4e} {}, dissipated = {:.1} J{}",
+                                    "已存 {} 点，记录步距 {}，峰值 |变形| = {:.4e} {}，峰值 |力| = {:.4e} {}，耗能 = {:.1} J{}",
+                                    series.points.len(),
+                                    out.result.history_stride,
+                                    series.peak_deform() * e.deform_scale,
+                                    e.deform_unit,
+                                    series.peak_force() * e.force_scale,
+                                    e.force_unit,
+                                    series.dissipated(),
+                                    if backbone.len() >= 2 {
+                                        tr(" (second curve: backbone)")
+                                    } else {
+                                        ""
+                                    }
+                                )));
+                                if d.hysteresis_energy {
+                                    let dt = if out.result.times.len() >= 2 {
+                                        out.result.times[1] - out.result.times[0]
+                                    } else {
+                                        0.0
+                                    };
+                                    let energy: Vec<[f64; 2]> = series
+                                        .points
+                                        .iter()
+                                        .enumerate()
+                                        .step_by(stride)
+                                        .map(|(i, p)| {
+                                            [i as f64 * out.result.history_stride.max(1) as f64 * dt, p[2]]
+                                        })
+                                        .collect();
+                                    plot(ui, &energy, None, None, "t (s)", "E (J)");
+                                }
+                            }
+                            for w in &out.warnings {
+                                ui.colored_label(ui.visuals().warn_fg_color, w);
+                            }
+                        }
+                        _ => {
+                            ui.label(theme::small(tr(
+                                "No recorded hysteresis yet — Run (background) the nonlinear time history first (hinges / devices / fibre from the Nonlinear settings; record cap above 0).",
+                            )));
+                        }
+                    }
+                }
                 AnalysisTool::VehicleLibrary => {
                     ui.label(theme::small(tr(
                         "Axle-train and lane-load presets from secondary sources (partial). Truck + lane act together in the codes; here they are separate vehicles — combine cases by superposition. Values stay editable in the Vehicles dialog after insertion.",
@@ -1689,6 +1816,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 d.tool,
                 AnalysisTool::TimeHistory
                     | AnalysisTool::Spectrum
+                    | AnalysisTool::Hysteresis
                     | AnalysisTool::Pushover
                     | AnalysisTool::Harmonic
                     | AnalysisTool::Nonlinear
@@ -1807,7 +1935,16 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }
     }
     if export_csv {
-        let text = if d.tool == AnalysisTool::Spectrum {
+        let text = if d.tool == AnalysisTool::Hysteresis {
+            match &app.analysis_round.output {
+                Some((_, AnalysisRoundOutput::NonlinearTimeHistory { output, .. }))
+                    if !output.hysteresis.is_empty() =>
+                {
+                    Some(hysteresis_csv(output))
+                }
+                _ => None,
+            }
+        } else if d.tool == AnalysisTool::Spectrum {
             app.analysis_round
                 .spectrum_cache
                 .as_ref()
@@ -1877,9 +2014,12 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             }
         }
     }
+    if run && d.tool == AnalysisTool::Hysteresis {
+        d.data.th.method = 2;
+    }
     if run && apply_settings(app, &d) {
         let request = match d.tool {
-            AnalysisTool::TimeHistory | AnalysisTool::Spectrum => {
+            AnalysisTool::TimeHistory | AnalysisTool::Spectrum | AnalysisTool::Hysteresis => {
                 if d.data.th.source == GroundSource::File {
                     match std::fs::read_to_string(&d.data.th.record_path) {
                         Ok(text) => match parse_record(&text, d.data.th.dt) {
@@ -1976,6 +2116,53 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                     output: Box::new(out),
                 },
             ));
+        }
+        return;
+    }
+    if scenario == "pp2b_hyst" {
+        // PP2b screenshot: nonlinear demo, pre-run nonlinear TH,
+        // open the hysteresis viewer on the first loop.
+        app.load_preset(crate::model::PresetModel::NonlinearDemo);
+        app.open_analysis_tool(AnalysisTool::Hysteresis);
+        app.analysis_round.pin_right = true;
+        if let Some(model) = app.project.model.clone() {
+            let mut m = model;
+            if let Some(d) = app.analysis_round.draft.as_mut() {
+                d.data.th.method = 2;
+                d.data.th.duration = 6.0;
+                d.data.th.pga = 9.0;
+                d.nl.my_knm = 2.0;
+                d.nl.hysteresis.model = 2;
+                d.nl.theta_y = 0.0005;
+                let data = d.data.clone();
+                let nl = d.nl.clone();
+                let _ = m.edit_loads(|l| {
+                    l.analysis_round = data;
+                    l.nonlinear = nl;
+                });
+            }
+            if let Ok(out) = viewport_poc::analysis_round::run_time_history(&m, None) {
+                // Screenshot: show the loop with the largest
+                // dissipated energy (most representative).
+                if let viewport_poc::analysis_round::AnalysisRoundOutput::NonlinearTimeHistory {
+                    output,
+                    ..
+                } = &out
+                    && let Some(d) = app.analysis_round.draft.as_mut()
+                {
+                    d.hysteresis_idx = output
+                        .hysteresis
+                        .iter()
+                        .enumerate()
+                        .max_by(|(_, a), (_, b)| {
+                            let da = output.series(a).map_or(0.0, |s| s.dissipated());
+                            let db = output.series(b).map_or(0.0, |s| s.dissipated());
+                            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                        .map_or(0, |(i, _)| i);
+                }
+                app.analysis_round.output = Some((m.revision(), out));
+            }
         }
         return;
     }

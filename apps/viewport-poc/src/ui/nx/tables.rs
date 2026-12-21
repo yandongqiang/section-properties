@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::results_export::Delimiter;
 use viewport_poc::table_view::{
-    ExportScope, FilterMode, TablePrefs, apply_view_with_raw, column_is_numeric, distinct_values,
-    export_text,
+    CondOp, CondRule, ExportScope, FilterMode, GroupBy, TablePrefs, apply_view_with_raw,
+    column_is_numeric, distinct_values, export_text, group_stats,
 };
 
 use super::super::actions::{DialogOutcome, pick_io_file};
@@ -47,6 +47,10 @@ pub struct TableUi {
     pub selected: BTreeMap<String, BTreeSet<usize>>,
     pub filter_open: bool,
     pub columns_open: bool,
+    pub group_open: bool,
+    pub cond_open: bool,
+    /// Aggregate column of the group-statistics panel.
+    pub group_col: Option<usize>,
     pub export: Option<ExportDraft>,
     /// Demo screenshots pin the dialogs to the right edge.
     pub pin_right: bool,
@@ -131,6 +135,8 @@ pub fn toolbar(
     raw_available: bool,
     prefs: &mut TablePrefs,
     view: &[usize],
+    keys: &[Vec<String>],
+    raw: Option<&[Vec<Option<f64>>]>,
 ) {
     let active = prefs.active_filters();
     let selected = app.table_ui.selected_rows(kind);
@@ -155,6 +161,22 @@ pub fn toolbar(
         }
         if ui.button(tr("Columns…")).clicked() {
             app.table_ui.columns_open = true;
+        }
+        let group_label = if prefs.group_by.is_some() {
+            tr("Group… (on)").to_string()
+        } else {
+            tr("Group…").to_string()
+        };
+        if ui.button(group_label).clicked() {
+            app.table_ui.group_open = true;
+        }
+        let cond_label = if prefs.cond_rules.is_empty() {
+            tr("Format…").to_string()
+        } else {
+            trf!("Format… ({})", "格式…（{}）", prefs.cond_rules.len())
+        };
+        if ui.button(cond_label).clicked() {
+            app.table_ui.cond_open = true;
         }
         if ui.button(tr("Export…")).clicked() {
             let ext = "csv";
@@ -224,6 +246,282 @@ pub fn toolbar(
     }
     if app.table_ui.export.is_some() {
         export_dialog(app, ui.ctx(), kind, header, rows, prefs, view);
+    }
+    if app.table_ui.group_open {
+        group_dialog(app, ui.ctx(), header, prefs);
+    }
+    if app.table_ui.cond_open {
+        cond_dialog(app, ui.ctx(), header, prefs);
+    }
+    if prefs.group_by.is_some() {
+        group_panel(app, ui, header, rows, view, keys, raw, prefs);
+    }
+}
+
+/// PP2b group-statistics panel: count + sum/mean/min/max of one
+/// chosen numeric column per group.
+#[allow(clippy::too_many_arguments)]
+fn group_panel(
+    app: &mut ViewportApp,
+    ui: &mut egui::Ui,
+    header: &[String],
+    rows: &[Vec<String>],
+    view: &[usize],
+    keys: &[Vec<String>],
+    raw: Option<&[Vec<Option<f64>>]>,
+    prefs: &TablePrefs,
+) {
+    let groups = group_stats(rows, view, keys, raw, prefs);
+    let mut numeric_cols: Vec<usize> = Vec::new();
+    for g in &groups {
+        for (c, _) in &g.numeric {
+            if !numeric_cols.contains(c) {
+                numeric_cols.push(*c);
+            }
+        }
+    }
+    numeric_cols.sort_unstable();
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(tr("Group statistics"));
+        ui.label(tr("Aggregate column"));
+        let current = app
+            .table_ui
+            .group_col
+            .filter(|c| numeric_cols.contains(c))
+            .or_else(|| numeric_cols.first().copied());
+        egui::ComboBox::from_id_salt("nx_group_col")
+            .selected_text(
+                current
+                    .and_then(|c| header.get(c))
+                    .map(|h| trs(h.as_str()))
+                    .unwrap_or_default(),
+            )
+            .width(180.0)
+            .show_ui(ui, |ui| {
+                for &c in &numeric_cols {
+                    if ui
+                        .selectable_label(current == Some(c), trs(header[c].as_str()))
+                        .clicked()
+                    {
+                        app.table_ui.group_col = Some(c);
+                    }
+                }
+            });
+        ui.label(
+            theme::small(tr(
+                "A row in several structure groups counts in each group, so counts may sum above the row count. Values are the displayed (rounded) numbers unless raw values are on (partial).",
+            ))
+            .color(ui.visuals().weak_text_color()),
+        );
+    });
+    let Some(col) = app
+        .table_ui
+        .group_col
+        .filter(|c| numeric_cols.contains(c))
+        .or_else(|| numeric_cols.first().copied())
+    else {
+        ui.label(theme::small(tr("(no numeric column to aggregate)")));
+        return;
+    };
+    egui::ScrollArea::vertical()
+        .id_salt("nx_group_stats")
+        .max_height(160.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            egui::Grid::new("nx_group_stats_grid")
+                .num_columns(6)
+                .spacing([12.0, 2.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for h in [
+                        tr("Group"),
+                        tr("Count"),
+                        tr("Sum"),
+                        tr("Mean"),
+                        tr("Min"),
+                        tr("Max"),
+                    ] {
+                        ui.label(theme::small(h));
+                    }
+                    ui.end_row();
+                    for g in &groups {
+                        ui.label(trs(g.key.as_str()));
+                        ui.label(theme::mono(g.count.to_string()));
+                        match g.numeric.iter().find(|(c, _)| *c == col) {
+                            Some((_, st)) => {
+                                for v in [st.sum, st.mean, st.min, st.max] {
+                                    ui.label(theme::mono(format!("{v:.4e}")));
+                                }
+                            }
+                            None => {
+                                for _ in 0..4 {
+                                    ui.label(theme::mono("-"));
+                                }
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
+/// PP2b grouping key editor.
+fn group_dialog(
+    app: &mut ViewportApp,
+    ctx: &egui::Context,
+    header: &[String],
+    prefs: &mut TablePrefs,
+) {
+    let mut open = true;
+    window(app, ctx, tr("Table Grouping"), "nx_table_group")
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
+            ui.label(theme::small(tr(
+                "Group the filtered rows by an existing column, or by model metadata resolved from the first-column entity id (section / storey / structure group; unassigned rows fall into (none)). Saved with the project, per table.",
+            )));
+            let mut mode = match &prefs.group_by {
+                None => 0,
+                Some(g) if g.column.is_some() => 1,
+                Some(_) => 2,
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.radio_value(&mut mode, 0, tr("Off"));
+                ui.radio_value(&mut mode, 1, tr("By column"));
+                ui.radio_value(&mut mode, 2, tr("By metadata"));
+            });
+            match mode {
+                0 => prefs.group_by = None,
+                1 => {
+                    let mut col = prefs
+                        .group_by
+                        .as_ref()
+                        .and_then(|g| g.column)
+                        .unwrap_or(0)
+                        .min(header.len().saturating_sub(1));
+                    egui::ComboBox::from_id_salt("nx_group_by_col")
+                        .selected_text(header.get(col).map(|h| trs(h.as_str())).unwrap_or_default())
+                        .width(220.0)
+                        .show_ui(ui, |ui| {
+                            for (c, h) in header.iter().enumerate() {
+                                ui.selectable_value(&mut col, c, trs(h.as_str()));
+                            }
+                        });
+                    prefs.group_by = Some(GroupBy {
+                        column: Some(col),
+                        meta: String::new(),
+                    });
+                }
+                _ => {
+                    let mut meta = prefs
+                        .group_by
+                        .as_ref()
+                        .map(|g| g.meta.clone())
+                        .filter(|m| !m.is_empty())
+                        .unwrap_or_else(|| "section".to_string());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.radio_value(&mut meta, "section".to_string(), tr("Section"));
+                        ui.radio_value(&mut meta, "storey".to_string(), tr("Storey"));
+                        ui.radio_value(&mut meta, "group".to_string(), tr("Structure group"));
+                    });
+                    prefs.group_by = Some(GroupBy { column: None, meta });
+                }
+            }
+            if ui.button(tr("Close")).clicked() {
+                app.table_ui.group_open = false;
+            }
+        });
+    if !open {
+        app.table_ui.group_open = false;
+    }
+}
+
+/// PP2b conditional-formatting rule editor.
+fn cond_dialog(
+    app: &mut ViewportApp,
+    ctx: &egui::Context,
+    header: &[String],
+    prefs: &mut TablePrefs,
+) {
+    let mut open = true;
+    window(app, ctx, tr("Conditional Formatting"), "nx_table_cond")
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
+            ui.label(theme::small(tr(
+                "Rules colour cell text (first match wins); NG cells are always red and cannot be overridden. Thresholds are in displayed units. Saved with the project, per table. Cell background is not supported yet (partial).",
+            )));
+            let mut remove: Option<usize> = None;
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for (i, rule) in prefs.cond_rules.iter_mut().enumerate() {
+                        ui.horizontal_wrapped(|ui| {
+                            egui::ComboBox::from_id_salt(("nx_cond_col", i))
+                                .selected_text(
+                                    header
+                                        .get(rule.column)
+                                        .map(|h| trs(h.as_str()))
+                                        .unwrap_or_default(),
+                                )
+                                .width(170.0)
+                                .show_ui(ui, |ui| {
+                                    for (c, h) in header.iter().enumerate() {
+                                        ui.selectable_value(&mut rule.column, c, trs(h.as_str()));
+                                    }
+                                });
+                            egui::ComboBox::from_id_salt(("nx_cond_op", i))
+                                .selected_text(trs(rule.op.label()))
+                                .width(90.0)
+                                .show_ui(ui, |ui| {
+                                    for op in CondOp::ALL {
+                                        ui.selectable_value(&mut rule.op, op, trs(op.label()));
+                                    }
+                                });
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rule.threshold)
+                                    .desired_width(90.0)
+                                    .hint_text(tr("threshold")),
+                            );
+                            egui::ComboBox::from_id_salt(("nx_cond_style", i))
+                                .selected_text(trs(
+                                    ["Red", "Amber", "Green", "Blue"][rule.style.min(3) as usize],
+                                ))
+                                .width(90.0)
+                                .show_ui(ui, |ui| {
+                                    for (v, name) in ["Red", "Amber", "Green", "Blue"].iter().enumerate() {
+                                        ui.selectable_value(&mut rule.style, v as u8, trs(name));
+                                    }
+                                });
+                            if ui.small_button(tr("Delete")).clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    }
+                });
+            if let Some(i) = remove {
+                prefs.cond_rules.remove(i);
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr("Add rule")).clicked() {
+                    prefs.cond_rules.push(CondRule {
+                        column: 0,
+                        op: CondOp::Gt,
+                        threshold: String::new(),
+                        style: 0,
+                    });
+                }
+                if !prefs.cond_rules.is_empty() && ui.button(tr("Clear rules")).clicked() {
+                    prefs.cond_rules.clear();
+                }
+                if ui.button(tr("Close")).clicked() {
+                    app.table_ui.cond_open = false;
+                }
+            });
+        });
+    if !open {
+        app.table_ui.cond_open = false;
     }
 }
 
@@ -712,6 +1010,32 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
         TableKind::Element.key().to_string(),
         [0usize, 1, 2].into_iter().collect(),
     );
+    if scenario == "pp2b_group" || scenario == "pp2b_cond" {
+        // PP2b screenshot: group Element table by metadata section
+        // (demo members have no section -> (none) bucket) plus a
+        // length rule; open the matching dialog.
+        let mut prefs = app.snapview.named.table_prefs(TableKind::Element.key());
+        prefs.group_by = Some(GroupBy {
+            column: Some(1),
+            meta: String::new(),
+        });
+        prefs.cond_rules = vec![CondRule {
+            column: 4,
+            op: CondOp::Gt,
+            threshold: "3.1".into(),
+            style: 0,
+        }];
+        app.snapview
+            .named
+            .set_table_prefs(TableKind::Element.key(), prefs);
+        app.table_ui.group_col = Some(4);
+        if scenario == "pp2b_group" {
+            app.table_ui.group_open = true;
+        } else {
+            app.table_ui.cond_open = true;
+        }
+        return;
+    }
     match scenario.as_str() {
         "filter" => app.table_ui.filter_open = true,
         "columns" => app.table_ui.columns_open = true,

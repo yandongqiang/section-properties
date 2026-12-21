@@ -281,6 +281,24 @@ impl HingeBackbone {
     }
 }
 
+impl HingeBackbone {
+    /// Backbone polyline `(deformation, force)` for hysteresis plots
+    /// (PP2b): residual plateau ends, ultimate, yield, origin.
+    pub fn polyline(&self) -> Vec<[f64; 2]> {
+        let (ty, tu, tr) = (self.theta_y, self.theta_u, self.theta_r());
+        let (my, mu, mr) = (self.my, self.mu, self.residual_ratio * self.mu);
+        vec![
+            [-tr, -mr],
+            [-tu, -mu],
+            [-ty, -my],
+            [0.0, 0.0],
+            [ty, my],
+            [tu, mu],
+            [tr, mr],
+        ]
+    }
+}
+
 /// A hinge assigned to one member end / bending axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HingeAssignment {
@@ -502,7 +520,7 @@ impl DeviceLink {
     /// Equivalent hinge backbone (force/displacement) for the
     /// bilinear law: yield force `Qd*k1/(k1-k2)` at `qd/(k1-k2)`,
     /// hardening slope exactly `k2`.
-    fn backbone(&self) -> HingeBackbone {
+    pub fn backbone(&self) -> HingeBackbone {
         if self.k1 > self.k2 && self.qd > 0.0 {
             let my = self.qd * self.k1 / (self.k1 - self.k2);
             let ty = my / self.k1;
@@ -2456,6 +2474,12 @@ pub struct NonlinearThOptions {
     pub initial_disp: Vec<f64>,
     /// Initial velocity (full vector; empty = zero).
     pub initial_vel: Vec<f64>,
+    /// PP2b hysteresis recording cap: at most this many sample
+    /// points are stored per hinge / device / fibre series
+    /// (equal-stride sampling past the cap; peak / dissipated
+    /// totals still accumulate at full resolution).  `0` disables
+    /// recording.  Default 10 000.
+    pub max_history_points: usize,
 }
 
 impl Default for NonlinearThOptions {
@@ -2470,7 +2494,35 @@ impl Default for NonlinearThOptions {
             max_substep_depth: 5,
             initial_disp: Vec::new(),
             initial_vel: Vec::new(),
+            max_history_points: 10_000,
         }
+    }
+}
+
+/// One recorded hysteresis series (PP2b): `[deformation, force,
+/// cumulative dissipated energy]` per stored sample, plus the
+/// backbone polyline for overlay (empty for fibre / viscous).
+/// Units follow the entity: hinge rad / N·m, device m / N,
+/// fibre curvature 1/m / N·m; energy in J (fibre: trapezoidal
+/// loop-work approximation, partial).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HysteresisSeries {
+    pub points: Vec<[f64; 3]>,
+    pub backbone: Vec<[f64; 2]>,
+}
+
+impl HysteresisSeries {
+    /// Peak |deformation| over the stored points.
+    pub fn peak_deform(&self) -> f64 {
+        self.points.iter().map(|p| p[0].abs()).fold(0.0, f64::max)
+    }
+    /// Peak |force| over the stored points.
+    pub fn peak_force(&self) -> f64 {
+        self.points.iter().map(|p| p[1].abs()).fold(0.0, f64::max)
+    }
+    /// Final cumulative dissipated energy (J).
+    pub fn dissipated(&self) -> f64 {
+        self.points.last().map_or(0.0, |p| p[2])
     }
 }
 
@@ -2491,6 +2543,24 @@ pub struct NonlinearThResult {
     pub peak_time: f64,
     pub hinge_status: Vec<HingeStatus>,
     pub device_status: Vec<DeviceStatus>,
+    /// Per-fibre-element final status (PP2b; aligned with
+    /// [`NonlinearOptions::fibres`]).
+    pub fibre_status: Vec<FibreStatus>,
+    /// Recorded hinge hysteresis (PP2b), aligned with
+    /// [`NonlinearOptions::hinges`]; empty when recording is off.
+    pub hinge_history: Vec<HysteresisSeries>,
+    /// Recorded device hysteresis (PP2b), aligned with
+    /// [`NonlinearOptions::devices`].  Viscous force is captured
+    /// at commit (before the rate is cleared), so the loop is the
+    /// true damper force, not zero.
+    pub device_history: Vec<HysteresisSeries>,
+    /// Recorded fibre moment–curvature at the member-end
+    /// (first sub-element, first Gauss–Lobatto) integration point
+    /// (PP2b), `[My-ky, Mz-kz]` per fibre assignment.
+    pub fibre_history: Vec<[HysteresisSeries; 2]>,
+    /// Sample stride used for hysteresis recording (1 = every
+    /// sample; > 1 when the cap forced equal-stride sampling).
+    pub history_stride: usize,
     /// Total dissipated energy (hinges + devices, J).
     pub dissipated_total: f64,
     pub iterations_total: usize,
@@ -2501,6 +2571,57 @@ pub struct NonlinearThResult {
     pub failed: bool,
     pub warnings: Vec<String>,
     pub final_state: NonlinearState,
+}
+
+/// PP2b: append one hysteresis sample per hinge / device / fibre
+/// at a converged displacement.  Device force comes from
+/// `prev_force` (captured inside `commit`, while the viscous rate
+/// was still set); hinge moment is re-evaluated at the committed
+/// state; fibre uses the member-end integration point and a
+/// trapezoidal loop-work accumulation (partial).
+fn capture_history(
+    solver: &Solver,
+    u: &[f64],
+    result: &mut NonlinearThResult,
+    fibre_prev: &mut Vec<[[f64; 3]; 2]>,
+) {
+    for (series, ev) in result.hinge_history.iter_mut().zip(solver.hinge_eval(u)) {
+        series
+            .points
+            .push([ev.theta, ev.moment, ev.state.dissipated]);
+    }
+    for (series, d) in result.device_history.iter_mut().zip(&solver.devices) {
+        series.points.push([
+            d.prev_deform,
+            d.prev_force,
+            d.state.dissipated + d.viscous_dissipated,
+        ]);
+    }
+    if !result.fibre_history.is_empty() {
+        for ((series, ev), prev) in result
+            .fibre_history
+            .iter_mut()
+            .zip(solver.fibre_eval(u))
+            .zip(fibre_prev.iter_mut())
+        {
+            let Some(sub) = ev.subs.first() else { continue };
+            let (Some(deform), Some(force)) =
+                (sub.section_deforms.first(), sub.section_forces.first())
+            else {
+                continue;
+            };
+            for axis in 0..2 {
+                let (kappa, moment) = (deform[axis + 1], force[axis + 1]);
+                let work = 0.5 * (prev[axis][1] + moment) * (kappa - prev[axis][0]);
+                if work > 0.0 {
+                    prev[axis][2] += work;
+                }
+                prev[axis][0] = kappa;
+                prev[axis][1] = moment;
+                series[axis].points.push([kappa, moment, prev[axis][2]]);
+            }
+        }
+    }
 }
 
 /// Nonlinear direct-integration time history: hinges with hysteresis,
@@ -2755,10 +2876,56 @@ pub fn nonlinear_time_history(
         }
         out
     };
+    let history_stride = if opts.max_history_points == 0 {
+        0
+    } else {
+        series.len().div_ceil(opts.max_history_points).max(1)
+    };
+    if history_stride > 1 {
+        warnings.push(format!(
+            "hysteresis recording: {} samples exceed the {}-point cap, stored every {}-th sample (peak/dissipated totals stay full-resolution, partial)",
+            series.len(),
+            opts.max_history_points,
+            history_stride
+        ));
+    }
     let mut result = NonlinearThResult {
         warnings,
+        history_stride,
+        hinge_history: if history_stride > 0 {
+            solver
+                .hinges
+                .iter()
+                .map(|h| HysteresisSeries {
+                    points: Vec::new(),
+                    backbone: h.assignment.backbone.polyline(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+        device_history: if history_stride > 0 {
+            solver
+                .devices
+                .iter()
+                .map(|_| HysteresisSeries::default())
+                .collect()
+        } else {
+            Vec::new()
+        },
+        fibre_history: if history_stride > 0 {
+            solver
+                .fibres
+                .iter()
+                .map(|_| [HysteresisSeries::default(), HysteresisSeries::default()])
+                .collect()
+        } else {
+            Vec::new()
+        },
         ..Default::default()
     };
+    let mut fibre_prev: Vec<[[f64; 3]; 2]> = vec![[[0.0; 3]; 2]; solver.fibres.len()];
+    let mut last_history_step: Option<usize> = None;
     let record = |result: &mut NonlinearThResult,
                   t: f64,
                   u: &[f64],
@@ -2796,6 +2963,10 @@ pub fn nonlinear_time_history(
         &ground0,
         exc.ground_vector(series[0]),
     );
+    if history_stride > 0 {
+        capture_history(&solver, &u, &mut result, &mut fibre_prev);
+        last_history_step = Some(0);
+    }
 
     // One Newmark step; returns false on Newton failure (state of
     // solver history is only committed on success by the caller
@@ -2962,6 +3133,53 @@ pub fn nonlinear_time_history(
             &ground,
             exc.ground_vector(series[step]),
         );
+        if history_stride > 0 && step % history_stride == 0 {
+            capture_history(&solver, &u, &mut result, &mut fibre_prev);
+            last_history_step = Some(step);
+        }
+    }
+    // Always keep the final converged sample in the loops.
+    if history_stride > 0
+        && last_history_step != Some(result.times.len().saturating_sub(1))
+        && !result.times.is_empty()
+    {
+        capture_history(&solver, &u, &mut result, &mut fibre_prev);
+    }
+    // Hinge backbone overlay, clipped to the observed range so a
+    // small elastic loop is not flattened by the full backbone.
+    for (series, h) in result.hinge_history.iter_mut().zip(&solver.hinges) {
+        let bb = &h.assignment.backbone;
+        let dmax = if series.peak_deform() > 0.0 {
+            series.peak_deform() * 1.5
+        } else {
+            bb.theta_y
+        };
+        let mut xs = vec![
+            -dmax,
+            -bb.theta_u,
+            -bb.theta_y,
+            0.0,
+            bb.theta_y,
+            bb.theta_u,
+            dmax,
+        ];
+        xs.retain(|x| x.abs() <= dmax);
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        xs.dedup();
+        series.backbone = xs.iter().map(|&x| [x, bb.moment_tangent(x).0]).collect();
+    }
+    // Device backbone overlay, clipped to the observed range
+    // (the equivalent backbone's plateau sits at ty + 100 m).
+    for (series, d) in result.device_history.iter_mut().zip(&solver.devices) {
+        if d.link.kind == DeviceKind::Bilinear {
+            let bb = d.link.backbone();
+            let dmax = series.peak_deform().max(bb.theta_y);
+            let mut xs = vec![-dmax, -bb.theta_y, 0.0, bb.theta_y, dmax];
+            xs.retain(|x| x.abs() <= dmax);
+            xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            xs.dedup();
+            series.backbone = xs.iter().map(|&x| [x, bb.moment_tangent(x).0]).collect();
+        }
     }
     result.iterations_total = iterations;
     result.hinge_status = solver
@@ -2992,6 +3210,37 @@ pub fn nonlinear_time_history(
             peak_deform: d.peak_deform.max(ev.deform.abs()),
             peak_force: d.peak_force.max(ev.force.abs()),
             dissipated: d.state.dissipated + d.viscous_dissipated,
+        })
+        .collect();
+    result.fibre_status = solver
+        .fibre_eval(&u)
+        .iter()
+        .zip(&solver.fibres)
+        .map(|(ev, f)| {
+            let mut status = FibreStatus {
+                member: f.assignment.member,
+                ..Default::default()
+            };
+            for (sub, sev) in f.subs.iter().zip(&ev.subs) {
+                for (ip, deform) in sev.section_deforms.iter().enumerate() {
+                    let curv = deform[1].abs().max(deform[2].abs());
+                    if curv >= status.max_curvature {
+                        status.max_curvature = curv;
+                        status.axial = sev.section_forces[ip][0];
+                    }
+                    status.max_moment = status
+                        .max_moment
+                        .max(sev.section_forces[ip][1].abs())
+                        .max(sev.section_forces[ip][2].abs());
+                    for (fi, fibre) in f.assignment.section.fibres.iter().enumerate() {
+                        status.total_fibres += 1;
+                        if sub.states[ip][fi].yielded(&fibre.material) {
+                            status.yielded_fibres += 1;
+                        }
+                    }
+                }
+            }
+            status
         })
         .collect();
     result.dissipated_total = result
@@ -3925,5 +4174,191 @@ mod tests {
         assert!(!r.failed, "warnings {:?}", r.warnings);
         assert!(r.peak_disp > 0.0 && r.peak_disp.is_finite());
         assert!(r.disp.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn pp2b_history_recording_cap_and_loops() {
+        // Bilinear device + viscous damper + hinge + fibre cannot
+        // share one member (hinge/fibre exclusive), so run two
+        // models: (a) hinge + bilinear + viscous devices,
+        // (b) fibre.  Cap 50 points over 1000 samples -> stride 20.
+        let model = cantilever();
+        let mass = th_mass(5000.0);
+        let initial = vec![0.0; model.n_dof()];
+        let exc = super::super::ThExcitation::Ground {
+            dir: [0.0, 0.0, 1.0],
+            accel: (0..1000)
+                .map(|i| 15.0 * (2.0 * std::f64::consts::PI * 1.2 * i as f64 * 0.002).sin())
+                .collect(),
+        };
+        let bb = HingeBackbone::new(2.0e4, 2.2e4, 0.002, 0.02);
+        let nl_opts = NonlinearOptions {
+            hinges: vec![HingeAssignment {
+                member: 0,
+                end: 0,
+                axis: 2,
+                backbone: bb,
+            }],
+            devices: vec![DeviceLink {
+                node_i: 0,
+                node_j: 1,
+                direction: [0.0, 0.0, 1.0],
+                kind: DeviceKind::Bilinear,
+                k1: 11.0e6,
+                k2: 1.0e6,
+                qd: 100.0e3,
+                dy: 0.01,
+                ..Default::default()
+            }],
+            hysteresis: super::super::fibre::HysteresisParams {
+                model: super::super::fibre::HysteresisModel::Clough,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let r = nonlinear_time_history(
+            &model,
+            &mass,
+            &exc,
+            &nl_opts,
+            &NonlinearThOptions {
+                dt: 0.002,
+                initial_disp: initial.clone(),
+                max_history_points: 50,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!r.failed, "warnings {:?}", r.warnings);
+        assert_eq!(r.history_stride, 20);
+        // 0,20,...,980 plus the final sample 999.
+        assert_eq!(r.hinge_history[0].points.len(), 51);
+        assert_eq!(r.device_history.len(), 1);
+        assert_eq!(r.device_history[0].points.len(), 51);
+        // Backbone overlay present and clipped for the device.
+        assert!(r.hinge_history[0].backbone.len() >= 3);
+        assert!(!r.device_history[0].backbone.is_empty());
+        assert!(
+            r.device_history[0]
+                .backbone
+                .iter()
+                .all(|p| p[0].abs() <= r.device_history[0].peak_deform().max(0.01) + 1e-12)
+        );
+        // Viscous force captured at commit: not all zero (the
+        // record-time rate is cleared, so this is the PP2b trap).
+        let mut initial_v = vec![0.0; model.n_dof()];
+        initial_v[8] = 0.05;
+        let rv = nonlinear_time_history(
+            &model,
+            &mass,
+            &super::super::ThExcitation::Ground {
+                dir: [0.0, 0.0, 1.0],
+                accel: vec![0.0; 1000],
+            },
+            &NonlinearOptions {
+                devices: vec![DeviceLink {
+                    node_i: 0,
+                    node_j: 1,
+                    direction: [0.0, 0.0, 1.0],
+                    kind: DeviceKind::Viscous,
+                    c_damp: 200.0e3,
+                    alpha_exp: 0.5,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            &NonlinearThOptions {
+                dt: 0.002,
+                initial_disp: initial_v,
+                max_history_points: 50,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!rv.failed, "warnings {:?}", rv.warnings);
+        assert!(
+            rv.device_history[0].backbone.is_empty(),
+            "viscous: no backbone"
+        );
+        assert!(
+            rv.device_history[0].peak_force() > 1000.0,
+            "viscous peak force {}",
+            rv.device_history[0].peak_force()
+        );
+        // Dissipated energy is monotone and matches the totals
+        // (full-resolution accumulation, sampled series end point).
+        for series in [
+            &r.hinge_history[0],
+            &r.device_history[0],
+            &rv.device_history[0],
+        ] {
+            assert!(series.points.windows(2).all(|w| w[1][2] >= w[0][2] - 1e-9));
+        }
+        assert!(
+            (r.device_history[0].dissipated() - r.device_status[0].dissipated).abs()
+                <= 1e-6 * r.device_status[0].dissipated.max(1.0)
+        );
+        eprintln!(
+            "hinge peak theta {} peak disp {} diss {}",
+            r.hinge_history[0].peak_deform(),
+            r.peak_disp,
+            r.dissipated_total
+        );
+        assert!(
+            r.hinge_history[0].peak_deform() > 0.5 * bb.theta_y,
+            "hinge loop recorded"
+        );
+        // Recording off: no series, stride 0, same totals.
+        let r0 = nonlinear_time_history(
+            &model,
+            &mass,
+            &exc,
+            &nl_opts,
+            &NonlinearThOptions {
+                dt: 0.002,
+                initial_disp: initial,
+                max_history_points: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(r0.history_stride, 0);
+        assert!(r0.hinge_history.is_empty() && r0.device_history.is_empty());
+        assert!((r0.dissipated_total - r.dissipated_total).abs() < 1e-6);
+
+        // Fibre M-kappa at the member-end IP, both axes + status.
+        let nl_fibre = NonlinearOptions {
+            fibres: vec![FibreAssignment {
+                member: 0,
+                section: steel_rect_fibre(),
+                ip_count: 5,
+                sub_elements: 4,
+            }],
+            ..Default::default()
+        };
+        let initial = vec![0.0; model.n_dof()];
+        let rf = nonlinear_time_history(
+            &model,
+            &th_mass(2000.0),
+            &exc,
+            &nl_fibre,
+            &NonlinearThOptions {
+                dt: 0.002,
+                initial_disp: initial,
+                max_history_points: 10_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!rf.failed, "warnings {:?}", rf.warnings);
+        assert_eq!(rf.history_stride, 1);
+        assert_eq!(rf.fibre_history.len(), 1);
+        assert_eq!(rf.fibre_history[0][1].points.len(), 1000);
+        assert!(
+            rf.fibre_history[0][1].peak_force() > 0.0,
+            "Mz-kz loop recorded"
+        );
+        assert_eq!(rf.fibre_status.len(), 1);
+        assert!(rf.fibre_status[0].total_fibres > 0);
     }
 }
