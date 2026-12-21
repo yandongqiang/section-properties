@@ -21,10 +21,12 @@
 //! [`DB_SHAPES`] lists the steel-shape tables per family with a
 //! [`DbQuality`] flag (see [`DbFamily::quality`]).
 //!
-//! User-facing validation messages are bilingual through `nx_i18n::trf!`.
+//! User-facing validation failures are [`CivilError`] keys + parameters;
+//! the application layer translates them (this crate is language-free).
 
 use serde::{Deserialize, Serialize};
 
+pub use super::CivilError;
 use crate::section_library::ParametricSection;
 use crate::section_library::primitive::{
     CircularHollowSection, CircularSection, RectangularSection,
@@ -33,7 +35,6 @@ use crate::section_library::steel::{
     AngleSection, ChannelSection, ISection, RectangularHollowSection, TeeSection,
 };
 use crate::{Point, Polygon, Section, SectionProperties, WarpingProperties};
-use nx_i18n::trf;
 
 // ── Section shapes ──────────────────────────────────────────────────────
 
@@ -808,12 +809,12 @@ impl PscParams {
         }
     }
 
-    fn validate(&self) -> Result<(), String> {
+    fn validate(&self) -> Result<(), CivilError> {
         let pos = |l: &str, v: f64| {
             if v.is_finite() && v > 0.0 {
                 Ok(())
             } else {
-                Err(trf!("{l} must be positive", "{l} 必须为正值"))
+                Err(CivilError::keyed("{} must be positive", vec![l.into()]))
             }
         };
         pos("H", self.h)?;
@@ -1086,23 +1087,23 @@ fn poly(pts: &[(f64, f64)]) -> Polygon {
     Polygon::new(pts.iter().map(|&(x, y)| Point::new(x, y)).collect())
 }
 
-fn require(cond: bool, msg: &str) -> Result<(), String> {
-    if cond { Ok(()) } else { Err(msg.to_string()) }
+fn require(cond: bool, msg: &str) -> Result<(), CivilError> {
+    if cond { Ok(()) } else { Err(msg.into()) }
 }
 
-fn positive(vals: &[(&str, f64)]) -> Result<(), String> {
+fn positive(vals: &[(&str, f64)]) -> Result<(), CivilError> {
     for (l, v) in vals {
         if !v.is_finite() || *v <= 0.0 {
-            return Err(trf!("{l} must be positive", "{l} 必须为正值"));
+            return Err(CivilError::keyed("{} must be positive", vec![(*l).into()]));
         }
     }
     Ok(())
 }
 
 /// Crate geometry of a DB shape.
-pub fn db_section(family: DbFamily, designation: &str) -> Result<Section, String> {
+pub fn db_section(family: DbFamily, designation: &str) -> Result<Section, CivilError> {
     let d = designation.trim();
-    let missing = || format!("'{d}' is not in the section database");
+    let missing = || CivilError::plain(format!("'{d}' is not in the section database"));
     Ok(match family {
         DbFamily::EnI | DbFamily::UkI | DbFamily::GbI | DbFamily::GbH => {
             ISection::from_designation(d).ok_or_else(missing)?.build()
@@ -1118,7 +1119,7 @@ pub fn db_section(family: DbFamily, designation: &str) -> Result<Section, String
 
 /// Crate geometry of a parametric user shape (validated first: the crate
 /// constructors panic on bad input).
-pub fn user_section(u: &UserShape) -> Result<Section, String> {
+pub fn user_section(u: &UserShape) -> Result<Section, CivilError> {
     Ok(match *u {
         UserShape::SolidRect { b, h } => {
             positive(&[("B", b), ("H", h)])?;
@@ -1175,7 +1176,7 @@ pub fn user_section(u: &UserShape) -> Result<Section, String> {
 }
 
 /// Crate geometry of a PSC section (top of deck at y = 0, axis x = 0).
-pub fn psc_section(p: &PscParams) -> Result<Section, String> {
+pub fn psc_section(p: &PscParams) -> Result<Section, CivilError> {
     p.validate()?;
     let (h, bt, bb) = (p.h, p.b_top / 2.0, p.b_bot / 2.0);
     match p.kind {
@@ -1254,7 +1255,7 @@ pub fn psc_section(p: &PscParams) -> Result<Section, String> {
 }
 
 /// Crate geometry of a non-tapered, non-value shape (`None` for Value).
-pub fn shape_section(shape: &SectionShape) -> Result<Option<Section>, String> {
+pub fn shape_section(shape: &SectionShape) -> Result<Option<Section>, CivilError> {
     Ok(match shape {
         SectionShape::Db {
             family,
@@ -1422,18 +1423,18 @@ fn j_estimate(shape: &SectionShape) -> Option<(f64, JMethod)> {
 // ── Computation ─────────────────────────────────────────────────────────
 
 /// Integrate a crate section (A, Iy, Iz, centroid, bounding box).
-fn integrate(section: &Section) -> Result<SectionValues, String> {
+fn integrate(section: &Section) -> Result<SectionValues, CivilError> {
     let area = section.area();
     if !area.is_finite() || area <= 0.0 {
-        return Err(trf!(
-            "section has non-positive area ({area:.3e} m²)",
-            "截面面积非正（{area:.3e} m²）"
+        return Err(CivilError::keyed(
+            "section has non-positive area ({} m²)",
+            vec![format!("{area:.3e}")],
         ));
     }
     let g = SectionProperties::from_section(section);
     let c = section
         .try_centroid()
-        .ok_or_else(|| "cannot locate the centroid".to_string())?;
+        .ok_or_else(|| CivilError::plain("cannot locate the centroid"))?;
     let (xmin, xmax, ymin, ymax) = section.bounds();
     Ok(SectionValues {
         area: g.area,
@@ -1450,7 +1451,7 @@ fn integrate(section: &Section) -> Result<SectionValues, String> {
 }
 
 /// Compute the values of a shape (fast: polygon integration + J estimate).
-pub fn compute(shape: &SectionShape) -> Result<SectionValues, String> {
+pub fn compute(shape: &SectionShape) -> Result<SectionValues, CivilError> {
     match shape {
         SectionShape::Value(v) => {
             positive(&[("A", v.area), ("Iy", v.iy), ("Iz", v.iz), ("J", v.j)])?;
@@ -1490,9 +1491,10 @@ pub fn compute(shape: &SectionShape) -> Result<SectionValues, String> {
             })
         }
         _ => {
-            let section = shape_section(shape)?.ok_or("no geometry")?;
+            let section = shape_section(shape)?.ok_or_else(|| CivilError::plain("no geometry"))?;
             let mut v = integrate(&section)?;
-            let (j, m) = j_estimate(shape).ok_or("no torsion estimate")?;
+            let (j, m) =
+                j_estimate(shape).ok_or_else(|| CivilError::plain("no torsion estimate"))?;
             if !j.is_finite() || j <= 0.0 {
                 return Err("torsion estimate failed".into());
             }
@@ -1582,19 +1584,19 @@ pub fn shear_area_estimate(shape: &SectionShape) -> Option<(f64, f64)> {
 
 /// Warping FEM of a geometric section: `J`, `Iw`, shear centre and shear
 /// areas (member axes: crate x → local y, crate y → local z).
-pub fn refine_fem(shape: &SectionShape, nu: f64) -> Result<FemSectionProps, String> {
+pub fn refine_fem(shape: &SectionShape, nu: f64) -> Result<FemSectionProps, CivilError> {
     let section = match shape {
         SectionShape::Value(_) | SectionShape::Tapered { .. } => {
             return Err("Refine needs a geometric (non-tapered) section".into());
         }
-        _ => shape_section(shape)?.ok_or("no geometry")?,
+        _ => shape_section(shape)?.ok_or_else(|| CivilError::plain("no geometry"))?,
     };
     let w = WarpingProperties::try_from_section(&section, nu)
-        .map_err(|e| trf!("warping FEM failed: {e}", "翘曲有限元计算失败：{e}"))?;
+        .map_err(|e| CivilError::keyed("warping FEM failed: {}", vec![e.to_string()]))?;
     // `shear_center` is in section coordinates (sectionproperties
     // convention); report it from the centroid (crate x → local y, y → z).
     let c = crate::section_properties::SectionProperties::try_from_section(&section)
-        .map_err(|e| trf!("section properties failed: {e}", "截面特性计算失败：{e}"))?
+        .map_err(|e| CivilError::keyed("section properties failed: {}", vec![e.to_string()]))?
         .centroid;
     Ok(FemSectionProps {
         j: w.j,
@@ -1608,16 +1610,16 @@ pub fn refine_fem(shape: &SectionShape, nu: f64) -> Result<FemSectionProps, Stri
 
 /// Slow, exact-in-the-limit torsion constant by the crate's warping FEM.
 /// Seconds to minutes; the GUI runs it on a worker thread.
-pub fn refine_j_fem(shape: &SectionShape, nu: f64) -> Result<f64, String> {
+pub fn refine_j_fem(shape: &SectionShape, nu: f64) -> Result<f64, CivilError> {
     let section = match shape {
         SectionShape::Value(_) | SectionShape::Tapered { .. } => {
             return Err("Refine J needs a geometric (non-tapered) section".into());
         }
-        _ => shape_section(shape)?.ok_or("no geometry")?,
+        _ => shape_section(shape)?.ok_or_else(|| CivilError::plain("no geometry"))?,
     };
     WarpingProperties::try_from_section(&section, nu)
         .map(|w| w.j)
-        .map_err(|e| trf!("warping FEM failed: {e}", "翘曲有限元计算失败：{e}"))
+        .map_err(|e| CivilError::keyed("warping FEM failed: {}", vec![e.to_string()]))
 }
 
 // ── Tapered section group ───────────────────────────────────────────────
@@ -1627,7 +1629,7 @@ pub fn interpolate_shape(
     i: &SectionShape,
     j: &SectionShape,
     t: f64,
-) -> Result<SectionShape, String> {
+) -> Result<SectionShape, CivilError> {
     let mix = |a: &[(&str, f64)], b: &[(&str, f64)]| -> Vec<f64> {
         a.iter()
             .zip(b)

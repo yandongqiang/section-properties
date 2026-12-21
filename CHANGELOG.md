@@ -11,6 +11,17 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+### 拆仓解耦（section-properties 去 nx-i18n + 链接改指 apus 仓）Repo-split decouple
+
+- `crates/section-properties` 不再依赖 `nx-i18n`：civil 层校验失败改返回
+  `CivilError`（英文消息模板 key + 预格式化参数 + 英文渲染），apus 侧
+  （structural-model `translate_civil_error`）按当前 UI 语言翻译，中/英
+  用户可见文案与拆前一致；原英文-only 消息仍为英文。
+- 更新检查 API/回退链接、起始页手册链接、安装器 AppURL、README
+  Releases 链接与 apus 侧 crate `repository` 改指
+  `yandongqiang/apus`；section-properties 的 repository/docs.rs、
+  CHANGELOG 历史链接与设置目录 `%APPDATA%\section-properties` 不变。
+
 ### 边界 B1b（土弹簧 m 法）Boundary B1b
 
 - **Soil Spring**（partial）：桩土弹簧 m 法定义

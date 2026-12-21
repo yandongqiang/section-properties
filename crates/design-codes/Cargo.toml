@@ -6,7 +6,7 @@ edition = "2024"
 rust-version = "1.85"
 description = "Design-code data and checks (JTG 3362 PSC checks, creep/shrinkage, prestress losses; JTG D60 moving-load values; GB/JTG/EN/ASTM material database). GUI-free."
 license.workspace = true
-repository = "https://github.com/yandongqiang/section-properties"
+repository = "https://github.com/yandongqiang/apus"
 readme = "README.md"
 publish = false
 

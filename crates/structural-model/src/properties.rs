@@ -24,6 +24,84 @@ pub use design_codes::materials::*;
 use nx_i18n::trf;
 pub use section_properties::civil::shapes::*;
 
+/// Chinese templates for the civil section layer's [`CivilError`] keys
+/// (repo-split decouple: `section-properties` is language-free and returns
+/// an English template key + pre-formatted params; translation lives here,
+/// on the apus side).  `{}` placeholders match the key's, in order.
+const CIVIL_ERROR_ZH: &[(&str, &str)] = &[
+    ("{} must be finite", "{} 必须为有限值"),
+    (
+        "{} must be positive, got {} mm",
+        "{} 必须为正值，当前为 {} mm",
+    ),
+    ("{} must be positive", "{} 必须为正值"),
+    (
+        "resulting section has non-positive area (A = {} m²)",
+        "所得截面面积非正 (A = {} m²)",
+    ),
+    (
+        "section has non-positive area ({} m²)",
+        "截面面积非正（{} m²）",
+    ),
+    (
+        "wall thickness ({} mm) must be less than the radius ({} mm)",
+        "壁厚 ({} mm) 必须小于半径 ({} mm)",
+    ),
+    (
+        "flange thickness ({} mm) too large: 2·tf must be < height ({} mm)",
+        "翼缘厚度 ({} mm) 过大：2·tf 必须 < 高度 ({} mm)",
+    ),
+    (
+        "web thickness ({} mm) must be less than flange width ({} mm)",
+        "腹板厚度 ({} mm) 必须小于翼缘宽度 ({} mm)",
+    ),
+    (
+        "root radius ({} mm) too large (max {} mm)",
+        "根部圆角半径 ({} mm) 过大（最大 {} mm）",
+    ),
+    (
+        "wall thickness ({} mm) too large: 2·t must be < min(width, height) ({} mm)",
+        "壁厚 ({} mm) 过大：2·t 必须 < min(宽度, 高度) ({} mm)",
+    ),
+    (
+        "invalid material: E = {} Pa, ν = {}, G = {} Pa",
+        "材料无效：E = {} Pa, ν = {}, G = {} Pa",
+    ),
+    (
+        "warping/torsion analysis failed: {}",
+        "翘曲/扭转分析失败：{}",
+    ),
+    ("warping FEM failed: {}", "翘曲有限元计算失败：{}"),
+    ("section properties failed: {}", "截面特性计算失败：{}"),
+];
+
+/// Render a [`CivilError`] in the current UI language: Chinese template +
+/// params when the UI is Chinese and the key is known, otherwise the
+/// error's English message (plain errors are English-only, as before).
+pub fn translate_civil_error(e: &CivilError) -> String {
+    if nx_i18n::is_zh() {
+        if let Some(zh) = civil_error_zh(e) {
+            return zh;
+        }
+    }
+    e.message().to_string()
+}
+
+/// The Chinese rendering of `e`, or `None` for plain / unknown keys.
+fn civil_error_zh(e: &CivilError) -> Option<String> {
+    let (_, template) = CIVIL_ERROR_ZH.iter().find(|(key, _)| *key == e.key())?;
+    let mut out = String::with_capacity(template.len());
+    let mut rest = *template;
+    for param in e.params() {
+        let i = rest.find("{}")?;
+        out.push_str(&rest[..i]);
+        out.push_str(param);
+        rest = &rest[i + 2..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
 // ── IDs ─────────────────────────────────────────────────────────────────
 
 /// Stable material number (Civil NX numbers materials from 1).
@@ -189,7 +267,7 @@ impl SectionProp {
 
     /// Build a section and compute its values.
     pub fn new(id: SectionId, name: &str, shape: SectionShape) -> Result<Self, String> {
-        let values = compute(&shape)?;
+        let values = compute(&shape).map_err(|e| translate_civil_error(&e))?;
         Ok(SectionProp {
             id,
             name: name.into(),
@@ -247,6 +325,58 @@ mod tests {
         for r in MATERIAL_DB {
             MaterialProp::from_db(MaterialId(1), r).validate().unwrap();
         }
+    }
+
+    /// Repo-split decouple: every civil-layer error key has a Chinese
+    /// template with matching placeholders, and real validation failures
+    /// from both `section_def` and `shapes` translate with their params.
+    #[test]
+    fn civil_error_keys_all_translate() {
+        for (en, zh) in CIVIL_ERROR_ZH {
+            assert_eq!(
+                en.matches("{}").count(),
+                zh.matches("{}").count(),
+                "placeholder mismatch for {en:?}"
+            );
+            let params: Vec<String> = (0..en.matches("{}").count())
+                .map(|i| format!("<{i}>"))
+                .collect();
+            let e = CivilError::keyed(en, params);
+            let out = civil_error_zh(&e).expect("key must translate");
+            assert!(!out.contains("{}"), "{out}");
+        }
+        // Plain errors stay English (they were English-only before).
+        assert!(civil_error_zh(&CivilError::plain("no geometry")).is_none());
+
+        // section_def: tube wall thicker than the radius.
+        let mut def = crate::section_def::SectionDef::default();
+        def.kind = crate::section_def::SectionKind::Tube;
+        def.params.diameter = 100.0;
+        def.params.thickness = 60.0;
+        let e = def.validate().unwrap_err();
+        assert_eq!(
+            e.message(),
+            "wall thickness (60.000 mm) must be less than the radius (50.000 mm)"
+        );
+        assert_eq!(
+            civil_error_zh(&e).unwrap(),
+            "壁厚 (60.000 mm) 必须小于半径 (50.000 mm)"
+        );
+
+        // shapes: non-positive Value area.
+        let shape = SectionShape::Value(ValueSection {
+            area: -1.0,
+            iy: 1.0,
+            iz: 1.0,
+            j: 1.0,
+            depth: 1.0,
+            width: 1.0,
+            asy: 0.0,
+            asz: 0.0,
+        });
+        let e = compute(&shape).unwrap_err();
+        assert_eq!(e.message(), "A must be positive");
+        assert_eq!(civil_error_zh(&e).unwrap(), "A 必须为正值");
     }
 
     #[test]

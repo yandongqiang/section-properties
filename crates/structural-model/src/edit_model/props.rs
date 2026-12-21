@@ -12,7 +12,7 @@ use super::{EditError, EditMember, EditModel, MemberId};
 use crate::project::{length, sub};
 use crate::properties::{
     self, JMethod, MaterialId, MaterialProp, SectionId, SectionProp, SectionShape, TaperedGroup,
-    Variation,
+    Variation, translate_civil_error,
 };
 use structural_analysis::FrameSection3D;
 
@@ -270,7 +270,7 @@ impl EditModel {
             return Ok(());
         }
         let keep_fem = slot.shape == shape && slot.values.j_method == JMethod::Fem;
-        let mut values = properties::compute(&shape).map_err(op)?;
+        let mut values = properties::compute(&shape).map_err(|e| op(translate_civil_error(&e)))?;
         if keep_fem {
             let o = slot.values;
             values.j = o.j;
@@ -508,13 +508,15 @@ impl EditModel {
             .collect();
         let t = properties::group_parameters(&lengths, exponent, symmetric);
         // Validate both ends before creating anything.
-        properties::interpolate_shape(&i, &j, 0.0).map_err(op)?;
-        properties::compute(&i).map_err(op)?;
-        properties::compute(&j).map_err(op)?;
+        properties::interpolate_shape(&i, &j, 0.0).map_err(|e| op(translate_civil_error(&e)))?;
+        properties::compute(&i).map_err(|e| op(translate_civil_error(&e)))?;
+        properties::compute(&j).map_err(|e| op(translate_civil_error(&e)))?;
         let mut created = Vec::new();
         for (k, (id, forward)) in chain.iter().enumerate() {
-            let a = properties::interpolate_shape(&i, &j, t[k]).map_err(op)?;
-            let b = properties::interpolate_shape(&i, &j, t[k + 1]).map_err(op)?;
+            let a = properties::interpolate_shape(&i, &j, t[k])
+                .map_err(|e| op(translate_civil_error(&e)))?;
+            let b = properties::interpolate_shape(&i, &j, t[k + 1])
+                .map_err(|e| op(translate_civil_error(&e)))?;
             // The section's i-end must sit at the element's node i.
             let (si, sj) = if *forward { (a, b) } else { (b, a) };
             let shape = SectionShape::Tapered {

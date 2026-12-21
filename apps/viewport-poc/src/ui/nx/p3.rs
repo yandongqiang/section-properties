@@ -268,7 +268,7 @@ pub struct AssignDraft {
 pub struct FemJob {
     pub section: SectionId,
     pub shape: SectionShape,
-    pub rx: mpsc::Receiver<Result<props::FemSectionProps, String>>,
+    pub rx: mpsc::Receiver<Result<props::FemSectionProps, props::CivilError>>,
     pub started: std::time::Instant,
 }
 
@@ -465,9 +465,11 @@ impl ViewportApp {
                             )));
                         }
                     }
-                    Err(e) => self
-                        .messages
-                        .push(AppMessage::error(trf!("Refine J: {e}", "精化 J：{e}"))),
+                    Err(e) => {
+                        let e = props::translate_civil_error(&e);
+                        self.messages
+                            .push(AppMessage::error(trf!("Refine J: {e}", "精化 J：{e}")))
+                    }
                 }
             }
         }
@@ -1190,7 +1192,10 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
                         shear_area_row(ui, u, &shape, &v, &mut d.shear);
                     }
                     Err(e) => {
-                        ui.colored_label(ui.visuals().error_fg_color, e);
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            props::translate_civil_error(&e),
+                        );
                     }
                 }
             });

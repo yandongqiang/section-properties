@@ -39,7 +39,7 @@ MIDAS Civil NX 的使用习惯（独立复刻，非 MIDAS 官方产品，与 MID
 
 ## 使用
 
-从 [Releases](https://github.com/yandongqiang/section-properties/releases)
+从 [Releases](https://github.com/yandongqiang/apus/releases)
 下载（Windows 10/11 64 位；已静态链接 VC++ 运行时，干净机器可直接运行）：
 
 - **安装包** `Apus-vX.Y.Z-setup.exe`（推荐）：当前用户安装、无需管理员权限，
@@ -112,7 +112,7 @@ independently checked before use in real design work — see
 [CHANGELOG.md](CHANGELOG.md) for known limitations.
 
 Download the portable zip from
-[Releases](https://github.com/yandongqiang/section-properties/releases)
+[Releases](https://github.com/yandongqiang/apus/releases)
 and run `apus.exe` (Windows 10/11 x64), or build from source with
 `cargo build --release -p viewport-poc` (Rust 1.85+, edition 2024).
 Project files use the `.saproject` extension; `apus <file.saproject>`

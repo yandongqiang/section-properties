@@ -115,8 +115,7 @@ impl ViewportApp {
                     let info = ReleaseInfo {
                         tag: format!("v{}", version.to_string_plain()),
                         name: format!("雨燕 Apus v{}", version.to_string_plain()),
-                        url: "https://github.com/yandongqiang/section-properties/releases"
-                            .to_string(),
+                        url: "https://github.com/yandongqiang/apus/releases".to_string(),
                         version,
                     };
                     self.update.status = UpdateStatus::Newer(info.clone());

@@ -7,6 +7,7 @@ version.workspace = true
 license.workspace = true
 edition = "2024"
 description = "雨燕 Apus — structural analysis and design desktop app (egui/wgpu)."
+repository = "https://github.com/yandongqiang/apus"
 
 # Shipped executable name: apus.exe on Windows, `apus` elsewhere.
 [[bin]]
