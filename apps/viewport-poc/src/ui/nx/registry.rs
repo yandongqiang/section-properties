@@ -470,6 +470,7 @@ use super::p9::PscTool as Ps;
 use super::p10::CableTool as Cb;
 use super::panes::TableKind;
 use super::plate::PlateTool as Pl;
+use super::report::ReportTool as Rp;
 use super::results_view::RvCmd as Rv;
 use super::seismic::SeismicTool as Se;
 use super::select::SelectTool as Sl;
@@ -575,13 +576,13 @@ mod tests {
         for stage in WorkflowStage::ALL {
             assert!(stages.contains(&stage), "stage {stage:?} has a tab");
         }
-        // All 329 commands reachable through the palette registry.
-        assert_eq!(Command::ALL.len(), 329);
+        // All 331 commands reachable through the palette registry.
+        assert_eq!(Command::ALL.len(), 331);
         let located = Command::ALL
             .iter()
             .filter(|&&c| command_location(c).is_some())
             .count();
-        println!("commands with a Ribbon location: {located}/329");
+        println!("commands with a Ribbon location: {located}/331");
         assert!(
             located >= 250,
             "most commands carry a Ribbon location hint, got {located}"
@@ -713,6 +714,8 @@ mod tests {
         // PP2b adds Hysteresis Viewer (partial, extra) and deepens
         // the table note (grouping + conditional formatting);
         // -> 136/257/162 (555).
+        // PP3a adds Calculation Report + Drawing Atlas (partial,
+        // extra); -> 136/259/162 (557).
         // Rating's 10 placeholders carry a deferred/not-planned note
         // (yan decision 2026-12-14) but stay Todo: Status has no
         // deferred variant, so the counts above are unaffected.

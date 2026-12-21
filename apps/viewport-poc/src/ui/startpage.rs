@@ -58,7 +58,7 @@ pub fn maybe_show_on_launch(app: &mut ViewportApp, cli_project_given: bool) {
         // page must not cover them (NX_START=1 still forces it on).
         #[cfg(debug_assertions)]
         {
-            const DEMO_ENV: [&str; 11] = [
+            const DEMO_ENV: [&str; 12] = [
                 "NX_SWEEP",
                 "NX_PRESET",
                 "NX_TAB",
@@ -70,6 +70,7 @@ pub fn maybe_show_on_launch(app: &mut ViewportApp, cli_project_given: bool) {
                 "NX_RESULTS_DEMO",
                 "NX_ANALYSIS_DEMO",
                 "NX_CAPTURE_DEMO",
+                "NX_REPORT_DEMO",
             ];
             if DEMO_ENV.iter().any(|k| std::env::var_os(k).is_some()) {
                 return Some(false);

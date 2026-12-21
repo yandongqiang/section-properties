@@ -281,6 +281,9 @@ pub enum Command {
     Results(super::nx::results_view::RvCmd),
     /// Capture PNG / deformation animation (tail round H).
     Capture(super::nx::capture::CaptureTool),
+    /// Calculation report / drawing atlas (PP3a; ribbon + palette
+    /// only, the classic menu is frozen).
+    Report(super::nx::report::ReportTool),
 
     // ── Boundary ──
     /// Quick-add a support at the primary selected node.
@@ -338,7 +341,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 329] = [
+    pub const ALL: [Command; 331] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -646,6 +649,8 @@ impl Command {
         Command::Capture(super::nx::capture::CaptureTool::Capture),
         Command::Capture(super::nx::capture::CaptureTool::Animation),
         Command::Capture(super::nx::capture::CaptureTool::InfluenceLinkage),
+        Command::Report(super::nx::report::ReportTool::Report),
+        Command::Report(super::nx::report::ReportTool::Atlas),
         Command::Bridge(super::nx::bridge::BridgeTool::PscBox),
         Command::Bridge(super::nx::bridge::BridgeTool::PscOption),
         Command::Bridge(super::nx::bridge::BridgeTool::CompositeOption),
@@ -774,6 +779,7 @@ impl Command {
             Command::ModelChecker => "tools.model_checker".into(),
             Command::Results(c) => c.slug().into(),
             Command::Capture(t) => t.slug().into(),
+            Command::Report(t) => t.slug().into(),
             Command::AddSupport => "boundary.support".into(),
             Command::AddNodeLoad => "boundary.node_load".into(),
             Command::AddMemberLoad => "boundary.member_load".into(),
@@ -904,6 +910,7 @@ impl Command {
             Command::ModelChecker => "Model Checker".into(),
             Command::Results(c) => c.label().into(),
             Command::Capture(t) => t.label().into(),
+            Command::Report(t) => t.label().into(),
             Command::AddSupport => "Boundary: Add Support".into(),
             Command::AddNodeLoad => "Boundary: Add Nodal Load".into(),
             Command::AddMemberLoad => "Boundary: Add Member Load".into(),
@@ -1010,6 +1017,7 @@ impl Command {
             Command::SnapView(_) => CommandCategory::View,
             Command::Results(_) => CommandCategory::View,
             Command::Capture(_) => CommandCategory::View,
+            Command::Report(_) => CommandCategory::View,
             Command::AddSupport | Command::AddNodeLoad | Command::AddMemberLoad => {
                 CommandCategory::Boundary
             }
@@ -1121,7 +1129,8 @@ impl Command {
             | Command::Results(_)
             | Command::ToggleDeformed
             | Command::ToggleDiagrams
-            | Command::Capture(_) => W::Results,
+            | Command::Capture(_)
+            | Command::Report(_) => W::Results,
             Command::UnitSystem
             | Command::DefineUcs
             | Command::ToggleCoordSystem
@@ -1515,6 +1524,7 @@ impl ViewportApp {
             Command::ModelChecker => self.open_model_checker(),
             Command::Results(c) => self.execute_rv(c),
             Command::Capture(t) => self.open_capture_tool(t),
+            Command::Report(t) => self.open_report_tool(t),
             // ── Boundary ──
             Command::AddSupport => self.open_support_popup(ctx),
             Command::AddNodeLoad => self.open_nodal_load_popup(ctx),
@@ -1681,13 +1691,13 @@ mod tests {
         let favorites = vec!["tools.palette".to_string(), "no.such.command".into()];
         let recent = vec!["analysis.run".to_string(), "tools.palette".into()];
         let out = search_ranked("", &favorites, &recent);
-        assert_eq!(out.len(), 329);
+        assert_eq!(out.len(), 331);
         assert_eq!(out[0], Command::TogglePalette);
         assert_eq!(out[1], Command::RunAnalysis);
         let mut ids: Vec<String> = out.iter().map(|c| c.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 329, "no duplicates, none dropped");
+        assert_eq!(ids.len(), 331, "no duplicates, none dropped");
         // With a query, a favourite gets a bonus but matching still rules.
         let out = search_ranked("yxfx", &["analysis.run".to_string()], &[]);
         assert_eq!(out[0], Command::RunAnalysis);

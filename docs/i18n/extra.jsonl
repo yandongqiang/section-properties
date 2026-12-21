@@ -593,3 +593,45 @@
 {"en": "Rules colour cell text (first match wins); NG cells are always red and cannot be overridden. Thresholds are in displayed units. Saved with the project, per table. Cell background is not supported yet (partial).", "zh": "规则给单元格文字着色（首个匹配生效）；NG 单元格恒为红色且不可覆盖。阈值按显示单位。按表随项目保存。单元格背景暂不支持（partial）。"}
 {"en": "editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window; all tables: per-column filter, header sort, column visibility/order, filtered CSV/TSV export (tail round G); per-table raw-values (unrounded) filter/sort toggle, default off — core model + reaction/beam-force tables supply raw values, others fall back to displayed values, labelled in the dialog (partial); PP2b group statistics (by column or section/storey/structure-group metadata, count/sum/mean/min/max) and conditional formatting rules (text colour, NG always red, per-table persisted; cell background partial)", "zh": "可编辑：单元格、增删行、可撤销；节点局部坐标表在表格窗口；全部表格：逐列筛选、表头排序、列显隐/顺序、筛选后 CSV/TSV 导出（尾轮 G）；按表原始值（未舍入）筛选/排序开关默认关——核心模型与反力/梁内力表提供原始值，其余回退显示值并在对话框标注（partial）；PP2b 分组统计（按列或截面/楼层/结构组元数据，计数/合计/平均/最小/最大）与条件格式规则（文字色，NG 恒红，按表保存；单元格背景 partial）"}
 {"en": "extra (PP2b): recorded hinge theta-M / device d-F (viscous force captured at commit) / fibre member-end kappa-M loops from nonlinear time history, backbone overlay, dissipated-energy curve, CSV export; record cap GUI-editable default 10000 points with equal-stride sampling (partial: sample-point recording, fibre loop-work trapezoidal)", "zh": "extra（PP2b）：非线性时程记录的铰 θ-M / 装置 d-F（粘滞力提交时捕获）/ 纤维杆端 κ-M 滞回环，骨干叠加、耗能曲线、CSV 导出；记录上限 GUI 可编辑默认 10000 点，等步距抽样（partial：采样点记录，纤维环功梯形近似）"}
+{"en": "Calculation Report", "zh": "计算书"}
+{"en": "Drawing Atlas", "zh": "图纸图集"}
+{"en": "Title", "zh": "标题"}
+{"en": "Author", "zh": "编制"}
+{"en": "Contents", "zh": "目录"}
+{"en": "Analysis summary", "zh": "分析概要"}
+{"en": "Design summary", "zh": "设计验算汇总"}
+{"en": "Figures", "zh": "插图"}
+{"en": "Views", "zh": "视图"}
+{"en": "Album", "zh": "图册"}
+{"en": "Combo", "zh": "组合"}
+{"en": "incl. self weight", "zh": "含自重"}
+{"en": "not configured (no design data / results)", "zh": "未配置（无设计参数/结果）"}
+{"en": "recompute failed", "zh": "重算失败"}
+{"en": "Save calculation report (Markdown + HTML)", "zh": "保存计算书（Markdown + HTML）"}
+{"en": "empty = project + Calculation Report", "zh": "空 = 项目名 + 计算书"}
+{"en": "empty = project name", "zh": "空 = 项目名"}
+{"en": "Design detail", "zh": "验算明细"}
+{"en": "Embed each module's full report", "zh": "嵌入各模块完整报告"}
+{"en": "Auto-capture viewport views", "zh": "自动截取视口视图"}
+{"en": "Paper", "zh": "纸张"}
+{"en": "Margin (mm)", "zh": "页边距 (mm)"}
+{"en": "Figure folder (PNG)", "zh": "插图文件夹 (PNG)"}
+{"en": "Generate report…", "zh": "生成计算书…"}
+{"en": "Load cases", "zh": "荷载工况"}
+{"en": "Combinations", "zh": "荷载组合"}
+{"en": "Display mode", "zh": "显示模式"}
+{"en": "Keep current", "zh": "保持当前"}
+{"en": "Drawn by", "zh": "绘制"}
+{"en": "Checked by", "zh": "校核"}
+{"en": "Max drawings", "zh": "图纸上限"}
+{"en": "Export atlas…", "zh": "导出图集…"}
+{"en": "Drawing atlas folder", "zh": "图集文件夹"}
+{"en": "Select at least one view", "zh": "至少选择一个视图"}
+{"en": "Markdown + HTML (print the HTML to PDF from the browser; no .docx). Only configured design modules are recomputed and assembled; the rest are listed as skipped with reasons. Auto-captured figures run through the capture job first — a failed figure never blocks the text report. HTML embeds figures as base64; Markdown references the <stem>_images folder written next to it. Settings are saved in the project file.", "zh": "Markdown + HTML（HTML 用浏览器打印为 PDF；无 .docx）。只重算并汇编已配置的验算模块，其余明示跳过及原因。自动插图先跑截图作业——插图失败不阻塞文本报告。HTML 以 base64 嵌入插图；Markdown 引用同目录写出的 <stem>_images 文件夹。设置随项目文件保存。"}
+{"en": "One PNG per result × view plus an HTML/Markdown album index. Frame and title block are in the HTML album only — PNGs stay clean. Each step selects its result, settles and screenshots; your original selection is restored afterwards and a vanished result is skipped and reported. Settings are saved in the project file.", "zh": "每个结果 × 视图一张 PNG，外加 HTML/Markdown 图册索引。图框与标题栏只在 HTML 图册中——PNG 保持干净。每步切换结果、等待稳定后截图；结束后恢复原选择，结果已不存在的图纸跳过并报告。设置随项目文件保存。"}
+{"en": "extra (PP3a): unified calculation report (cover/contents/model/loads/analysis/design summary) auto-assembling the 11 design report_markdown modules, configured ones recomputed with per-module timing, unconfigured listed as skipped; Markdown + self-contained HTML (browser print to PDF, paper/margin editable, no docx); auto-captured viewport figures via the capture job or an existing PNG folder (partial: hand-rolled Markdown subset converter)", "zh": "extra（PP3a）：统一计算书（封面/目录/模型/荷载/分析/设计汇总）自动汇编 11 个设计 report_markdown 模块，已配置者重算并逐模块计时，未配置明示跳过；Markdown + 自包含 HTML（浏览器打印 PDF，纸张/边距可编辑，无 docx）；视口插图经截图作业自动截取或嵌入已有 PNG 文件夹（partial：自写 Markdown 子集转换器）"}
+{"en": "extra (PP3a): load case/combination x view batch capture into a folder + HTML/Markdown album index with frame/title block in the album only (PNGs clean); per-step result + display-mode selection with restore, vanished results skipped and reported, matrix cap editable default 48 with truncation list (partial)", "zh": "extra（PP3a）：工况/组合 × 视图批量出图到文件夹 + HTML/Markdown 图册索引，图框/标题栏只在图册中（PNG 干净）；每步切换结果与显示模式并在结束后恢复，结果消失跳过并报告，矩阵上限可编辑默认 48 并明示截断清单（partial）"}
+{"en": "Report sections", "zh": "章节"}
+{"en": "Cover page", "zh": "封面"}
+{"en": "Drawing frame", "zh": "图框"}
+{"en": "Side", "zh": "侧视"}

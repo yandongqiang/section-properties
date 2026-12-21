@@ -61,6 +61,7 @@ pub mod progress;
 pub mod project;
 pub mod properties;
 pub mod psc_design;
+pub mod report;
 pub mod result_stats;
 pub mod result_view;
 pub mod results_export;

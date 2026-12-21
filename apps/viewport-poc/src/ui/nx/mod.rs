@@ -48,6 +48,7 @@ pub mod p9;
 pub mod panes;
 pub mod plate;
 pub mod registry;
+pub mod report;
 pub mod results_view;
 pub mod ribbon;
 pub mod seismic;

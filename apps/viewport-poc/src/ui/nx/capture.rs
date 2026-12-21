@@ -33,14 +33,16 @@ use std::path::{Path, PathBuf};
 
 use structural_analysis::FrameAnalysisResult3D;
 use viewport_poc::analysis_round::AnalysisRoundOutput;
-use viewport_poc::app_state::{AnalysisStatus, AppMessage};
+use viewport_poc::app_state::{ActiveResult, AnalysisStatus, AppMessage};
 use viewport_poc::camera::StandardView;
 use viewport_poc::capture::{
     AnimationSource, CaptureBackground, CaptureSettings, MovingFrame, RampKind, RgbaImage,
     Snapshot, Timeline,
 };
 use viewport_poc::display::ResultViewMode;
+use viewport_poc::edit_model::LoadCaseId;
 use viewport_poc::i18n::{tr, trs};
+use viewport_poc::report::{AtlasAlbum, AtlasEntry, ReportImage, ReportInput};
 use viewport_poc::trf;
 use viewport_poc::views::ViewState;
 
@@ -118,6 +120,28 @@ enum JobKind {
     PresetPngs,
     Gif,
     PngSequence,
+    /// PP3a drawing atlas: case/combination × view matrix into a
+    /// folder + HTML/Markdown album index.
+    Atlas,
+    /// PP3a report figures: capture views, then write the report
+    /// (Markdown + HTML + image folder) from the pending input.
+    ReportImages,
+}
+
+/// One atlas step input: (label, view, result, display mode).
+pub(crate) type AtlasStep = (
+    String,
+    StandardView,
+    Option<(ActiveResult, u32)>,
+    Option<ResultViewMode>,
+);
+
+/// A calculation report waiting for its captured figures (PP3a).
+pub(crate) struct PendingReport {
+    pub input: ReportInput,
+    /// Output path without extension (`<stem>.md` / `.html` /
+    /// `<stem>_images/`).
+    pub stem_path: PathBuf,
 }
 
 /// One capture step: apply, settle, screenshot.
@@ -128,6 +152,28 @@ struct Step {
     view: Option<StandardView>,
     /// Animation cycle position to show (`None` = leave as is).
     u: Option<f64>,
+    /// PP3a: result to select before the shot (case / combination,
+    /// incl. envelope combinations); `None` = leave as is.  A step
+    /// whose result no longer exists is skipped and reported, the
+    /// batch continues.
+    result: Option<(ActiveResult, u32)>,
+    /// PP3a: display mode to show (`None` = leave as is).
+    mode: Option<ResultViewMode>,
+    /// PP3a: exact output file name (atlas); `None` = stem-derived.
+    file_name: Option<String>,
+}
+
+impl Step {
+    fn simple(name: String, view: Option<StandardView>, u: Option<f64>) -> Self {
+        Self {
+            name,
+            view,
+            u,
+            result: None,
+            mode: None,
+            file_name: None,
+        }
+    }
 }
 
 /// A running capture / export sequence.
@@ -147,6 +193,17 @@ struct CaptureJob {
     settings: CaptureSettings,
     restore_camera: ViewState,
     written: Vec<PathBuf>,
+    /// PP3a atlas plan (parallel to `steps`) + album options.
+    atlas_entries: Vec<AtlasEntry>,
+    atlas_album: Option<AtlasAlbum>,
+    atlas_title: String,
+    /// PP3a pending report (ReportImages jobs).
+    report: Option<PendingReport>,
+    /// Steps skipped because their result vanished (reported, the
+    /// batch does not fail).
+    skipped: Vec<String>,
+    /// Result selection + display mode to restore after the job.
+    restore_result: Option<(ActiveResult, u32, ResultViewMode)>,
 }
 
 /// State of this round.
@@ -256,7 +313,7 @@ impl CaptureUi {
 /// was UTC).  No timezone database / new dependency: the OS converts —
 /// `GetLocalTime` on Windows, `localtime_r` (libc, already in the
 /// tree) on Unix — and any failure falls back to the UTC date.
-fn today() -> String {
+pub(crate) fn today() -> String {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::SYSTEMTIME;
@@ -637,7 +694,9 @@ impl ViewportApp {
         let step = job.steps.get(job.idx).cloned();
         let settings = job.settings;
         let mut lines = Vec::new();
-        if settings.include_title {
+        // PP3a: atlas / report-figure PNGs stay clean — frame and
+        // title block live in the HTML album / report caption.
+        if settings.include_title && !matches!(job.kind, JobKind::Atlas | JobKind::ReportImages) {
             lines.push(self.project.name.clone());
             let result = match (&self.capture.anim, step.as_ref().and_then(|s| s.u)) {
                 (Some(anim), Some(u)) => {
@@ -744,23 +803,112 @@ impl ViewportApp {
             settings,
             restore_camera: self.camera.state(),
             written: Vec::new(),
+            atlas_entries: Vec::new(),
+            atlas_album: None,
+            atlas_title: String::new(),
+            report: None,
+            skipped: Vec::new(),
+            restore_result: Some((
+                self.project.active_result_kind(),
+                self.project.active_result_id().0,
+                self.display.mode,
+            )),
         });
         self.apply_job_step();
     }
 
-    /// Apply the job's current step (camera / animation position).
+    /// PP3a: start a drawing-atlas batch (steps carry the result
+    /// selection; entries/album describe the index page).
+    pub(crate) fn start_atlas_job(
+        &mut self,
+        steps: Vec<AtlasStep>,
+        entries: Vec<AtlasEntry>,
+        album: AtlasAlbum,
+        title: String,
+        folder: PathBuf,
+    ) {
+        let steps = steps
+            .into_iter()
+            .zip(&entries)
+            .map(|((name, view, result, mode), e)| Step {
+                name,
+                view: Some(view),
+                u: None,
+                result,
+                mode,
+                file_name: Some(e.file_name.clone()),
+            })
+            .collect();
+        self.start_capture_job(JobKind::Atlas, steps, folder, String::new());
+        if let Some(job) = &mut self.capture.job {
+            job.atlas_entries = entries;
+            job.atlas_album = Some(album);
+            job.atlas_title = title;
+        }
+    }
+
+    /// PP3a: capture the report figures, then write the report.
+    pub(crate) fn start_report_job(
+        &mut self,
+        pending: PendingReport,
+        views: Vec<(String, StandardView)>,
+    ) {
+        let steps = views
+            .into_iter()
+            .map(|(name, view)| Step::simple(name, Some(view), None))
+            .collect();
+        let target = pending.stem_path.clone();
+        self.start_capture_job(JobKind::ReportImages, steps, target, String::new());
+        if let Some(job) = &mut self.capture.job {
+            job.report = Some(pending);
+        }
+    }
+
+    /// Apply the job's current step (camera / animation position /
+    /// PP3a result selection + display mode).  Steps whose result no
+    /// longer exists are skipped (recorded in `job.skipped`) and the
+    /// next step is applied instead — one bad drawing never fails
+    /// the batch.  When every remaining step is skipped the job
+    /// finishes immediately.
     fn apply_job_step(&mut self) {
-        let Some(job) = &self.capture.job else { return };
-        let Some(step) = job.steps.get(job.idx).cloned() else {
+        loop {
+            let Some(job) = &self.capture.job else { return };
+            let Some(step) = job.steps.get(job.idx).cloned() else {
+                return;
+            };
+            if let Some((kind, id)) = step.result {
+                match kind {
+                    ActiveResult::Case => self.project.set_active_case(LoadCaseId(id)),
+                    ActiveResult::Combination => {
+                        self.project.set_active_combination(LoadCaseId(id))
+                    }
+                    other => self.project.set_active_dynamic(other, id),
+                }
+                let ok = self.project.active_result_kind() == kind
+                    && self.project.active_result_id().0 == id;
+                if !ok {
+                    let job = self.capture.job.as_mut().unwrap();
+                    job.skipped.push(step.name.clone());
+                    job.idx += 1;
+                    if job.idx >= job.steps.len() {
+                        self.finish_job(true);
+                        return;
+                    }
+                    continue;
+                }
+            }
+            if let Some(view) = step.view {
+                self.set_standard_view(view);
+            }
+            if let Some(mode) = step.mode {
+                self.display.mode = mode;
+            }
+            if let Some(u) = step.u {
+                self.set_anim_u(u);
+            }
+            self.refresh_title_lines();
             return;
-        };
-        if let Some(view) = step.view {
-            self.set_standard_view(view);
         }
-        if let Some(u) = step.u {
-            self.set_anim_u(u);
-        }
-        self.refresh_title_lines();
     }
 
     /// A screenshot reply arrived while a capture job runs: crop,
@@ -797,7 +945,20 @@ impl ViewportApp {
                             Err(e) => self.messages.push(AppMessage::error(e)),
                         }
                     }
-                    JobKind::Gif | JobKind::PngSequence => job.frames.push(img),
+                    JobKind::Gif | JobKind::PngSequence | JobKind::ReportImages => {
+                        job.frames.push(img)
+                    }
+                    JobKind::Atlas => {
+                        let name = step
+                            .file_name
+                            .clone()
+                            .unwrap_or_else(|| format!("{}.png", step.name));
+                        let path = job.target.join(name);
+                        match write_png(&path, &img) {
+                            Ok(()) => job.written.push(path),
+                            Err(e) => self.messages.push(AppMessage::error(e)),
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -877,8 +1038,24 @@ impl ViewportApp {
         };
         self.camera.apply_state(&job.restore_camera);
         self.capture.title_lines.clear();
+        // PP3a: restore the user's result selection + display mode.
+        if let Some((kind, id, mode)) = job.restore_result {
+            match kind {
+                ActiveResult::Case => self.project.set_active_case(LoadCaseId(id)),
+                ActiveResult::Combination => self.project.set_active_combination(LoadCaseId(id)),
+                other => self.project.set_active_dynamic(other, id),
+            }
+            self.display.mode = mode;
+        }
         if !ok {
             return;
+        }
+        for name in &job.skipped {
+            self.messages.push(AppMessage::warning(trf!(
+                "Skipped drawing {} (result no longer available)",
+                "已跳过图纸 {}（结果已不存在）",
+                name
+            )));
         }
         match job.kind {
             JobKind::SinglePng | JobKind::PresetPngs => {
@@ -937,6 +1114,84 @@ impl ViewportApp {
                     Some(e) => self.messages.push(AppMessage::error(e)),
                 }
             }
+            JobKind::Atlas => {
+                // Index lists only the drawings actually written;
+                // skipped ones were reported above and are noted in
+                // the index file too (never silent).
+                let written_names: std::collections::HashSet<String> = job
+                    .written
+                    .iter()
+                    .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .collect();
+                let entries: Vec<AtlasEntry> = job
+                    .atlas_entries
+                    .iter()
+                    .filter(|e| written_names.contains(&e.file_name))
+                    .cloned()
+                    .collect();
+                let album = job.atlas_album.clone().unwrap_or_default();
+                let mut md = viewport_poc::report::atlas_index_markdown(
+                    &job.atlas_title,
+                    &today(),
+                    &entries,
+                );
+                if !job.skipped.is_empty() {
+                    md.push_str(&format!(
+                        "跳过 Skipped ({}): {}\n",
+                        job.skipped.len(),
+                        job.skipped.join(", ")
+                    ));
+                }
+                let html = viewport_poc::report::atlas_index_html(
+                    &job.atlas_title,
+                    &today(),
+                    &entries,
+                    &album,
+                );
+                let md_path = job.target.join("index.md");
+                let html_path = job.target.join("index.html");
+                match std::fs::write(&md_path, md).and_then(|()| std::fs::write(&html_path, html)) {
+                    Ok(()) => self.messages.push(AppMessage::info(trf!(
+                        "Drawing atlas saved to {} ({} drawings, index.html / index.md)",
+                        "图纸图集已保存到 {}（{} 张图，index.html / index.md）",
+                        job.target.display(),
+                        entries.len()
+                    ))),
+                    Err(e) => self.messages.push(AppMessage::error(trf!(
+                        "Atlas index failed: {e}",
+                        "图集索引写入失败：{e}"
+                    ))),
+                }
+            }
+            JobKind::ReportImages => {
+                if let Some(mut pending) = job.report {
+                    // Frames pair with the steps that produced them
+                    // (skipped steps have no frame).
+                    let mut images = Vec::new();
+                    for (i, (step, frame)) in job
+                        .steps
+                        .iter()
+                        .filter(|st| !job.skipped.contains(&st.name))
+                        .zip(&job.frames)
+                        .enumerate()
+                    {
+                        match viewport_poc::capture::encode_png(frame) {
+                            Ok(png) => images.push(ReportImage {
+                                caption: step.name.clone(),
+                                file_name: format!("fig{}-{}.png", i + 1, step.name),
+                                png,
+                            }),
+                            Err(e) => self.messages.push(AppMessage::warning(trf!(
+                                "Report figure {} failed ({e}); text report continues",
+                                "计算书插图 {} 失败（{e}）；文本报告继续生成",
+                                step.name
+                            ))),
+                        }
+                    }
+                    pending.input.images = images;
+                    super::report::write_report_files(self, &pending);
+                }
+            }
         }
         self.bottom_tab = crate::ui::status::BottomTab::SolverLog;
     }
@@ -949,12 +1204,12 @@ impl ViewportApp {
         }
     }
 
-    fn remember_folder(&mut self, dir: &Path) {
+    pub(crate) fn remember_folder(&mut self, dir: &Path) {
         self.capture.folder = dir.to_string_lossy().to_string();
         self.persist_settings();
     }
 
-    fn export_dir(&self) -> PathBuf {
+    pub(crate) fn export_dir(&self) -> PathBuf {
         if self.capture.folder.trim().is_empty() {
             super::super::screenshot::capture_dir()
         } else {
@@ -990,11 +1245,7 @@ impl ViewportApp {
         }
         self.start_capture_job(
             JobKind::SinglePng,
-            vec![Step {
-                name: "current".into(),
-                view: None,
-                u: None,
-            }],
+            vec![Step::simple("current".into(), None, None)],
             path,
             stem,
         );
@@ -1017,11 +1268,7 @@ impl ViewportApp {
             ("iso", StandardView::Iso),
         ]
         .into_iter()
-        .map(|(name, view)| Step {
-            name: name.into(),
-            view: Some(view),
-            u: None,
-        })
+        .map(|(name, view)| Step::simple(name.into(), Some(view), None))
         .collect();
         self.start_capture_job(JobKind::PresetPngs, steps, folder, stem);
     }
@@ -1037,10 +1284,12 @@ impl ViewportApp {
         let settings = self.capture_settings();
         let n = settings.export_frames.clamp(2, MAX_EXPORT_FRAMES);
         let steps: Vec<Step> = (0..n)
-            .map(|i| Step {
-                name: format!("frame-{:04}", i + 1),
-                view: None,
-                u: Some(i as f64 / (n - 1) as f64),
+            .map(|i| {
+                Step::simple(
+                    format!("frame-{:04}", i + 1),
+                    None,
+                    Some(i as f64 / (n - 1) as f64),
+                )
             })
             .collect();
         let dir = self.export_dir();
@@ -1682,10 +1931,8 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                 settings.background = CaptureBackground::White;
                 app.set_capture_settings(settings);
                 let steps: Vec<Step> = (0..12)
-                    .map(|i| Step {
-                        name: format!("frame-{:04}", i + 1),
-                        view: None,
-                        u: Some(i as f64 / 11.0),
+                    .map(|i| {
+                        Step::simple(format!("frame-{:04}", i + 1), None, Some(i as f64 / 11.0))
                     })
                     .collect();
                 app.start_capture_job(
@@ -1705,10 +1952,8 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                 settings.export_frames = 12;
                 app.set_capture_settings(settings);
                 let steps: Vec<Step> = (0..12)
-                    .map(|i| Step {
-                        name: format!("frame-{:04}", i + 1),
-                        view: None,
-                        u: Some(i as f64 / 11.0),
+                    .map(|i| {
+                        Step::simple(format!("frame-{:04}", i + 1), None, Some(i as f64 / 11.0))
                     })
                     .collect();
                 app.start_capture_job(
@@ -1729,11 +1974,7 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
             app.set_capture_settings(settings);
             app.start_capture_job(
                 JobKind::SinglePng,
-                vec![Step {
-                    name: "current".into(),
-                    view: None,
-                    u: None,
-                }],
+                vec![Step::simple("current".into(), None, None)],
                 dir.join("demo-capture.png"),
                 "demo".into(),
             );

@@ -107,6 +107,7 @@ fn opens_dialog(cmd: Command) -> bool {
                     | super::nx::select::SelectTool::ByRule
             )
             | Command::Capture(_)
+            | Command::Report(_)
             | Command::Bridge(_)
             | Command::Storey(_)
             | Command::BatchModify
@@ -283,6 +284,8 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.snapview.close_dialogs();
     app.results_view.close_dialogs();
     app.capture.close_dialogs();
+    app.report_ui.report_dialog = false;
+    app.report_ui.atlas_dialog = false;
     app.bridge.draft = None;
     app.storey.draft = None;
     app.analysis_round.draft = None;
@@ -419,6 +422,8 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.snapview.any_dialog_open()
         || app.results_view.any_dialog_open()
         || app.capture.any_dialog_open()
+        || app.report_ui.report_dialog
+        || app.report_ui.atlas_dialog
         || app.analysis_round.draft.is_some()
 }
 

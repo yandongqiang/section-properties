@@ -11,6 +11,26 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+### 后处理报告出图 PP3a（计算书 + 图纸图集）Post-processing report/atlas PP3a
+
+- **计算书生成器**（partial）：统一模板封面/目录/模型
+  概要/荷载与组合/分析概要/设计验算汇总，自动汇编
+  11 个设计 `report_markdown` 模块；只纳入已配置模块
+  并在生成时重算（逐模块耗时入汇总表），未配置/失败
+  明示跳过清单。Markdown + 自包含 HTML（A4 打印 CSS，
+  纸张/边距 GUI 可编辑，浏览器打印 PDF，无 docx）；
+  视口插图自动截取（截图作业回调，失败不阻塞文本）
+  或嵌入已有 PNG 文件夹，HTML base64 嵌入、Markdown
+  引用同目录图片文件夹。partial：自写 MD 子集转换器。
+- **图纸图集**（partial）：工况/组合 × 视图矩阵批量
+  出图（capture Step 扩展结果选择 + 显示模式，结束
+  恢复原选择，消失结果逐图跳过报告），HTML/Markdown
+  图册索引含图框/标题栏/目录（PNG 不烧图框）；矩阵
+  上限 GUI 可编辑默认 48，超限明示截断清单。
+- 配筋剖面 DXF 延期 PP3b。命令 329 → 331，注册表
+  136/257/162（555）→ 136/259/162（557）。
+
+
 ### 后处理数据深化 PP2b（滞回查看器 + 表格分组/条件格式）Post-processing data PP2b
 
 - **滞回查看器**（partial）：非线性时程补存铰 θ-M / 装置
