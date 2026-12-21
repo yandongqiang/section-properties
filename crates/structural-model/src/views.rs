@@ -126,6 +126,10 @@ pub struct ProjectViews {
     /// defaults, older files load with defaults).
     #[serde(skip_serializing_if = "crate::result_view::PostVizSettings::is_default")]
     pub post_viz: crate::result_view::PostVizSettings,
+    /// Report / drawing-atlas / rebar-drawing settings (PP3; not
+    /// written at defaults, older files load with defaults).
+    #[serde(skip_serializing_if = "crate::report::ReportSettings::is_default")]
+    pub report: crate::report::ReportSettings,
 }
 
 impl ProjectViews {
@@ -139,6 +143,7 @@ impl ProjectViews {
             && self.free_mesh.is_default()
             && self.underlays.is_empty()
             && self.post_viz.is_default()
+            && self.report.is_default()
     }
 
     /// Legend of a result mode (default when never edited).
@@ -241,6 +246,7 @@ impl ProjectViews {
             .filter(|(k, v)| !k.trim().is_empty() && !v.is_default())
             .collect();
         self.capture = self.capture.sanitized();
+        self.report = self.report.clone().sanitized();
         self.mesh_quality = self.mesh_quality.sanitized();
         self.underlays = self
             .underlays

@@ -189,6 +189,7 @@ impl ViewportApp {
                 c.folder = settings.capture_dir.clone().unwrap_or_default();
                 c
             },
+            report_ui: Default::default(),
             bridge: Default::default(),
             storey: Default::default(),
             ai: super::ai::AiUi::new(settings.ai.clone()),

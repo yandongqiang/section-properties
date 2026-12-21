@@ -296,6 +296,8 @@ struct ViewportApp {
     draw: ui::draw::DrawUi,
     /// Capture / deformation animation (tail round H).
     capture: ui::nx::capture::CaptureUi,
+    /// Calculation report + drawing atlas (PP3a).
+    report_ui: ui::nx::report::ReportUi,
     /// Bridge wizards + precamber (roadmap round 2).
     bridge: ui::nx::bridge::BridgeState,
     /// Storey / grid + load completion (roadmap round 3).
@@ -635,6 +637,7 @@ impl eframe::App for ViewportApp {
         ui::nx::snapview::show_windows(self, ctx);
         ui::nx::results_view::show_windows(self, ctx);
         ui::nx::capture::show_windows(self, ctx);
+        ui::nx::report::show_windows(self, ctx);
         ui::nx::bridge::show_windows(self, ctx);
         ui::nx::storey::show_windows(self, ctx);
         ui::quality::show_window(self, ctx);
@@ -1031,6 +1034,8 @@ fn main() -> eframe::Result {
             ui::nx::bridgedesign::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::capture::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::report::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::viewport::apply_gui3_demo(&mut app);
             #[cfg(debug_assertions)]
