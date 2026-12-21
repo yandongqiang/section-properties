@@ -252,6 +252,82 @@ fn dedupe_keep_first(list: &mut Vec<String>) {
     list.retain(|v| !v.trim().is_empty() && seen.insert(v.clone()));
 }
 
+/// Autosave preferences (L1): periodic autosave + crash-recovery
+/// prompt.  Additive `AppSettings` field: absent → defaults (on,
+/// every 5 minutes, both GUI-editable with reset in View Options);
+/// written only when non-default.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AutosavePrefs {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Interval in minutes (GUI-editable, clamped 0.5..=120).
+    #[serde(default = "default_autosave_interval")]
+    pub interval_min: f64,
+}
+
+fn default_autosave_interval() -> f64 {
+    AutosavePrefs::DEFAULT_INTERVAL_MIN
+}
+
+impl Default for AutosavePrefs {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval_min: Self::DEFAULT_INTERVAL_MIN,
+        }
+    }
+}
+
+impl AutosavePrefs {
+    pub const DEFAULT_ENABLED: bool = true;
+    pub const DEFAULT_INTERVAL_MIN: f64 = 5.0;
+    pub const INTERVAL_RANGE: std::ops::RangeInclusive<f64> = 0.5..=120.0;
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn sanitized(mut self) -> Self {
+        if !self.interval_min.is_finite() {
+            self.interval_min = Self::DEFAULT_INTERVAL_MIN;
+        }
+        self.interval_min = self
+            .interval_min
+            .clamp(*Self::INTERVAL_RANGE.start(), *Self::INTERVAL_RANGE.end());
+        self
+    }
+    pub fn interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs_f64(self.sanitized().interval_min * 60.0)
+    }
+}
+
+/// Autosave file next to a project file: `<stem>.autosave.saproject`
+/// in the same directory (L1).  For an untitled project the caller
+/// passes the config-dir fallback from [`untitled_autosave_path`].
+pub fn autosave_path_for(project: &Path) -> PathBuf {
+    let stem = project
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "project".to_string());
+    project.with_file_name(format!("{stem}.autosave.saproject"))
+}
+
+/// Autosave location for a project with no file yet: beside the
+/// settings file (config directory).
+pub fn untitled_autosave_path(settings: &Path) -> PathBuf {
+    settings.with_file_name("untitled.autosave.saproject")
+}
+
+/// L1 crash-recovery check: the autosave file to offer for recovery,
+/// when it exists and is newer than the project file (or the project
+/// file is missing).  Never overwrites anything by itself.
+pub fn recovery_candidate(project: &Path) -> Option<PathBuf> {
+    let auto = autosave_path_for(project);
+    let auto_time = std::fs::metadata(&auto).ok()?.modified().ok()?;
+    match std::fs::metadata(project).and_then(|m| m.modified()) {
+        Ok(proj_time) if auto_time <= proj_time => None,
+        _ => Some(auto),
+    }
+}
+
 /// Application settings persisted outside of any project.
 ///
 /// Kept deliberately small: the chrome theme plus the cheaply captured window
@@ -387,6 +463,15 @@ pub struct AppSettings {
         skip_serializing_if = "structural_model::ifc_import::IfcImportPrefs::is_default"
     )]
     pub ifc_import: structural_model::ifc_import::IfcImportPrefs,
+    /// Typical beam-load template library (L1): cross-project reuse,
+    /// deliberately not in the project file (DXF layer-map precedent).
+    /// Additive: absent → empty; written only when non-empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beam_load_templates: Vec<structural_model::loads::BeamLoadTemplate>,
+    /// Autosave / crash-recovery preferences (L1).  Additive: absent
+    /// → defaults (on, 5 min); written only when non-default.
+    #[serde(default, skip_serializing_if = "AutosavePrefs::is_default")]
+    pub autosave: AutosavePrefs,
 }
 
 impl AppSettings {
@@ -403,6 +488,11 @@ impl AppSettings {
         self.dxf = self.dxf.sanitized();
         self.table_import = self.table_import.sanitized();
         self.ifc_import = self.ifc_import.sanitized();
+        self.autosave = self.autosave.sanitized();
+        // Drop invalid / duplicate-named templates from a hand-edited file.
+        let mut seen = std::collections::HashSet::new();
+        self.beam_load_templates
+            .retain(|t| t.validate().is_ok() && seen.insert(t.name.trim().to_ascii_lowercase()));
         self
     }
 
@@ -447,6 +537,8 @@ impl Default for AppSettings {
             dxf: Default::default(),
             table_import: Default::default(),
             ifc_import: Default::default(),
+            beam_load_templates: Vec::new(),
+            autosave: Default::default(),
         }
     }
 }
@@ -768,6 +860,8 @@ mod tests {
             dxf: Default::default(),
             table_import: Default::default(),
             ifc_import: Default::default(),
+            beam_load_templates: Vec::new(),
+            autosave: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -905,6 +999,8 @@ mod tests {
             dxf: Default::default(),
             table_import: Default::default(),
             ifc_import: Default::default(),
+            beam_load_templates: Vec::new(),
+            autosave: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -1069,6 +1165,8 @@ mod tests {
                 dxf: Default::default(),
                 table_import: Default::default(),
                 ifc_import: Default::default(),
+                beam_load_templates: Vec::new(),
+                autosave: Default::default(),
             },
         )
         .unwrap();
@@ -1241,6 +1339,8 @@ mod tests {
                 dxf: Default::default(),
                 table_import: Default::default(),
                 ifc_import: Default::default(),
+                beam_load_templates: Vec::new(),
+                autosave: Default::default(),
             },
         )
         .unwrap();
@@ -1549,5 +1649,63 @@ mod tests {
         }
         .sanitized();
         assert_eq!(odd.font_scale, Some(1.1));
+    }
+    /// L1: autosave prefs + beam-load templates are additive
+    /// (defaults write nothing, old files load as defaults) and
+    /// round-trip; recovery candidate needs a newer autosave.
+    #[test]
+    fn l1_autosave_and_templates_additive() {
+        let json = serde_json::to_string(&AppSettings::default()).unwrap();
+        assert!(!json.contains("autosave"), "{json}");
+        assert!(!json.contains("beam_load_templates"), "{json}");
+        let old: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(old.autosave.enabled);
+        assert_eq!(old.autosave.interval_min, 5.0);
+        assert!(old.beam_load_templates.is_empty());
+
+        let dir = std::env::temp_dir().join("test_settings_l1");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let mut settings = AppSettings::default();
+        settings.autosave = AutosavePrefs {
+            enabled: false,
+            interval_min: 2.5,
+        };
+        settings
+            .beam_load_templates
+            .push(structural_model::loads::BeamLoadTemplate {
+                name: "T1".into(),
+                items: vec![structural_model::loads::TemplateLoad::default()],
+            });
+        save_settings(&path, &settings).unwrap();
+        let (loaded, warning) = load_settings_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded, settings);
+        // Interval clamp.
+        assert_eq!(
+            AutosavePrefs {
+                enabled: true,
+                interval_min: 999.0
+            }
+            .sanitized()
+            .interval_min,
+            120.0
+        );
+
+        // Recovery: no autosave -> None; autosave newer -> Some;
+        // project newer -> None.
+        let proj = dir.join("桥.saproject");
+        assert_eq!(recovery_candidate(&proj), None);
+        std::fs::write(&proj, "old").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let auto = autosave_path_for(&proj);
+        assert_eq!(auto.file_name().unwrap(), "桥.autosave.saproject");
+        std::fs::write(&auto, "new").unwrap();
+        assert_eq!(recovery_candidate(&proj), Some(auto.clone()));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&proj, "newer").unwrap();
+        assert_eq!(recovery_candidate(&proj), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

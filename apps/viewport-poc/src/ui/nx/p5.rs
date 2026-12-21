@@ -14,8 +14,9 @@ use egui;
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::edit_model::{EditModel, LoadCaseId};
 use viewport_poc::loads::{
-    BeamSectionTemperature, ComboExt, ComboKind, ElementTemperature, LoadDir, LoadsData, NodalMass,
-    SpecifiedDisplacement, SystemTemperature, TemperatureGradient, TrapezoidLoad,
+    BeamLoadTemplate, BeamSectionTemperature, ComboExt, ComboKind, ElementTemperature, LoadDir,
+    LoadsData, NodalMass, SpecifiedDisplacement, SystemTemperature, TemperatureGradient,
+    TemplateLoad, TemplateLoadKind, TrapezoidLoad,
 };
 use viewport_poc::units::Quantity;
 
@@ -34,6 +35,8 @@ pub enum LoadTool {
     Gradient,
     SectionTemp,
     Trapezoid,
+    LineBeam,
+    TypicalBeam,
     Settlement,
     NodalMass,
     ComboType,
@@ -41,12 +44,14 @@ pub enum LoadTool {
 
 impl LoadTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [LoadTool; 8] = [
+    pub const ALL: [LoadTool; 10] = [
         LoadTool::SystemTemp,
         LoadTool::ElementTemp,
         LoadTool::Gradient,
         LoadTool::SectionTemp,
         LoadTool::Trapezoid,
+        LoadTool::LineBeam,
+        LoadTool::TypicalBeam,
         LoadTool::Settlement,
         LoadTool::NodalMass,
         LoadTool::ComboType,
@@ -59,6 +64,8 @@ impl LoadTool {
             LoadTool::Gradient => "Temperature Gradient",
             LoadTool::SectionTemp => "Beam Section Temperatures",
             LoadTool::Trapezoid => "Element Beam Loads (Trapezoidal)",
+            LoadTool::LineBeam => "Line Beam Loads",
+            LoadTool::TypicalBeam => "Typical Beam Loads",
             LoadTool::Settlement => "Specified Displacements (Load Case)",
             LoadTool::NodalMass => "Nodal Masses",
             LoadTool::ComboType => "Load Combination Type",
@@ -84,6 +91,14 @@ pub struct LoadDraft {
     pub dir: LoadDir,
     pub xi: [f64; 2],
     pub q: [f64; 2],
+    /// L1 projected load (Global directions only).
+    pub projected: bool,
+    /// L1 line load: uniform (full span, q2 = q1) vs trapezoidal.
+    pub line_uniform: bool,
+    /// L1 typical template being edited / applied.
+    pub template_name: String,
+    pub template_items: Vec<TemplateLoad>,
+    pub template_sel: Option<usize>,
     pub disp: [Option<f64>; 6],
     pub mass: [f64; 6],
     pub combo: Option<LoadCaseId>,
@@ -108,9 +123,22 @@ impl LoadDraft {
             sec_h: 0.5,
             t_top: 25.0,
             t_bottom: 5.0,
-            dir: LoadDir::GlobalY,
-            xi: [0.2, 0.8],
+            dir: if tool == LoadTool::LineBeam {
+                LoadDir::GlobalZ
+            } else {
+                LoadDir::GlobalY
+            },
+            xi: if tool == LoadTool::LineBeam {
+                [0.0, 1.0]
+            } else {
+                [0.2, 0.8]
+            },
             q: [-10.0e3, -20.0e3],
+            projected: false,
+            line_uniform: true,
+            template_name: String::new(),
+            template_items: vec![TemplateLoad::default()],
+            template_sel: None,
             disp: [None, Some(-0.01), None, None, None, None],
             mass: [1000.0, 1000.0, 1000.0, 0.0, 0.0, 0.0],
             combo: None,
@@ -140,6 +168,13 @@ impl ViewportApp {
             if let Some(c) = d.combo {
                 load_combo_into(model, c, &mut d);
             }
+        }
+        if tool == LoadTool::TypicalBeam
+            && let Some(t) = self.beam_load_templates.first()
+        {
+            d.template_sel = Some(0);
+            d.template_name = t.name.clone();
+            d.template_items = t.items.clone();
         }
         self.p5.draft = Some(d);
     }
@@ -196,6 +231,14 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut open = true;
     let (mut apply, mut remove, mut close) = (false, false, false);
     let mut reload_combo = None;
+    // L1: template-library actions + rule-selector shortcut.
+    let template_names: Vec<String> = app
+        .beam_load_templates
+        .iter()
+        .map(|t| t.name.clone())
+        .collect();
+    let (mut save_template, mut delete_template, mut open_rule) = (false, false, false);
+    let mut load_template: Option<usize> = None;
     // P7: RS and moving-load cases usable as combination terms.
     let dyn_cases: Vec<(viewport_poc::moving::DynSource, u32, String)> = model
         .analysis_control()
@@ -307,10 +350,148 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.end_row();
                         }
                     });
+                    ui.add_enabled_ui(d.dir.global_vector().is_some(), |ui| {
+                        ui.checkbox(&mut d.projected, tr("Projected (per projected length)"))
+                            .on_hover_text(tr(
+                                "Partial: Global directions only. w is per unit length projected onto the plane normal to the load direction (snow-load convention), scaled by sqrt(1-(axis.n)^2) per member.",
+                            ));
+                    });
                     ui.label(theme::small(trf!(
-                        "Relative distances; w in {} per member length (no projection).", "相对距离；w 单位为 {}，按构件长度（不投影）。",
+                        "Relative distances; w in {} per member length (projected: per projected length).", "相对距离；w 单位为 {}，按构件长度（投影时按投影长度）。",
                         u.label(Quantity::ForcePerLength)
                     )));
+                }
+                LoadTool::LineBeam => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.radio_value(&mut d.line_uniform, true, tr("Uniform"));
+                        ui.radio_value(&mut d.line_uniform, false, tr("Trapezoidal"));
+                        if ui.button(tr("Select by Rule…")).clicked() {
+                            open_rule = true;
+                        }
+                    });
+                    egui::ComboBox::from_label(tr("Direction"))
+                        .selected_text(trs(d.dir.label()))
+                        .show_ui(ui, |ui| {
+                            for k in LoadDir::ALL {
+                                ui.selectable_value(&mut d.dir, k, trs(k.label()));
+                            }
+                        });
+                    egui::Grid::new("p5_line").num_columns(3).show(ui, |ui| {
+                        for (i, n) in ["x1 / L, w1", "x2 / L, w2"].iter().enumerate() {
+                            ui.label(trs(*n));
+                            ui.add_enabled_ui(!d.line_uniform, |ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut d.xi[i])
+                                        .speed(0.01)
+                                        .range(0.0..=1.0),
+                                );
+                            });
+                            ui.add_enabled_ui(!(d.line_uniform && i == 1), |ui| {
+                                num_field(ui, &u, Quantity::ForcePerLength, &mut d.q[i], 10.0);
+                            });
+                            ui.end_row();
+                        }
+                    });
+                    ui.add_enabled_ui(d.dir.global_vector().is_some(), |ui| {
+                        ui.checkbox(&mut d.projected, tr("Projected (per projected length)"));
+                    });
+                    ui.label(theme::small(tr(
+                        "One parameter set applied to every selected element (selection or Select by Rule) as one undo step. Delete removes beam loads of the selection in this case.",
+                    )));
+                }
+                LoadTool::TypicalBeam => {
+                    ui.horizontal_wrapped(|ui| {
+                        let sel = d
+                            .template_sel
+                            .and_then(|i| template_names.get(i).cloned())
+                            .unwrap_or_else(|| "(new)".to_string());
+                        egui::ComboBox::from_label(tr("Template"))
+                            .selected_text(trs(sel))
+                            .show_ui(ui, |ui| {
+                                for (i, n) in template_names.iter().enumerate() {
+                                    if ui
+                                        .selectable_label(d.template_sel == Some(i), trs(n))
+                                        .clicked()
+                                    {
+                                        load_template = Some(i);
+                                    }
+                                }
+                            });
+                        if ui.button(tr("Select by Rule…")).clicked() {
+                            open_rule = true;
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("Name"));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut d.template_name)
+                                .desired_width(160.0),
+                        );
+                        save_template = ui.button(tr("Save template")).clicked();
+                        delete_template = ui
+                            .add_enabled(d.template_sel.is_some(), egui::Button::new(tr("Delete template")))
+                            .clicked();
+                    });
+                    let mut rm_item = None;
+                    for (i, it) in d.template_items.iter_mut().enumerate() {
+                        ui.horizontal_wrapped(|ui| {
+                            egui::ComboBox::from_id_salt(("p5_tpl_kind", i))
+                                .selected_text(trs(it.kind.label()))
+                                .show_ui(ui, |ui| {
+                                    for k in TemplateLoadKind::ALL {
+                                        ui.selectable_value(&mut it.kind, k, trs(k.label()));
+                                    }
+                                });
+                            egui::ComboBox::from_id_salt(("p5_tpl_dir", i))
+                                .selected_text(trs(it.dir.label()))
+                                .show_ui(ui, |ui| {
+                                    for k in LoadDir::ALL {
+                                        ui.selectable_value(&mut it.dir, k, trs(k.label()));
+                                    }
+                                });
+                            ui.label("x1");
+                            ui.add(egui::DragValue::new(&mut it.xi1).speed(0.01).range(0.0..=1.0));
+                            ui.add_enabled_ui(it.kind != TemplateLoadKind::Point, |ui| {
+                                ui.label("x2");
+                                ui.add(
+                                    egui::DragValue::new(&mut it.xi2).speed(0.01).range(0.0..=1.0),
+                                );
+                            });
+                            let qty = if it.kind == TemplateLoadKind::Point {
+                                Quantity::Force
+                            } else {
+                                Quantity::ForcePerLength
+                            };
+                            ui.label("w1");
+                            num_field(ui, &u, qty, &mut it.q1, 10.0);
+                            ui.add_enabled_ui(it.kind == TemplateLoadKind::Trapezoid, |ui| {
+                                ui.label("w2");
+                                num_field(ui, &u, Quantity::ForcePerLength, &mut it.q2, 10.0);
+                            });
+                            ui.add_enabled_ui(
+                                it.dir.global_vector().is_some()
+                                    && it.kind != TemplateLoadKind::Point,
+                                |ui| {
+                                    ui.checkbox(&mut it.projected, tr("Projected"));
+                                },
+                            );
+                            if ui.button("\u{2716}").clicked() {
+                                rm_item = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = rm_item {
+                        d.template_items.remove(i);
+                    }
+                    if ui.button(tr("Add load item")).clicked() {
+                        d.template_items.push(TemplateLoad::default());
+                    }
+                    ui.label(
+                        theme::small(tr(
+                            "Templates are stored in the app settings (cross-project). Apply expands the template into ordinary beam loads on the selected elements, one undo step. Partial: no binding afterwards — editing the template does not update loads already applied. Delete removes beam loads of the selection in this case.",
+                        ))
+                        .color(ui.visuals().warn_fg_color),
+                    );
                 }
                 LoadTool::Settlement => {
                     egui::Grid::new("p5_disp").num_columns(3).show(ui, |ui| {
@@ -437,6 +618,56 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if let (Some(c), Some(model)) = (reload_combo, app.project.model.as_ref()) {
         load_combo_into(model, c, &mut d);
     }
+    if let Some(i) = load_template
+        && let Some(t) = app.beam_load_templates.get(i)
+    {
+        d.template_sel = Some(i);
+        d.template_name = t.name.clone();
+        d.template_items = t.items.clone();
+    }
+    if save_template {
+        let t = BeamLoadTemplate {
+            name: d.template_name.trim().to_string(),
+            items: d.template_items.clone(),
+        };
+        match t.validate() {
+            Ok(()) => {
+                if let Some(slot) = app
+                    .beam_load_templates
+                    .iter_mut()
+                    .find(|x| x.name.eq_ignore_ascii_case(&t.name))
+                {
+                    *slot = t.clone();
+                } else {
+                    app.beam_load_templates.push(t.clone());
+                }
+                d.template_sel = app
+                    .beam_load_templates
+                    .iter()
+                    .position(|x| x.name.eq_ignore_ascii_case(&t.name));
+                app.persist_settings();
+                app.messages.push(AppMessage::info(trf!(
+                    "Saved beam-load template \"{}\"",
+                    "已保存梁荷载模板“{}”",
+                    t.name
+                )));
+            }
+            Err(e) => app.messages.push(AppMessage::error(e)),
+        }
+    }
+    if delete_template
+        && let Some(i) = d.template_sel
+        && i < app.beam_load_templates.len()
+    {
+        let gone = app.beam_load_templates.remove(i);
+        d.template_sel = None;
+        app.persist_settings();
+        app.messages.push(AppMessage::info(trf!(
+            "Deleted beam-load template \"{}\"",
+            "已删除梁荷载模板“{}”",
+            gone.name
+        )));
+    }
     if apply || remove {
         let label = format!(
             "{} {}",
@@ -446,11 +677,54 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         let dd = d.clone();
         let ns: Vec<u32> = nodes.iter().map(|n| n.0).collect();
         let ms: Vec<u32> = members.iter().map(|m| m.0).collect();
+        let member_ids = members.clone();
         app.commit_prop(label, move |m| {
-            m.edit_loads(|l| apply_draft(l, &dd, case.0, &ns, &ms, apply))
+            if apply && dd.tool == LoadTool::LineBeam {
+                let (xi1, xi2, q2) = if dd.line_uniform {
+                    (0.0, 1.0, dd.q[0])
+                } else {
+                    (dd.xi[0], dd.xi[1], dd.q[1])
+                };
+                m.apply_line_load(
+                    &member_ids,
+                    case,
+                    dd.dir,
+                    xi1,
+                    xi2,
+                    dd.q[0],
+                    q2,
+                    dd.projected,
+                )?;
+                Ok(())
+            } else if apply && dd.tool == LoadTool::TypicalBeam {
+                let t = BeamLoadTemplate {
+                    name: if dd.template_name.trim().is_empty() {
+                        "Typical".to_string()
+                    } else {
+                        dd.template_name.trim().to_string()
+                    },
+                    items: dd.template_items.clone(),
+                };
+                m.apply_beam_load_template(&member_ids, case, &t)?;
+                Ok(())
+            } else if !apply && matches!(dd.tool, LoadTool::LineBeam | LoadTool::TypicalBeam) {
+                m.edit_loads(|l| {
+                    l.trapezoids
+                        .retain(|t| !(t.case == case.0 && ms.contains(&t.member)));
+                })?;
+                for id in &member_ids {
+                    m.clear_member_point_loads(*id)?;
+                }
+                Ok(())
+            } else {
+                m.edit_loads(|l| apply_draft(l, &dd, case.0, &ns, &ms, apply))
+            }
         });
     }
     app.p5.draft = (open && !close).then_some(d);
+    if open_rule {
+        app.open_select_tool(super::select::SelectTool::ByRule);
+    }
 }
 
 /// Apply (or delete) the draft.  Pure, unit-tested.
@@ -528,8 +802,17 @@ pub(crate) fn apply_draft(
                     xi2: d.xi[1],
                     q1: d.q[0],
                     q2: d.q[1],
+                    projected: d.projected,
                 }));
             } else {
+                l.trapezoids
+                    .retain(|t| !(t.case == case && on_sel(t.member)));
+            }
+        }
+        // L1 line / typical loads apply at model level (see
+        // show_windows); the draft path only deletes trapezoids.
+        LoadTool::LineBeam | LoadTool::TypicalBeam => {
+            if !add {
                 l.trapezoids
                     .retain(|t| !(t.case == case && on_sel(t.member)));
             }
@@ -682,7 +965,16 @@ pub(crate) fn load_rows(
                     vec![
                         t.member.to_string(),
                         cn(t.case),
-                        s(t.dir.label()),
+                        s(if t.projected {
+                            match t.dir.label() {
+                                "Global X" => "Global X (proj.)",
+                                "Global Y" => "Global Y (proj.)",
+                                "Global Z" => "Global Z (proj.)",
+                                other => other,
+                            }
+                        } else {
+                            t.dir.label()
+                        }),
                         fmt_num(t.xi1),
                         fmt_num(t.xi2),
                         fmt_num(u.to_display(Quantity::ForcePerLength, t.q1)),
@@ -1123,7 +1415,7 @@ pub(crate) fn result_rows(
 // ── Debug-only screenshot scenarios ─────────────────────────────────────
 
 /// `NX_P5_DEMO=<scenario>` (debug builds only) stages a screenshot:
-/// `temperature`, `envelope`, `rigid`.
+/// `temperature`, `envelope`, `rigid`, `line`, `typical` (L1).
 #[cfg(debug_assertions)]
 pub(crate) fn apply_demo(app: &mut ViewportApp) {
     use crate::ui::nx::panes::TableKind;
@@ -1204,6 +1496,7 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                         xi2: 0.75,
                         q1: -20.0e3,
                         q2: -40.0e3,
+                        projected: false,
                     })
                 })?;
                 m.set_active_case(wl)?;
@@ -1288,6 +1581,35 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
             app.display.mode = viewport_poc::display::ResultViewMode::Deformed;
             app.display.show_undeformed = true;
             app.table_kind = TableKind::ResultReaction;
+        }
+        "line" | "typical" => {
+            if let Some(t) =
+                crate::ui::nx::registry::tab_for_module(crate::ui::module::WorkModule::Load)
+            {
+                app.nx_tab = t;
+            }
+            app.module = crate::ui::module::WorkModule::Load;
+            app.selected.clear();
+            for m in &members {
+                app.selected.add_member(MemberId(*m));
+            }
+            if scenario == "typical" {
+                app.beam_load_templates = vec![BeamLoadTemplate {
+                    name: "DEMO-TYP".into(),
+                    items: vec![
+                        TemplateLoad::default(),
+                        TemplateLoad {
+                            kind: TemplateLoadKind::Point,
+                            xi1: 0.5,
+                            q1: -20_000.0,
+                            ..TemplateLoad::default()
+                        },
+                    ],
+                }];
+                app.open_load_tool(LoadTool::TypicalBeam);
+            } else {
+                app.open_load_tool(LoadTool::LineBeam);
+            }
         }
         _ => {}
     }

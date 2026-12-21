@@ -1769,6 +1769,40 @@ pub enum AiCommand {
         #[serde(default)]
         case_id: Option<u32>,
     },
+    /// L1 line beam load on many elements at once (kN/m): uniform
+    /// (`q2` omitted = `q1`, full span when xi omitted) or
+    /// trapezoidal; `dir` is `local_x|local_y|local_z|global_x|
+    /// global_y|global_z` (default global_z); `projected` (Global
+    /// subset) makes q per projected length.  Active case unless
+    /// `case_id` given.
+    LineLoad {
+        elements: Vec<ElemRef>,
+        #[serde(default)]
+        dir: Option<String>,
+        #[serde(default)]
+        xi1: Option<f64>,
+        #[serde(default)]
+        xi2: Option<f64>,
+        q1: f64,
+        #[serde(default)]
+        q2: Option<f64>,
+        #[serde(default)]
+        projected: Option<bool>,
+        #[serde(default)]
+        case_id: Option<u32>,
+    },
+    /// L1 self-weight switch + factor + direction of a load case
+    /// (default: active case; defaults factor 1.0, direction -Z).
+    SetSelfWeight {
+        #[serde(default)]
+        case_id: Option<u32>,
+        #[serde(default)]
+        enabled: Option<bool>,
+        #[serde(default)]
+        factor: Option<f64>,
+        #[serde(default)]
+        direction: Option<[f64; 3]>,
+    },
     /// Configure one analysis type (round 2).  `kind`: `linear` /
     /// `p_delta` / `buckling` / `modal` / `nonlinear` /
     /// `construction_stages`.  Only the fields relevant to the kind
@@ -2192,6 +2226,8 @@ impl AiCommand {
             AiCommand::ElementLoad { .. } => "element_load",
             AiCommand::DeleteElements { .. } => "delete_elements",
             AiCommand::ScaleLoads { .. } => "scale_loads",
+            AiCommand::LineLoad { .. } => "line_load",
+            AiCommand::SetSelfWeight { .. } => "set_self_weight",
             AiCommand::SetAnalysis { .. } => "set_analysis",
             AiCommand::CreateCombination { .. } => "create_combination",
             AiCommand::ModifyCombination { .. } => "modify_combination",
@@ -2275,6 +2311,18 @@ fn allowed_fields(op: &str) -> Option<&'static [&'static str]> {
         "element_load" => &["op", "element", "qx", "qy", "qz"],
         "delete_elements" => &["op", "elements", "plates"],
         "scale_loads" => &["op", "factor", "case_id"],
+        "line_load" => &[
+            "op",
+            "elements",
+            "dir",
+            "xi1",
+            "xi2",
+            "q1",
+            "q2",
+            "projected",
+            "case_id",
+        ],
+        "set_self_weight" => &["op", "case_id", "enabled", "factor", "direction"],
         "set_analysis" => &[
             "op",
             "kind",
@@ -2747,6 +2795,60 @@ fn validate_command_shape(cmd: &AiCommand) -> Result<(), String> {
         AiCommand::ScaleLoads { factor, .. } => {
             if !factor.is_finite() || factor.abs() > 100.0 {
                 return Err(tr("factor must be finite within ±100").to_string());
+            }
+            Ok(())
+        }
+        AiCommand::LineLoad {
+            elements,
+            dir,
+            xi1,
+            xi2,
+            q1,
+            q2,
+            ..
+        } => {
+            check_id_list(elements.len())?;
+            if let Some(d) = dir
+                && !matches!(
+                    d.as_str(),
+                    "local_x" | "local_y" | "local_z" | "global_x" | "global_y" | "global_z"
+                )
+            {
+                return Err(trf!(
+                    "unknown line_load dir \"{d}\" (local_x/local_y/local_z/global_x/global_y/global_z)",
+                    "未知 line_load 方向“{d}”（local_x/local_y/local_z/global_x/global_y/global_z）"
+                ));
+            }
+            let (x1, x2) = (xi1.unwrap_or(0.0), xi2.unwrap_or(1.0));
+            if !(0.0..=1.0).contains(&x1) || !(0.0..=1.0).contains(&x2) || x2 <= x1 {
+                return Err(tr("line_load needs 0 ≤ xi1 < xi2 ≤ 1").to_string());
+            }
+            finite(*q1, "q1", MAX_LOAD)?;
+            if let Some(q) = q2 {
+                finite(*q, "q2", MAX_LOAD)?;
+            }
+            Ok(())
+        }
+        AiCommand::SetSelfWeight {
+            enabled,
+            factor,
+            direction,
+            ..
+        } => {
+            if enabled.is_none() && factor.is_none() && direction.is_none() {
+                return Err(
+                    tr("set_self_weight needs enabled, factor and/or direction").to_string()
+                );
+            }
+            if let Some(f) = factor
+                && (!f.is_finite() || f.abs() > 100.0)
+            {
+                return Err(tr("factor must be finite within ±100").to_string());
+            }
+            if let Some(d) = direction {
+                if d.iter().any(|v| !v.is_finite()) || d.iter().all(|v| *v == 0.0) {
+                    return Err(tr("direction must be finite and non-zero").to_string());
+                }
             }
             Ok(())
         }
@@ -4092,6 +4194,90 @@ pub fn apply_batch_with_mesh(
                     "将 {} 条荷载（工况 {}）乘以 {factor}",
                     n,
                     case.0
+                ));
+            }
+            AiCommand::LineLoad {
+                elements,
+                dir,
+                xi1,
+                xi2,
+                q1,
+                q2,
+                projected,
+                case_id,
+            } => {
+                let ids = resolve_elems(&m, &elem_refs, elements, &resolve_elem).map_err(step)?;
+                let case = case_id.map(LoadCaseId).unwrap_or_else(|| m.active_case());
+                let load_dir = match dir.as_deref().unwrap_or("global_z") {
+                    "local_x" => structural_model::loads::LoadDir::LocalX,
+                    "local_y" => structural_model::loads::LoadDir::LocalY,
+                    "local_z" => structural_model::loads::LoadDir::LocalZ,
+                    "global_x" => structural_model::loads::LoadDir::GlobalX,
+                    "global_y" => structural_model::loads::LoadDir::GlobalY,
+                    _ => structural_model::loads::LoadDir::GlobalZ,
+                };
+                let n = m
+                    .apply_line_load(
+                        &ids,
+                        case,
+                        load_dir,
+                        xi1.unwrap_or(0.0),
+                        xi2.unwrap_or(1.0),
+                        q1 * 1000.0,
+                        q2.unwrap_or(*q1) * 1000.0,
+                        projected.unwrap_or(false),
+                    )
+                    .map_err(|e| step(e.message()))?;
+                lines.push(trf!(
+                    "Line load on {} element(s): {} q1={q1} q2={} kN/m{} (case {})",
+                    "线荷载施加于 {} 个单元：{} q1={q1} q2={} kN/m{}（工况 {}）",
+                    n,
+                    load_dir.label(),
+                    q2.unwrap_or(*q1),
+                    if projected.unwrap_or(false) {
+                        tr(" projected")
+                    } else {
+                        ""
+                    },
+                    case.0
+                ));
+            }
+            AiCommand::SetSelfWeight {
+                case_id,
+                enabled,
+                factor,
+                direction,
+            } => {
+                let case = case_id.map(LoadCaseId).unwrap_or_else(|| m.active_case());
+                let cur = m.load_case(case).cloned().ok_or_else(|| {
+                    step(trf!(
+                        "load case {} does not exist",
+                        "荷载工况 {} 不存在",
+                        case.0
+                    ))
+                })?;
+                if let Some(on) = enabled {
+                    m.set_case_self_weight(case, *on)
+                        .map_err(|e| step(e.message()))?;
+                }
+                let f = factor.unwrap_or(cur.self_weight_factor);
+                let d = direction.unwrap_or(cur.self_weight_dir);
+                m.set_case_self_weight_params(case, f, d)
+                    .map_err(|e| step(e.message()))?;
+                let after = m.load_case(case).unwrap();
+                lines.push(trf!(
+                    "Self weight of case {}: {} factor {} direction [{}, {}, {}]",
+                    "工况 {} 自重：{} 系数 {} 方向 [{}, {}, {}]",
+                    case.0,
+                    if after.self_weight {
+                        tr("on")
+                    } else {
+                        tr("off")
+                    },
+                    after.self_weight_factor,
+                    after.self_weight_dir[0],
+                    after.self_weight_dir[1],
+                    after.self_weight_dir[2]
                 ));
             }
             AiCommand::SetAnalysis { .. } => {
@@ -6795,6 +6981,8 @@ Commands (\"op\" plus fields; no other fields are allowed):\n\
 - element_load {{element, qx?, qy?, qz?}} (uniform, local axes; all zero clears)\n\
 - delete_elements {{elements?: [ids/refs], plates?: [plate ids]}}\n\
 - scale_loads {{factor, case_id?}}\n\
+- line_load {{elements: [ids/refs], dir?: \"local_x\"|\"local_y\"|\"local_z\"|\"global_x\"|\"global_y\"|\"global_z\" (default global_z), xi1?, xi2? (relative, default 0..1), q1 (kN/m), q2? (default q1), projected? (q per projected length, global dirs), case_id?}} (batch line load, active case by default)\n\
+- set_self_weight {{case_id?, enabled?, factor? (default 1), direction?: [x,y,z] (default [0,0,-1])}}\n\
 - set_analysis {{kind: \"linear\"|\"p_delta\"|\"buckling\"|\"modal\"|\"nonlinear\"|\"construction_stages\", enabled?, n_modes?, max_iterations?, tolerance?, terms?: [{{case_id, factor, constant?}}] (buckling/p_delta reference loads), control?: \"load\"|\"displacement\"|\"arc_length\", steps?, target_lambda?, target_disp_m?, pattern_case_id?, gravity_case_id?, control_node?, control_dir?: \"x\"|\"y\"|\"z\", stage_mode? (nonlinear), creep?, shrinkage?, auto_steps? (construction_stages)}} — only fields relevant to the kind\n\
 - create_combination {{name, terms: [{{case_id, factor}}], ref?}}\n\
 - modify_combination {{combination_id? or name?, new_name?, terms?}}\n\
@@ -7192,6 +7380,44 @@ mod tests {
         // Original untouched (dry-run semantics).
         assert_eq!(model.n_nodes(), 4);
         assert_eq!(new_model.n_nodes(), 5);
+    }
+
+    #[test]
+    fn l1_line_load_and_set_self_weight() {
+        let model = fixture_model();
+        let batch = parse_batch_json(
+            r#"{"commands":[
+                {"op":"line_load","elements":[0,1],"dir":"global_z","q1":-12,"projected":true},
+                {"op":"set_self_weight","enabled":true,"factor":1.1,"direction":[0,0,-2]}
+            ]}"#,
+        )
+        .unwrap();
+        assert!(batch.has_mutations());
+        let (new_model, outcome) = apply_batch(&model, &batch).unwrap();
+        assert_eq!(outcome.lines.len(), 2);
+        assert_eq!(new_model.loads().trapezoids.len(), 2);
+        assert!(
+            new_model
+                .loads()
+                .trapezoids
+                .iter()
+                .all(|t| t.projected && t.q1 == -12_000.0)
+        );
+        let case = &new_model.load_cases()[0];
+        assert!(case.self_weight);
+        assert!((case.self_weight_factor - 1.1).abs() < 1e-12);
+        assert_eq!(case.self_weight_dir, [0.0, 0.0, -1.0]);
+        // Original untouched; bad shapes rejected at parse.
+        assert!(model.loads().trapezoids.is_empty());
+        for bad in [
+            r#"{"commands":[{"op":"line_load","elements":[0],"dir":"up","q1":-1}]}"#,
+            r#"{"commands":[{"op":"line_load","elements":[],"q1":-1}]}"#,
+            r#"{"commands":[{"op":"set_self_weight"}]}"#,
+            r#"{"commands":[{"op":"set_self_weight","direction":[0,0,0]}]}"#,
+            r#"{"commands":[{"op":"line_load","elements":[0],"q1":-1,"bogus":1}]}"#,
+        ] {
+            assert!(parse_batch_json(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

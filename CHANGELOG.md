@@ -11,6 +11,36 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+### 荷载快赢 L1（线/标准梁荷载 + 自重系数方向 + 投影 + 自动保存）Load quick wins L1
+
+- **Line Beam Loads**（partial）：均布/梯形参数一次填，施加到
+  选择集/规则选择的梁链，整批一步撤销，可选投影；施加后
+  不保留命名定义。
+- **Typical Beam Loads**（partial）：模板库存应用设置
+  （跨项目，additive serde），相对位置均布/梯形/集中项展开
+  为普通梁荷载（无新求解器类型）；展开后无绑定，改模板不
+  回改已施加荷载。
+- **自重系数+方向**：逐工况 factor（默认 1.0）+方向向量
+  （默认 −Z）GUI 可编辑可重置，杆件/板/实体三通路统一乘
+  系数，项目文件 additive 向后兼容；MGT `SELFWEIGHT`
+  gx/gy/gz 按系数×方向导入导出（−1.1 不再读作 −1）。
+  partial：索自重仅 −Z 分量，施工阶段共用首个自重工况向量。
+- **投影荷载**（partial，Global 子集）：Element/Line/Typical
+  梯形与均布可勾选投影，q 按投影长度计、逐单元乘
+  √(1−(axis·n)²)（照壳 ProjectedGlobalZ 先例）；弯矩荷载
+  移 L2，load-case type 不做。
+- **自动保存+崩溃恢复**：默认开、间隔默认 5 分钟（均 GUI
+  可编辑可重置），脏模型写项目旁 `.autosave.saproject`
+  （未命名写配置目录）；启动发现更新的自动保存提示
+  恢复/丢弃/稍后，绝不自动覆盖。
+- **deferred 注记**：水化热簇（13 条）、轨道簇（3 条）、
+  多窗口组（8 条）标 deferred（yan 2026-12-21）；Panel Zone
+  维持占位，Rating 不变。
+- AI `line_load`（多单元）+ `set_self_weight`，预览确认、
+  原子一步撤销。
+- 命令 335 → 337，注册表 136/263/162（561）→
+  136/265/160（561）。
+
 ### 后处理对比校核 PP4b（外部对比 + 合理性检查 + Civil 校准）Post-processing PP4b
 
 - **外部结果对比**（partial）：CSV/TSV/文本表导入

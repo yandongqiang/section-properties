@@ -7,9 +7,12 @@ use std::collections::HashMap;
 use structural_analysis::{Dof3D, FrameModel3D};
 
 use super::{
-    EditError, EditMember, EditModel, LoadCaseId, MemberId, NodeId, PARALLEL_TOL, SupportSpec,
+    EditError, EditMember, EditModel, LoadCaseId, MemberId, MemberPointLoad3D, NodeId,
+    PARALLEL_TOL, SupportSpec,
 };
-use crate::loads::{DEFAULT_ALPHA, LoadsData};
+use crate::loads::{
+    BeamLoadTemplate, DEFAULT_ALPHA, LoadDir, LoadsData, TemplateLoadKind, TrapezoidLoad,
+};
 
 fn op(msg: impl Into<String>) -> EditError {
     EditError::InvalidOperation(msg.into())
@@ -224,13 +227,140 @@ impl EditModel {
             .filter(|l| l.case == case.0 && l.member == member.0)
         {
             let c = l.dir.local_components(&axes);
+            // L1 projected: q is per projected length (Global subset).
+            let pf = if l.projected {
+                l.dir.projected_factor(axes[0])
+            } else {
+                1.0
+            };
             for (k, ck) in c.iter().enumerate() {
                 if ck.abs() > 1e-14 {
-                    out.push((k, l.xi1, l.xi2, l.q1 * ck, l.q2 * ck));
+                    out.push((k, l.xi1, l.xi2, l.q1 * ck * pf, l.q2 * ck * pf));
                 }
             }
         }
         out
+    }
+
+    /// L1 *Line Beam Loads*: apply one uniform/trapezoidal line load
+    /// (parameters entered once) to every member in `members` in
+    /// `case`, as trapezoidal records (uniform = q1 == q2 over the
+    /// full span).  Validates everything first (atomic), one revision
+    /// bump; the GUI snapshot makes the batch one undo step.  Returns
+    /// the number of records created.  Selection / rule selection is
+    /// the caller's job (the existing selection set).
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_line_load(
+        &mut self,
+        members: &[MemberId],
+        case: LoadCaseId,
+        dir: LoadDir,
+        xi1: f64,
+        xi2: f64,
+        q1: f64,
+        q2: f64,
+        projected: bool,
+    ) -> Result<usize, EditError> {
+        if self.load_case(case).is_none() {
+            return Err(EditError::LoadCaseNotFound(case));
+        }
+        if members.is_empty() {
+            return Err(op("line load needs at least one selected element"));
+        }
+        for id in members {
+            if self.member(*id).is_none() {
+                return Err(EditError::MemberNotFound(*id));
+            }
+        }
+        if ![xi1, xi2, q1, q2].iter().all(|v| v.is_finite())
+            || !(0.0..=1.0).contains(&xi1)
+            || !(0.0..=1.0).contains(&xi2)
+            || xi2 <= xi1
+        {
+            return Err(op(
+                "line load needs finite values and 0 \u{2264} x1 < x2 \u{2264} 1",
+            ));
+        }
+        let n = members.len();
+        for id in members {
+            self.loads.trapezoids.push(TrapezoidLoad {
+                case: case.0,
+                member: id.0,
+                dir,
+                xi1,
+                xi2,
+                q1,
+                q2,
+                projected,
+            });
+        }
+        self.bump_revision();
+        Ok(n)
+    }
+
+    /// L1 *Typical Beam Loads*: expand `template` onto every member
+    /// in `members` in `case` as existing trapezoidal / concentrated
+    /// records (no new solver type, no binding afterwards — partial).
+    /// Validates everything first (atomic), one revision bump.
+    /// Returns the number of records created.
+    pub fn apply_beam_load_template(
+        &mut self,
+        members: &[MemberId],
+        case: LoadCaseId,
+        template: &BeamLoadTemplate,
+    ) -> Result<usize, EditError> {
+        if self.load_case(case).is_none() {
+            return Err(EditError::LoadCaseNotFound(case));
+        }
+        if members.is_empty() {
+            return Err(op("typical beam load needs at least one selected element"));
+        }
+        template.validate().map_err(op)?;
+        // Resolve axes up front so a bad member cannot half-apply.
+        let mut axes = Vec::with_capacity(members.len());
+        for id in members {
+            let m = self.member(*id).ok_or(EditError::MemberNotFound(*id))?;
+            axes.push(self.member_local_axes(m)?);
+        }
+        let mut n = 0;
+        for (id, ax) in members.iter().zip(&axes) {
+            for it in &template.items {
+                match it.kind {
+                    TemplateLoadKind::Uniform | TemplateLoadKind::Trapezoid => {
+                        self.loads.trapezoids.push(TrapezoidLoad {
+                            case: case.0,
+                            member: id.0,
+                            dir: it.dir,
+                            xi1: it.xi1,
+                            xi2: it.xi2,
+                            q1: it.q1,
+                            q2: if it.kind == TemplateLoadKind::Uniform {
+                                it.q1
+                            } else {
+                                it.q2
+                            },
+                            projected: it.projected,
+                        });
+                    }
+                    TemplateLoadKind::Point => {
+                        let c = it.dir.local_components(ax);
+                        self.member_point_loads.push((
+                            *id,
+                            MemberPointLoad3D::new(
+                                it.xi1,
+                                it.q1 * c[0],
+                                it.q1 * c[1],
+                                it.q1 * c[2],
+                            ),
+                            case,
+                        ));
+                    }
+                }
+                n += 1;
+            }
+        }
+        self.bump_revision();
+        Ok(n)
     }
 
     /// Free thermal strain and curvatures `(ε, κz, κy)` of a member in a
@@ -411,6 +541,7 @@ mod tests {
                 xi2: 1.0,
                 q1: -1.0e3,
                 q2: -1.0e3,
+                projected: false,
             })
         })
         .unwrap();
@@ -418,5 +549,280 @@ mod tests {
         // Total vertical reaction = q·L (load per member length).
         let ry = r.reaction(0, Dof3D::Uy).unwrap() + r.reaction(1, Dof3D::Uy).unwrap();
         assert!((ry - 5.0e3).abs() < 1e-6, "{ry}");
+    }
+    // ── L1 benchmarks (hand-calc) ────────────────────────────────────
+
+    fn reaction_sum(m: &EditModel, case: LoadCaseId, dof: Dof3D) -> f64 {
+        let r = solve(m, case);
+        (0..m.nodes().len())
+            .map(|i| r.reaction(i, dof).unwrap())
+            .sum()
+    }
+
+    #[test]
+    fn l1_self_weight_factor_direction_member_resultant() {
+        // Beam L=4 along X, factor 2, direction (0,1,-1)/sqrt2, so the
+        // load resultant is W*(0, sqrt2, -sqrt2), W = rho*g*A*L, and
+        // reactions are its negative.
+        let mut m = clamped();
+        let case = LoadCaseId(0);
+        m.set_case_self_weight(case, true).unwrap();
+        m.set_case_self_weight_params(case, 2.0, [0.0, 1.0, -1.0])
+            .unwrap();
+        let mem = m.members()[0].id;
+        let w = m.member_self_weight(mem).unwrap();
+        let s2 = std::f64::consts::SQRT_2;
+        let ry = reaction_sum(&m, case, Dof3D::Uy);
+        let rz = reaction_sum(&m, case, Dof3D::Uz);
+        assert!((ry + s2 * w).abs() < 1e-6 * w, "ry {ry} vs {}", -s2 * w);
+        assert!((rz - s2 * w).abs() < 1e-6 * w, "rz {rz} vs {}", s2 * w);
+        // Reset values restore the plain -Z resultant.
+        m.set_case_self_weight_params(case, 1.0, [0.0, 0.0, -1.0])
+            .unwrap();
+        assert!((reaction_sum(&m, case, Dof3D::Uz) - w).abs() < 1e-6 * w);
+        // Validation: zero direction / non-finite factor rejected.
+        assert!(m.set_case_self_weight_params(case, 1.0, [0.0; 3]).is_err());
+        assert!(
+            m.set_case_self_weight_params(case, f64::NAN, [0.0, 0.0, -1.0])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn l1_self_weight_factor_plate_and_solid_resultants() {
+        // Plate 2x1, t=0.2 default, rho=7850: W = rho*g*t*2.
+        // Factor 1.5 along -Z -> Rz sum = 1.5*W.
+        let mut m = EditModel::new();
+        let n: Vec<_> = [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ]
+        .iter()
+        .map(|p| m.add_node(p[0], p[1], p[2]).unwrap())
+        .collect();
+        m.add_plate(&n).unwrap();
+        for id in &n {
+            m.set_support(*id, SupportSpec::pinned()).unwrap();
+        }
+        m.set_case_self_weight(LoadCaseId(0), true).unwrap();
+        m.set_case_self_weight_params(LoadCaseId(0), 1.5, [0.0, 0.0, -2.0])
+            .unwrap();
+        let w = 7850.0 * m.gravity() * 0.2 * 2.0;
+        let rz = reaction_sum(&m, LoadCaseId(0), Dof3D::Uz);
+        assert!((rz - 1.5 * w).abs() < 1e-6 * w, "plate {rz} vs {}", 1.5 * w);
+
+        // Solid unit cube Hex8, V=1: W = rho*g; factor 0.5 along +X
+        // -> Rx sum = -0.5*W.
+        let mut s = EditModel::new();
+        let pts = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ];
+        let ids: Vec<_> = pts
+            .iter()
+            .map(|p| s.add_node(p[0], p[1], p[2]).unwrap())
+            .collect();
+        s.add_solid(&ids).unwrap();
+        for id in &ids {
+            s.set_support(*id, SupportSpec::pinned()).unwrap();
+        }
+        s.set_case_self_weight(LoadCaseId(0), true).unwrap();
+        s.set_case_self_weight_params(LoadCaseId(0), 0.5, [1.0, 0.0, 0.0])
+            .unwrap();
+        let ws = 7850.0 * s.gravity();
+        let rx = reaction_sum(&s, LoadCaseId(0), Dof3D::Ux);
+        assert!(
+            (rx + 0.5 * ws).abs() < 1e-6 * ws,
+            "solid {rx} vs {}",
+            -0.5 * ws
+        );
+    }
+
+    #[test]
+    fn l1_projected_load_scaling() {
+        // Member (0,0,0)->(3,0,4): L=5, axis.z=0.8.  GlobalZ q=-1000
+        // projected: factor sqrt(1-0.64)=0.6, resultant -1000*5*0.6
+        // = -3000 (q per horizontal projected length 3 m).
+        assert!((LoadDir::GlobalZ.projected_factor([0.6, 0.0, 0.8]) - 0.6).abs() < 1e-12);
+        assert_eq!(LoadDir::LocalZ.projected_factor([0.6, 0.0, 0.8]), 1.0);
+        let build = |projected: bool| {
+            let mut m = EditModel::new();
+            let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+            let b = m.add_node(3.0, 0.0, 4.0).unwrap();
+            let mem = m.add_member(a, b).unwrap();
+            m.set_support(a, SupportSpec::fixed()).unwrap();
+            m.set_support(b, SupportSpec::fixed()).unwrap();
+            m.apply_line_load(
+                &[mem],
+                LoadCaseId(0),
+                LoadDir::GlobalZ,
+                0.0,
+                1.0,
+                -1000.0,
+                -1000.0,
+                projected,
+            )
+            .unwrap();
+            m
+        };
+        let rz = reaction_sum(&build(true), LoadCaseId(0), Dof3D::Uz);
+        assert!((rz - 3000.0).abs() < 1e-6, "projected {rz}");
+        let rz = reaction_sum(&build(false), LoadCaseId(0), Dof3D::Uz);
+        assert!((rz - 5000.0).abs() < 1e-6, "plain {rz}");
+    }
+
+    #[test]
+    fn l1_line_load_batch_counts_and_atomicity() {
+        // Chain of 3 beams: one call -> 3 records; resultant 3*q*L.
+        let mut m = EditModel::new();
+        let mut prev = m.add_node(0.0, 0.0, 0.0).unwrap();
+        m.set_support(prev, SupportSpec::fixed()).unwrap();
+        let mut mems = Vec::new();
+        for i in 1..=3 {
+            let n = m.add_node(2.0 * i as f64, 0.0, 0.0).unwrap();
+            mems.push(m.add_member(prev, n).unwrap());
+            prev = n;
+        }
+        m.set_support(prev, SupportSpec::fixed()).unwrap();
+        let n = m
+            .apply_line_load(
+                &mems,
+                LoadCaseId(0),
+                LoadDir::GlobalZ,
+                0.0,
+                1.0,
+                -2000.0,
+                -2000.0,
+                false,
+            )
+            .unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(m.loads().trapezoids.len(), 3);
+        let rz = reaction_sum(&m, LoadCaseId(0), Dof3D::Uz);
+        assert!((rz - 3.0 * 2000.0 * 2.0).abs() < 1e-6, "{rz}");
+        // Bad member: nothing appended (atomic).
+        let bad = crate::edit_model::MemberId(999);
+        assert!(
+            m.apply_line_load(
+                &[mems[0], bad],
+                LoadCaseId(0),
+                LoadDir::GlobalZ,
+                0.0,
+                1.0,
+                -1.0,
+                -1.0,
+                false,
+            )
+            .is_err()
+        );
+        assert_eq!(m.loads().trapezoids.len(), 3);
+        assert!(
+            m.apply_line_load(
+                &[],
+                LoadCaseId(0),
+                LoadDir::GlobalZ,
+                0.0,
+                1.0,
+                -1.0,
+                -1.0,
+                false
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn l1_template_expansion_equivalence() {
+        // Template (uniform GlobalZ -3000 full span + point GlobalZ
+        // -5000 at xi=0.5) expanded on 2 members == manual records.
+        let template = BeamLoadTemplate {
+            name: "T1".into(),
+            items: vec![
+                crate::loads::TemplateLoad {
+                    kind: TemplateLoadKind::Uniform,
+                    dir: LoadDir::GlobalZ,
+                    xi1: 0.0,
+                    xi2: 1.0,
+                    q1: -3000.0,
+                    q2: 0.0,
+                    projected: false,
+                },
+                crate::loads::TemplateLoad {
+                    kind: TemplateLoadKind::Point,
+                    dir: LoadDir::GlobalZ,
+                    xi1: 0.5,
+                    xi2: 1.0,
+                    q1: -5000.0,
+                    q2: 0.0,
+                    projected: false,
+                },
+            ],
+        };
+        let build = || {
+            let mut m = EditModel::new();
+            let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+            let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+            let c = m.add_node(8.0, 0.0, 0.0).unwrap();
+            let m1 = m.add_member(a, b).unwrap();
+            let m2 = m.add_member(b, c).unwrap();
+            m.set_support(a, SupportSpec::fixed()).unwrap();
+            m.set_support(c, SupportSpec::fixed()).unwrap();
+            (m, m1, m2)
+        };
+        let (mut a, a1, a2) = build();
+        let n = a
+            .apply_beam_load_template(&[a1, a2], LoadCaseId(0), &template)
+            .unwrap();
+        assert_eq!(n, 4);
+        assert_eq!(a.loads().trapezoids.len(), 2);
+        assert_eq!(a.member_point_loads_all().len(), 2);
+        let (mut b, b1, b2) = build();
+        for mem in [b1, b2] {
+            b.apply_line_load(
+                &[mem],
+                LoadCaseId(0),
+                LoadDir::GlobalZ,
+                0.0,
+                1.0,
+                -3000.0,
+                -3000.0,
+                false,
+            )
+            .unwrap();
+            // Member along X: local z = global Z (beta=0).
+            b.add_member_point_load(
+                mem,
+                crate::edit_model::MemberPointLoad3D::new(0.5, 0.0, 0.0, -5000.0),
+            )
+            .unwrap();
+        }
+        for dof in [Dof3D::Ux, Dof3D::Uy, Dof3D::Uz] {
+            let (ra, rb) = (
+                reaction_sum(&a, LoadCaseId(0), dof),
+                reaction_sum(&b, LoadCaseId(0), dof),
+            );
+            assert!((ra - rb).abs() < 1e-6, "{dof:?} {ra} vs {rb}");
+        }
+        // Hand resultant: 2*(3000*4 + 5000) = 34000 upward reaction.
+        let rz = reaction_sum(&a, LoadCaseId(0), Dof3D::Uz);
+        assert!((rz - 34_000.0).abs() < 1e-6, "{rz}");
+        // Empty template rejected, nothing appended.
+        let empty = BeamLoadTemplate {
+            name: "E".into(),
+            items: vec![],
+        };
+        assert!(
+            a.apply_beam_load_template(&[a1], LoadCaseId(0), &empty)
+                .is_err()
+        );
+        assert_eq!(a.loads().trapezoids.len(), 2);
     }
 }

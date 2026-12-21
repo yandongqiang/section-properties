@@ -50,6 +50,32 @@ impl LoadDir {
         }
     }
 
+    /// Global unit vector (`None` for local directions).
+    pub fn global_vector(self) -> Option<[f64; 3]> {
+        match self {
+            LoadDir::GlobalX => Some([1.0, 0.0, 0.0]),
+            LoadDir::GlobalY => Some([0.0, 1.0, 0.0]),
+            LoadDir::GlobalZ => Some([0.0, 0.0, 1.0]),
+            _ => None,
+        }
+    }
+
+    /// L1 projected-load scale: a load specified per unit *projected*
+    /// length (projection plane normal = the global load direction, the
+    /// snow-load convention of shell `ProjectedGlobalZ`) acts per unit
+    /// member length scaled by `sqrt(1 - (axis·n)^2)`, so the resultant
+    /// is `q · L_proj`.  Local directions have no projection plane and
+    /// scale by 1 (partial: Global projection subset only).
+    pub fn projected_factor(self, member_axis: [f64; 3]) -> f64 {
+        match self.global_vector() {
+            Some(n) => {
+                let d = member_axis[0] * n[0] + member_axis[1] * n[1] + member_axis[2] * n[2];
+                (1.0 - d * d).max(0.0).sqrt()
+            }
+            None => 1.0,
+        }
+    }
+
     /// Unit vector in the member's local axes (`axes` rows = local x, y, z
     /// in global coordinates).
     pub fn local_components(self, axes: &[[f64; 3]; 3]) -> [f64; 3] {
@@ -80,6 +106,132 @@ pub struct TrapezoidLoad {
     pub q1: f64,
     /// N/m at `xi2`.
     pub q2: f64,
+    /// L1: `q1`/`q2` are per unit projected length (Global directions
+    /// only; see [`LoadDir::projected_factor`]).  Additive: absent in
+    /// older files = not projected.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub projected: bool,
+}
+
+/// L1 *Typical Beam Loads* template item kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TemplateLoadKind {
+    /// Uniform over `[xi1, xi2]` at `q1` (N/m).
+    #[default]
+    Uniform,
+    /// Linear from `q1` at `xi1` to `q2` at `xi2` (N/m).
+    Trapezoid,
+    /// Concentrated force `q1` (N) at relative position `xi1`.
+    Point,
+}
+
+impl TemplateLoadKind {
+    pub const ALL: [TemplateLoadKind; 3] = [
+        TemplateLoadKind::Uniform,
+        TemplateLoadKind::Trapezoid,
+        TemplateLoadKind::Point,
+    ];
+    pub const fn label(self) -> &'static str {
+        match self {
+            TemplateLoadKind::Uniform => "Uniform",
+            TemplateLoadKind::Trapezoid => "Trapezoidal",
+            TemplateLoadKind::Point => "Concentrated",
+        }
+    }
+}
+
+/// One relative-position load of a typical-beam-load template (L1).
+/// Applying a template expands each item into existing load records
+/// (trapezoidal / concentrated) — no new solver type and **no binding**
+/// afterwards (partial: editing the template does not update loads
+/// already applied).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TemplateLoad {
+    #[serde(default)]
+    pub kind: TemplateLoadKind,
+    #[serde(default)]
+    pub dir: LoadDir,
+    pub xi1: f64,
+    pub xi2: f64,
+    /// N/m (uniform/trapezoid start) or N (point).
+    pub q1: f64,
+    /// N/m at `xi2` (trapezoid only).
+    #[serde(default)]
+    pub q2: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub projected: bool,
+}
+
+impl Default for TemplateLoad {
+    fn default() -> Self {
+        Self {
+            kind: TemplateLoadKind::Uniform,
+            dir: LoadDir::GlobalZ,
+            xi1: 0.0,
+            xi2: 1.0,
+            q1: -10_000.0,
+            q2: -10_000.0,
+            projected: false,
+        }
+    }
+}
+
+impl TemplateLoad {
+    /// Validate one item; `what` prefixes the error.
+    pub fn validate(&self, what: &str) -> Result<(), String> {
+        if ![self.xi1, self.xi2, self.q1, self.q2]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            return Err(trf!(
+                "{what}: values must be finite",
+                "{what}：数值必须为有限值"
+            ));
+        }
+        let ok = match self.kind {
+            TemplateLoadKind::Point => (0.0..=1.0).contains(&self.xi1),
+            _ => {
+                (0.0..=1.0).contains(&self.xi1)
+                    && (0.0..=1.0).contains(&self.xi2)
+                    && self.xi2 > self.xi1
+            }
+        };
+        if !ok {
+            return Err(trf!(
+                "{what}: needs 0 ≤ x1 < x2 ≤ 1 (point: 0 ≤ x ≤ 1)",
+                "{what}：需满足 0 ≤ x1 < x2 ≤ 1（集中力 0 ≤ x ≤ 1）"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A named typical-beam-load template (L1), stored cross-project in
+/// the app settings (not in the project file).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BeamLoadTemplate {
+    pub name: String,
+    #[serde(default)]
+    pub items: Vec<TemplateLoad>,
+}
+
+impl BeamLoadTemplate {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.name.trim().is_empty() {
+            return Err(trf!("template name must not be empty", "模板名称不能为空"));
+        }
+        if self.items.is_empty() {
+            return Err(trf!(
+                "template \"{}\" has no load items",
+                "模板“{}”没有荷载项",
+                self.name
+            ));
+        }
+        for (i, it) in self.items.iter().enumerate() {
+            it.validate(&format!("{} #{}", self.name, i + 1))?;
+        }
+        Ok(())
+    }
 }
 
 /// Civil NX *System Temperature*: every element of the model changes from
@@ -702,6 +854,7 @@ mod tests {
             xi2: 0.8,
             q1: -1.0,
             q2: -2.0,
+            projected: false,
         });
         d.settlements.push(SpecifiedDisplacement {
             case: 1,
