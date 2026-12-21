@@ -164,6 +164,8 @@ impl InfluenceTable {
         // displacements with `FrameModel3D::shell_results` if needed.
         out.shell_results.clear();
         out.solid_results.clear();
+        // Envelope (min/max) values: no single applied load (PP4b).
+        out.applied_resultant = None;
         out
     }
 }

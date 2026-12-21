@@ -894,6 +894,8 @@ impl EditModel {
                 let s = ext / 1000.0 / big;
                 r.displacements.iter_mut().for_each(|v| *v *= s);
             }
+            // Display-scaled mode/buckling shape: no applied load.
+            r.applied_resultant = None;
             r
         };
         if need_modal {

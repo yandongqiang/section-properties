@@ -2422,6 +2422,32 @@ impl FrameSolver3D {
                 }
             }
         }
+        // PP4b: applied-load resultant (global): force sum and moment
+        // about the origin `Σ (r × F + M)` of the assembled load vector
+        // (nodal loads + member/shell/solid equivalent loads, incl.
+        // self-equilibrating temperature/prestress equivalents), rotated
+        // from node frames to global.  `None` for pure stiffness
+        // recovery (`with_loads = false`, e.g. mode shapes).  Prescribed
+        // displacements and ground springs/devices live in `K`, not in
+        // `f_load`, so they have no applied counterpart here — the
+        // balance check labels that residual instead of hiding it.
+        let applied_resultant = f_load.map(|f| {
+            let mut g = f.to_vec();
+            self.model.node_frame_to_global(&mut g);
+            let mut r = [0.0f64; 6];
+            for (n, node) in self.model.nodes.iter().enumerate() {
+                let (x, y, z) = node.coords();
+                let v = |a: usize| g.get(6 * n + a).copied().unwrap_or(0.0);
+                let (fx, fy, fz) = (v(0), v(1), v(2));
+                r[0] += fx;
+                r[1] += fy;
+                r[2] += fz;
+                r[3] += y * fz - z * fy + v(3);
+                r[4] += z * fx - x * fz + v(4);
+                r[5] += x * fy - y * fx + v(5);
+            }
+            r
+        });
         self.model.node_frame_to_global(&mut u_global);
         self.model.node_frame_to_global(&mut reactions);
 
@@ -2532,6 +2558,7 @@ impl FrameSolver3D {
             n_members: self.model.members.len(),
             shell_results,
             solid_results,
+            applied_resultant,
         })
     }
 
@@ -2669,6 +2696,22 @@ pub struct FrameAnalysisResult3D {
     /// Solid element results (one per solid, model order; empty without
     /// solids).  See [`crate::solid::SolidResult`].
     pub solid_results: Vec<crate::solid::SolidResult>,
+    /// PP4b: resultant of the applied loads, global
+    /// `[Fx, Fy, Fz, Mx, My, Mz]` with the moment about the origin
+    /// (`Σ r × F + M`), taken from the solver's assembled load vector
+    /// so member/shell/solid distributed loads enter through their
+    /// equivalent nodal loads (exact resultant).  Temperature /
+    /// prestress equivalents are self-equilibrating and contribute
+    /// ~zero.  `None` when the result carries no well-defined applied
+    /// load: mode shapes / response spectrum / moving-load envelopes /
+    /// construction stages / cable nonlinear (cable weight is not in
+    /// the beam load vector), and non-Add combination folds
+    /// (envelope/Abs/SRSS destroy balance by construction).  Add
+    /// combinations carry the factor-weighted sum.  Prescribed
+    /// displacements and ground springs/devices have no applied
+    /// counterpart, so a balance residual against constrained
+    /// reactions is expected (and labelled) in those models.
+    pub applied_resultant: Option<[f64; 6]>,
 }
 
 impl FrameAnalysisResult3D {

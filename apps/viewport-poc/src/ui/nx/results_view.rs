@@ -80,11 +80,15 @@ pub enum RvCmd {
     EnvelopeSource,
     /// Dual-model comparison dialog (PP4a).
     ModelCompare,
+    /// External result comparison dialog (PP4b).
+    ExternalCompare,
+    /// Result sanity checks dialog (PP4b).
+    SanityCheck,
 }
 
 impl RvCmd {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [RvCmd; 12] = [
+    pub const ALL: [RvCmd; 14] = [
         RvCmd::CsViewOptions,
         RvCmd::Legend,
         RvCmd::ToggleHover,
@@ -97,6 +101,8 @@ impl RvCmd {
         RvCmd::SectionResultant,
         RvCmd::EnvelopeSource,
         RvCmd::ModelCompare,
+        RvCmd::ExternalCompare,
+        RvCmd::SanityCheck,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -113,6 +119,8 @@ impl RvCmd {
             RvCmd::SectionResultant => "Section Cut Resultant",
             RvCmd::EnvelopeSource => "Envelope Governing Source",
             RvCmd::ModelCompare => "Dual-Model Comparison",
+            RvCmd::ExternalCompare => "External Result Comparison",
+            RvCmd::SanityCheck => "Result Sanity Checks",
         }
     }
 
@@ -130,6 +138,8 @@ impl RvCmd {
             RvCmd::SectionResultant => "results.section_resultant",
             RvCmd::EnvelopeSource => "results.envelope_source",
             RvCmd::ModelCompare => "results.model_compare",
+            RvCmd::ExternalCompare => "results.external_compare",
+            RvCmd::SanityCheck => "results.sanity_check",
         }
     }
 }
@@ -263,6 +273,17 @@ pub struct ResultsViewUi {
     /// Show the diff cloud / member segments in the viewport.
     pub compare_cloud: bool,
     pub compare_cache: Option<CompareCache>,
+    /// PP4b external-comparison dialog open.
+    pub external_dialog: bool,
+    pub external_path_text: String,
+    pub external_table: Option<viewport_poc::external_compare::GenericTable>,
+    pub external_mapping: Option<viewport_poc::external_compare::ColumnMapping>,
+    pub external_report: Option<viewport_poc::external_compare::ExternalReport>,
+    pub external_name: String,
+    pub external_error: Option<String>,
+    /// PP4b sanity dialog open + cache (key, report).
+    pub sanity_dialog: bool,
+    pub sanity_cache: Option<(u64, viewport_poc::sanity::SanityReport)>,
 }
 
 impl Default for ResultsViewUi {
@@ -297,6 +318,15 @@ impl Default for ResultsViewUi {
             compare_percent: true,
             compare_cloud: false,
             compare_cache: None,
+            external_dialog: false,
+            external_path_text: String::new(),
+            external_table: None,
+            external_mapping: None,
+            external_report: None,
+            external_name: String::new(),
+            external_error: None,
+            sanity_dialog: false,
+            sanity_cache: None,
         }
     }
 }
@@ -309,6 +339,8 @@ impl ResultsViewUi {
             || self.section_dialog
             || self.envelope_dialog
             || self.compare_dialog
+            || self.external_dialog
+            || self.sanity_dialog
     }
 
     pub fn close_dialogs(&mut self) {
@@ -318,6 +350,8 @@ impl ResultsViewUi {
         self.section_dialog = false;
         self.envelope_dialog = false;
         self.compare_dialog = false;
+        self.external_dialog = false;
+        self.sanity_dialog = false;
     }
 }
 
@@ -539,6 +573,8 @@ impl ViewportApp {
             RvCmd::SectionResultant => self.results_view.section_dialog = true,
             RvCmd::EnvelopeSource => self.results_view.envelope_dialog = true,
             RvCmd::ModelCompare => self.results_view.compare_dialog = true,
+            RvCmd::ExternalCompare => self.results_view.external_dialog = true,
+            RvCmd::SanityCheck => self.results_view.sanity_dialog = true,
         }
     }
 
@@ -1789,6 +1825,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     section_dialog(app, ctx);
     envelope_dialog(app, ctx);
     compare_dialog(app, ctx);
+    external_dialog(app, ctx);
+    sanity_dialog(app, ctx);
 }
 
 /// PP4a dual-model comparison dialog: reference model load + solve
@@ -2188,6 +2226,525 @@ fn compare_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
         export_csv(app, "model-compare.csv", &csv);
     }
     app.refresh_compare();
+}
+
+/// PP4b: recompute the external diff report from the loaded table.
+fn refresh_external(app: &mut ViewportApp) {
+    use viewport_poc::external_compare as xc;
+    let (Some(model), Some(table), Some(mapping)) = (
+        app.project.model.as_ref(),
+        app.results_view.external_table.as_ref(),
+        app.results_view.external_mapping.as_ref(),
+    ) else {
+        app.results_view.external_report = None;
+        return;
+    };
+    if app.project.analysis_status() != AnalysisStatus::Current {
+        app.results_view.external_report = None;
+        return;
+    }
+    let Some(result) = app.project.analysis_result() else {
+        app.results_view.external_report = None;
+        return;
+    };
+    let s = app.snapview.named.external.clone().sanitised();
+    app.results_view.external_report = Some(xc::compare_external(
+        model, result, table, mapping, &s.units, &s.compare,
+    ));
+}
+
+/// PP4b external result comparison dialog: load a CSV/TSV/text table
+/// (UTF-8 / GBK), map columns by header name, convert units to SI and
+/// diff against the active result by entity id.
+fn external_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    use viewport_poc::external_compare as xc;
+    use viewport_poc::units::{ForceUnit, LengthUnit};
+    if !app.results_view.external_dialog {
+        return;
+    }
+    let mut settings = app.snapview.named.external.clone().sanitised();
+    let settings_before = settings.clone();
+    let mut path_text = app.results_view.external_path_text.clone();
+    let current = app.project.analysis_status() == AnalysisStatus::Current;
+    let mut open = true;
+    let mut browse = false;
+    let mut load = false;
+    let mut export = false;
+    let mut mapping_changed = false;
+    let id = egui::Id::unique("nx_external_compare_dialog");
+    egui::Window::new(trs(RvCmd::ExternalCompare.label()))
+        .id(id)
+        .resizable(false)
+        .default_pos(egui::pos2(720.0, 110.0))
+        .dockable(ctx, id, trs(RvCmd::ExternalCompare.label()))
+        .open(&mut open)
+        .show_scrolled(ctx, |ui| {
+            ui.set_width(640.0);
+            ui.add(egui::Label::new(theme::small(tr(
+                "Compare the active result against an external table (MIDAS / SAP / Excel export, UTF-8 or GBK). Columns map by header name; values convert to SI; entities match by id.",
+            ))).wrap());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("External table"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut path_text)
+                        .desired_width(260.0)
+                        .hint_text("results.csv"),
+                );
+                if ui.button(tr("Browse…")).clicked() {
+                    browse = true;
+                }
+                if ui
+                    .add_enabled(!path_text.trim().is_empty(), egui::Button::new(tr("Load table")))
+                    .clicked()
+                {
+                    load = true;
+                }
+            });
+            if let Some(e) = &app.results_view.external_error {
+                ui.colored_label(ui.visuals().error_fg_color, e.clone());
+            }
+            if !current {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    tr("Current model has no current analysis — run the analysis first."),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Skip rows"));
+                ui.add(egui::DragValue::new(&mut settings.table.skip_rows).range(0..=50));
+                ui.label(tr("Delimiter"));
+                egui::ComboBox::from_id_salt("ext_delim")
+                    .selected_text(trs(settings.table.delimiter.label()))
+                    .show_ui(ui, |ui| {
+                        for d in xc::Delimiter::ALL {
+                            ui.selectable_value(&mut settings.table.delimiter, d, trs(d.label()));
+                        }
+                    });
+                ui.checkbox(&mut settings.table.skip_unit_row, tr("Unit row under header"));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("External units"));
+                egui::ComboBox::from_id_salt("ext_force")
+                    .selected_text(settings.units.force.symbol())
+                    .show_ui(ui, |ui| {
+                        for u in ForceUnit::ALL {
+                            ui.selectable_value(&mut settings.units.force, u, u.symbol());
+                        }
+                    });
+                egui::ComboBox::from_id_salt("ext_length")
+                    .selected_text(settings.units.length.symbol())
+                    .show_ui(ui, |ui| {
+                        for u in LengthUnit::ALL {
+                            ui.selectable_value(&mut settings.units.length, u, u.symbol());
+                        }
+                    });
+                egui::ComboBox::from_id_salt("ext_angle")
+                    .selected_text(settings.units.angle.symbol())
+                    .show_ui(ui, |ui| {
+                        for u in xc::AngleUnit::ALL {
+                            ui.selectable_value(&mut settings.units.angle, u, u.symbol());
+                        }
+                    });
+                ui.checkbox(&mut settings.compare.use_unit_hints, tr("Header unit hints win"));
+                ui.label(tr("ID offset"));
+                ui.add(egui::DragValue::new(&mut settings.compare.id_offset).range(-100000..=100000));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Relative floor, displacement (mm)"));
+                let mut fmm = settings.compare.rel_floor_disp * 1000.0;
+                if ui
+                    .add(egui::DragValue::new(&mut fmm).range(0.0..=1000.0).speed(0.001))
+                    .changed()
+                {
+                    settings.compare.rel_floor_disp = fmm / 1000.0;
+                }
+                ui.label(tr("Relative floor, force (N)"));
+                ui.add(
+                    egui::DragValue::new(&mut settings.compare.rel_floor_force)
+                        .range(0.0..=1e9)
+                        .speed(1.0),
+                );
+                if ui
+                    .add_enabled(!settings.is_default(), egui::Button::new(tr("Defaults")))
+                    .clicked()
+                {
+                    settings = xc::ExternalCompareViewSettings::default();
+                }
+            });
+            let (Some(table), Some(mapping)) = (
+                app.results_view.external_table.clone(),
+                app.results_view.external_mapping.clone(),
+            ) else {
+                ui.label(theme::small(tr("No external table loaded yet.")));
+                return;
+            };
+            ui.separator();
+            ui.label(theme::small(trf!(
+                "Table: {} ({} rows, header line {})",
+                "表格：{}（{} 行，表头第 {} 行）",
+                app.results_view.external_name,
+                table.rows.len(),
+                table.header_line
+            )));
+            for w in &table.warnings {
+                ui.colored_label(ui.visuals().warn_fg_color, theme::small(w.clone()));
+            }
+            ui.strong(tr("Column mapping (saved by header name)"));
+            let mut mapping = mapping;
+            egui::Grid::new("ext_map_grid")
+                .num_columns(3)
+                .spacing([10.0, 2.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for h in &table.headers {
+                        ui.label(theme::mono(&h.raw));
+                        ui.label("→");
+                        let mut sel = mapping.columns.get(h.index).copied().flatten();
+                        let before = sel;
+                        egui::ComboBox::from_id_salt(("ext_map", h.index))
+                            .selected_text(
+                                sel.map(|f| f.label())
+                                    .unwrap_or_else(|| tr("(ignore)").to_string()),
+                            )
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut sel, None, tr("(ignore)"));
+                                for f in xc::ExternalField::all() {
+                                    ui.selectable_value(&mut sel, Some(f), f.label());
+                                }
+                            });
+                        if sel != before {
+                            mapping.set(h.index, sel);
+                            mapping_changed = true;
+                        }
+                        ui.end_row();
+                    }
+                });
+            if mapping_changed {
+                settings.preset = Some(xc::ColumnMappingPreset::from_mapping(
+                    "external",
+                    &table,
+                    &mapping,
+                ));
+                app.results_view.external_mapping = Some(mapping);
+            }
+            let Some(report) = &app.results_view.external_report else {
+                ui.label(theme::small(tr(
+                    "Load a table and run the analysis to see differences.",
+                )));
+                return;
+            };
+            ui.separator();
+            for g in viewport_poc::model_compare::DiffGroup::ALL {
+                let s = report.summary(g);
+                let fmt_row = |r: &Option<viewport_poc::model_compare::DiffRow>| match r {
+                    Some(r) => format!("#{} {} {:+.4e} ({:+.2}%)", r.id, r.component, r.abs_diff, r.rel_pct),
+                    None => "-".to_string(),
+                };
+                ui.add(egui::Label::new(theme::small(format!(
+                    "{}: {} — {} {} · {} {}",
+                    trs(g.label()),
+                    trf!("{} rows", "{} 行", s.n_rows),
+                    tr("max |abs|"),
+                    fmt_row(&s.max_abs),
+                    tr("max |rel|"),
+                    fmt_row(&s.max_rel)
+                ))).wrap());
+            }
+            for (label, ids) in [
+                (tr("Unmatched external nodes"), &report.unmatched_external_nodes),
+                (tr("Unmatched external elements"), &report.unmatched_external_members),
+                (tr("Nodes missing externally"), &report.missing_internal_nodes),
+                (tr("Elements missing externally"), &report.missing_internal_members),
+            ] {
+                if !ids.is_empty() {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        trf!("{}: {:?}", "{}：{:?}", label, ids),
+                    );
+                }
+            }
+            for w in report.warnings.iter().take(8) {
+                ui.colored_label(ui.visuals().warn_fg_color, theme::small(w.clone()));
+            }
+            ui.strong(tr("Largest relative differences"));
+            egui::Grid::new("ext_top_grid")
+                .num_columns(6)
+                .spacing([10.0, 2.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for h in ["Group", "ID", "Component", "Current", "External", "Diff (rel)"] {
+                        ui.label(theme::small(tr(h)));
+                    }
+                    ui.end_row();
+                    for r in report.top_by_rel(15) {
+                        ui.label(theme::small(trs(r.group.label())));
+                        ui.label(theme::mono(r.id.to_string()));
+                        ui.label(theme::mono(&r.component));
+                        ui.label(theme::mono(format!("{:.6e}", r.current)));
+                        ui.label(theme::mono(format!("{:.6e}", r.reference)));
+                        ui.label(theme::mono(format!("{:+.4e} ({:+.2}%)", r.abs_diff, r.rel_pct)));
+                        ui.end_row();
+                    }
+                });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr("Export diff CSV…")).clicked() {
+                    export = true;
+                }
+            });
+            ui.add(egui::Label::new(theme::small(tr(
+                "Partial: node displacements/reactions + element end forces only (plate/solid deferred); external sign and local-axis conventions are taken as exported; no xlsx.",
+            ))).wrap());
+        });
+    app.results_view.external_dialog = open;
+    app.results_view.external_path_text = path_text.clone();
+    if settings != settings_before {
+        app.snapview.named.external = settings.clone().sanitised();
+        refresh_external(app);
+    }
+    if browse
+        && let Some(p) = rfd::FileDialog::new()
+            .set_title(tr("External table"))
+            .add_filter("Table", &["csv", "tsv", "txt"])
+            .pick_file()
+    {
+        app.results_view.external_path_text = p.display().to_string();
+    }
+    if load {
+        let path = std::path::PathBuf::from(path_text.trim());
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let decoded = xc::decode_text_bytes(&bytes);
+                let s = app.snapview.named.external.clone().sanitised();
+                match xc::read_generic_table(&decoded.text, &s.table) {
+                    Ok(table) => {
+                        let mapping = match &s.preset {
+                            Some(p) => p.apply(&table),
+                            None => xc::ColumnMapping::auto(&table),
+                        };
+                        let mut s2 = s.clone();
+                        s2.units = xc::suggest_units(&table, &mapping);
+                        app.snapview.named.external = s2;
+                        app.results_view.external_name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| path.display().to_string());
+                        app.results_view.external_table = Some(table);
+                        app.results_view.external_mapping = Some(mapping);
+                        app.results_view.external_error = None;
+                        app.messages.push(AppMessage::info(trf!(
+                            "External table loaded ({} encoding)",
+                            "外部表格已加载（{} 编码）",
+                            decoded.encoding.label()
+                        )));
+                        refresh_external(app);
+                    }
+                    Err(e) => app.results_view.external_error = Some(e),
+                }
+            }
+            Err(e) => {
+                app.results_view.external_error = Some(trf!("read failed: {e}", "读取失败：{e}"))
+            }
+        }
+    }
+    if export && let Some(report) = &app.results_view.external_report {
+        let csv = xc::external_diff_csv(report, "current", &app.results_view.external_name);
+        export_csv(app, "external-compare.csv", &csv);
+    }
+}
+
+/// PP4b result sanity checks dialog: equilibrium balance, magnitude
+/// outliers and adjacency jumps of the active result (hints only).
+fn sanity_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    use std::hash::{Hash, Hasher};
+    if !app.results_view.sanity_dialog {
+        return;
+    }
+    let mut settings = app.snapview.named.external.clone().sanitised();
+    let settings_before = settings.clone();
+    let current = app.project.analysis_status() == AnalysisStatus::Current;
+    // Refresh the cached report when model/result/thresholds change.
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    app.project
+        .model
+        .as_ref()
+        .map(|m| m.revision())
+        .hash(&mut h);
+    app.project.active_result_id().0.hash(&mut h);
+    format!("{:?}", app.project.active_result_kind()).hash(&mut h);
+    format!("{:?}", settings.sanity).hash(&mut h);
+    let key = h.finish();
+    if current
+        && !app
+            .results_view
+            .sanity_cache
+            .as_ref()
+            .is_some_and(|(k, _)| *k == key)
+        && let (Some(model), Some(result)) =
+            (app.project.model.as_ref(), app.project.analysis_result())
+    {
+        let report = viewport_poc::sanity::sanity_check(model, result, &settings.sanity);
+        app.results_view.sanity_cache = Some((key, report));
+    }
+    let mut open = true;
+    let mut select_node: Option<u32> = None;
+    let id = egui::Id::unique("nx_sanity_dialog");
+    egui::Window::new(trs(RvCmd::SanityCheck.label()))
+        .id(id)
+        .resizable(false)
+        .default_pos(egui::pos2(740.0, 130.0))
+        .dockable(ctx, id, trs(RvCmd::SanityCheck.label()))
+        .open(&mut open)
+        .show_scrolled(ctx, |ui| {
+            ui.set_width(620.0);
+            ui.add(egui::Label::new(theme::small(tr(
+                "Hints only — nothing is changed. Balance uses the solver applied-load resultant against constrained reactions (cases and Add combinations; envelope/SRSS results are not checked).",
+            ))).wrap());
+            if !current {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    tr("Current model has no current analysis — run the analysis first."),
+                );
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Balance tolerance"));
+                ui.add(
+                    egui::DragValue::new(&mut settings.sanity.balance_tol)
+                        .range(0.0..=0.1)
+                        .speed(1e-7),
+                );
+                ui.label(tr("Outlier ratio"));
+                ui.add(
+                    egui::DragValue::new(&mut settings.sanity.outlier_ratio)
+                        .range(1.0..=1000.0)
+                        .speed(0.5),
+                );
+                ui.label(tr("Jump ratio"));
+                ui.add(
+                    egui::DragValue::new(&mut settings.sanity.jump_ratio)
+                        .range(1.0..=1000.0)
+                        .speed(0.5),
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut settings.sanity.suppress_supports, tr("Suppress at supports"));
+                ui.checkbox(&mut settings.sanity.suppress_releases, tr("Suppress at releases"));
+                ui.checkbox(
+                    &mut settings.sanity.suppress_section_change,
+                    tr("Suppress at section changes"),
+                );
+            });
+            let Some((_, report)) = &app.results_view.sanity_cache else {
+                ui.label(theme::small(tr("No sanity report yet.")));
+                return;
+            };
+            ui.separator();
+            ui.strong(tr("Equilibrium balance"));
+            let b = &report.balance;
+            match b.passed {
+                Some(true) => {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(60, 160, 60),
+                        trf!(
+                            "Balanced: relative force residual {:.3e}, moment {:.3e}",
+                            "平衡：力相对残差 {:.3e}，力矩 {:.3e}",
+                            b.rel_force.unwrap_or(0.0),
+                            b.rel_moment.unwrap_or(0.0)
+                        ),
+                    );
+                }
+                Some(false) => {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        trf!(
+                            "NOT balanced: relative force residual {:.3e}, moment {:.3e} (tolerance {:.1e})",
+                            "不平衡：力相对残差 {:.3e}，力矩 {:.3e}（容差 {:.1e}）",
+                            b.rel_force.unwrap_or(0.0),
+                            b.rel_moment.unwrap_or(0.0),
+                            b.tol
+                        ),
+                    );
+                }
+                None => {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        tr("Not checked: this result carries no applied-load resultant."),
+                    );
+                }
+            }
+            if !b.note.is_empty() {
+                ui.label(theme::small(b.note.clone()));
+            }
+            if let (Some(a), Some(r)) = (b.applied, b.residual) {
+                ui.label(theme::mono(format!(
+                    "ΣF applied [{:.6e}, {:.6e}, {:.6e}]  residual [{:.6e}, {:.6e}, {:.6e}]",
+                    a[0], a[1], a[2], r[0], r[1], r[2]
+                )));
+            }
+            ui.separator();
+            ui.strong(trf!(
+                "Magnitude outliers ({})",
+                "量级异常（{}）",
+                report.outliers.len()
+            ));
+            egui::Grid::new("sanity_out_grid")
+                .num_columns(5)
+                .spacing([10.0, 2.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for o in report.outliers.iter().take(15) {
+                        ui.label(theme::small(trs(o.group.label())));
+                        if ui
+                            .selectable_label(false, format!("#{}", o.id))
+                            .on_hover_text(tr("Select"))
+                            .clicked()
+                        {
+                            select_node = Some(o.id);
+                        }
+                        ui.label(theme::mono(&o.component));
+                        ui.label(theme::mono(format!("{:.6e}", o.value)));
+                        ui.label(theme::mono(format!("{:.1}× median", o.ratio)));
+                        ui.end_row();
+                    }
+                });
+            ui.separator();
+            ui.strong(trf!(
+                "Adjacency jumps ({})",
+                "邻接突变（{}）",
+                report.jumps.len()
+            ));
+            egui::Grid::new("sanity_jump_grid")
+                .num_columns(5)
+                .spacing([10.0, 2.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for j in report.jumps.iter().take(15) {
+                        if ui
+                            .selectable_label(false, format!("node #{}", j.node_id))
+                            .on_hover_text(tr("Select"))
+                            .clicked()
+                        {
+                            select_node = Some(j.node_id);
+                        }
+                        ui.label(theme::mono(format!("#{} / #{}", j.member_a, j.member_b)));
+                        ui.label(theme::mono(&j.component));
+                        ui.label(theme::mono(format!("{:.6e} / {:.6e}", j.value_a, j.value_b)));
+                        ui.label(theme::mono(format!("{:.1}×", j.ratio)));
+                        ui.end_row();
+                    }
+                });
+            ui.add(egui::Label::new(theme::small(tr(
+                "Legitimate discontinuities (point loads, releases, section changes, supports) can appear here; suppression toggles above hide the common ones.",
+            ))).wrap());
+        });
+    app.results_view.sanity_dialog = open;
+    if settings != settings_before {
+        app.snapview.named.external = settings.sanitised();
+    }
+    if let Some(nid) = select_node {
+        app.selected.clear();
+        app.selected.add_node(viewport_poc::edit_model::NodeId(nid));
+    }
 }
 
 fn cs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
@@ -3354,6 +3911,68 @@ pub fn apply_demo(app: &mut ViewportApp) {
             app.camera.set_view(viewport_poc::camera::StandardView::Iso);
             app.fit_view_tight(1.6);
             app.refresh_compare();
+        }
+        "pp4b_external" | "pp4b_sanity" => {
+            // PP4b screenshot: portal solved; external table synthesised
+            // from its displacements (mm, +8% on one node, one extra id).
+            use viewport_poc::edit_model::NodalLoadSpec;
+            use viewport_poc::external_compare as xc;
+            let mut m = viewport_poc::model::PresetModel::Portal.build_edit();
+            let nodes: Vec<_> = m.nodes().iter().map(|n| n.id).collect();
+            let wl = m.add_load_case("WL").unwrap();
+            m.set_active_case(wl).unwrap();
+            m.set_nodal_load(
+                nodes[2],
+                NodalLoadSpec::new(12e3, 0.0, -20e3, 0.0, 0.0, 0.0),
+            )
+            .unwrap();
+            m.set_nodal_load(nodes[3], NodalLoadSpec::new(7e3, 0.0, -35e3, 0.0, 0.0, 0.0))
+                .unwrap();
+            app.project.load_model("PP4b demo".into(), m);
+            app.history.clear();
+            app.rebuild_scene();
+            app.run_solve();
+            tab_results(app);
+            app.left_panel_collapsed = true;
+            app.inspector_collapsed = true;
+            app.bottom_dock_collapsed = true;
+            app.display.show_node_labels = false;
+            app.camera.set_view(viewport_poc::camera::StandardView::Iso);
+            app.fit_view_tight(1.6);
+            if v == "pp4b_sanity" {
+                app.results_view.sanity_dialog = true;
+            } else {
+                let mut csv = String::from(
+                    "MIDAS Civil NX export\nNode,DX (mm),DY (mm),DZ (mm)\n,mm,mm,mm\n",
+                );
+                if let (Some(model), Some(result)) =
+                    (app.project.model.as_ref(), app.project.analysis_result())
+                {
+                    for (i, n) in model.nodes().iter().enumerate() {
+                        let f = if i == 2 { 1.08 } else { 1.0 };
+                        csv.push_str(&format!(
+                            "{},{:.4},{:.4},{:.4}\n",
+                            n.id.0,
+                            result.displacements[6 * i] * 1000.0 * f,
+                            result.displacements[6 * i + 1] * 1000.0,
+                            result.displacements[6 * i + 2] * 1000.0
+                        ));
+                    }
+                    csv.push_str(&format!("{},{},{},{}\n", 999, 1.0, 0, 0));
+                }
+                let s = app.snapview.named.external.clone().sanitised();
+                if let Ok(table) = xc::read_generic_table(&csv, &s.table) {
+                    let mapping = xc::ColumnMapping::auto(&table);
+                    let mut s2 = s.clone();
+                    s2.units = xc::suggest_units(&table, &mapping);
+                    app.snapview.named.external = s2;
+                    app.results_view.external_name = "midas-disp.csv".into();
+                    app.results_view.external_table = Some(table);
+                    app.results_view.external_mapping = Some(mapping);
+                    refresh_external(app);
+                }
+                app.results_view.external_dialog = true;
+            }
         }
         "pp1" | "pp1_probe" | "pp1_section" => apply_pp1_demo(app, &v),
         "slider" | "wire" | "csopts" | "hover_moment" => {

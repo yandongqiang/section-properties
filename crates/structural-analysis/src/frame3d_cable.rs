@@ -778,6 +778,10 @@ pub fn solve_cable_nonlinear(
         }
         // Recover beams with the final displacements.
         let mut res = solver.recover(u.clone(), true)?;
+        // The beam load vector carries no cable weight (lumped `f_cw`
+        // and catenary self-weight act outside it), so the recovered
+        // applied resultant would understate the true applied load.
+        res.applied_resultant = None;
         // Reactions at restrained DOFs: add the cable forces and the lumped
         // cable weight (R = K·u + g − f).
         for (c, ev) in cables.iter().zip(&evals) {

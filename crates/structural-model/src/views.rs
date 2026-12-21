@@ -135,6 +135,13 @@ pub struct ProjectViews {
     /// written at defaults, older files load with defaults).
     #[serde(skip_serializing_if = "crate::model_compare::CompareSettings::is_default")]
     pub compare: crate::model_compare::CompareSettings,
+    /// External-comparison + sanity settings (PP4b: table reading,
+    /// external units, floors, sanity thresholds, column-mapping
+    /// preset by header name; not written at defaults).
+    #[serde(
+        skip_serializing_if = "crate::external_compare::ExternalCompareViewSettings::is_default"
+    )]
+    pub external: crate::external_compare::ExternalCompareViewSettings,
 }
 
 impl ProjectViews {
@@ -150,6 +157,7 @@ impl ProjectViews {
             && self.post_viz.is_default()
             && self.report.is_default()
             && self.compare.is_default()
+            && self.external.is_default()
     }
 
     /// Legend of a result mode (default when never edited).
@@ -254,6 +262,7 @@ impl ProjectViews {
         self.capture = self.capture.sanitized();
         self.report = self.report.clone().sanitized();
         self.compare = self.compare.clone().sanitised();
+        self.external = self.external.clone().sanitised();
         self.mesh_quality = self.mesh_quality.sanitized();
         self.underlays = self
             .underlays

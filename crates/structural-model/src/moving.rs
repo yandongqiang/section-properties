@@ -681,6 +681,9 @@ fn zip_map(
             *p = f(*p, *q);
         }
     }
+    // Component-wise fold: no equilibrium meaning unless the caller
+    // restores a resultant (plain scaling / Add sum below).
+    o.applied_resultant = None;
     o
 }
 
@@ -691,7 +694,8 @@ fn map1(a: &FrameAnalysisResult3D, f: impl Fn(f64) -> f64) -> FrameAnalysisResul
 impl Interval {
     /// A plain value `f·r`.
     pub fn value(r: &FrameAnalysisResult3D, f: f64) -> Self {
-        let v = map1(r, |x| f * x);
+        let mut v = map1(r, |x| f * x);
+        v.applied_resultant = r.applied_resultant.map(|a| a.map(|x| f * x));
         Self {
             lo: v.clone(),
             hi: v,
@@ -722,10 +726,29 @@ impl Interval {
         Some(match kind {
             K::Add => {
                 let mut acc = first.clone();
+                // Add resultant per side: running sum, `None` as soon
+                // as one term on that side has none (zip_map clears
+                // it, so keep the running value outside).
+                let mut lo_r = acc.lo.applied_resultant;
+                let mut hi_r = acc.hi.applied_resultant;
+                let sum = |x: Option<[f64; 6]>, y: Option<[f64; 6]>| match (x, y) {
+                    (Some(a), Some(b)) => {
+                        let mut o = [0.0; 6];
+                        for k in 0..6 {
+                            o[k] = a[k] + b[k];
+                        }
+                        Some(o)
+                    }
+                    _ => None,
+                };
                 for i in &items[1..] {
+                    lo_r = sum(lo_r, i.lo.applied_resultant);
+                    hi_r = sum(hi_r, i.hi.applied_resultant);
                     acc.lo = zip_map(&acc.lo, &i.lo, |a, b| a + b);
                     acc.hi = zip_map(&acc.hi, &i.hi, |a, b| a + b);
                 }
+                acc.lo.applied_resultant = lo_r;
+                acc.hi.applied_resultant = hi_r;
                 acc
             }
             K::EnvelopeMax | K::EnvelopeMin => {

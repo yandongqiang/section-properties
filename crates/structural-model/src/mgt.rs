@@ -1,24 +1,50 @@
-//! MIDAS Civil **MGT / MCT text command** interchange (import/export
-//! round, 2026-12): export of the editable model to the Civil text
-//! command subset and a tolerant parser for the same subset, shared by
-//! *File › Import / Export* and the *MCT Command Shell*.
+//! MIDAS Civil **MGT / MCT text command** interchange and Civil NX
+//! **JSON (DBG)** import, shared by *File › Import / Export* and the
+//! *MCT Command Shell*.
 //!
-//! # Supported subset (partial — read this)
+//! # Calibration status (PP4b, 2026-12-21)
 //!
-//! No sample `.mct` / `.mgt` exported by a real Civil NX was available
-//! when this was written, so the dialect below follows the publicly
-//! documented MGT section layout (`*UNIT`, `*NODE`, `*ELEMENT`,
-//! `*MATERIAL`, `*SECTION`, `*THICKNESS`, `*CONSTRAINT`, `*FRAME-RLS`,
-//! `*STLDCASE`, `*USE-STLD`, `*SELFWEIGHT`, `*CONLOAD`, `*BEAMLOAD`,
-//! `*LOADCOMB`) but the exact field order of the less common records
-//! (`*MATERIAL` elastic constants, `*BEAMLOAD`, `*LOADCOMB` terms) is
-//! **our documented subset, labelled partial in the UI** until a real
-//! Civil NX file calibrates it.  Export → import round-trips losslessly
-//! for everything in the subset (tested); unknown sections on import
-//! are skipped with a warning, never silently misread.
+//! The importer is calibrated against a real **Civil NX 9.6.5** sample
+//! (one model exported as both `.mct`, GBK-encoded, KN/M, 39 sections,
+//! and `.json` with a `DBG` wrapper of 211 keys; the sample itself is
+//! not in the repo, tests use synthetic fixtures mirroring its record
+//! shapes).  Real-format records now read: `*MATERIAL` DATA1 type 1
+//! (standard/DB grade, `ELAST` last) and type 2 (E/ν/α/density),
+//! `*SECTION` `DBUSER`/`DB` database names (`HW 100x100x6/8`,
+//! `C 10.0`, `P 50x3` pipe) resolved against the crate section tables,
+//! real `*THICKNESS`, `*ELEMENT` node extraction by kind (angle/sub
+//! fields are not nodes), space-separated `*CONSTRAINT` node lists,
+//! two-line `*FRAME-RLS` (`FLAG_I`/`FLAG_J`), real `*BEAMLOAD`
+//! (`D1,P1,D2,P2` pairs) and `*PRESSURE`, `NAME=` `*LOADCOMB` headers
+//! with several `ST,name,factor` triples per line, and GBK/UTF-8
+//! auto-decoding ([`decode_text_bytes`], [`import_mgt_bytes`]).
+//! [`import_civil_json`] reads the DBG JSON dialect for the same core
+//! tables.  Every import returns a per-section coverage table
+//! ([`ImportReport::coverage`]): imported / partial /
+//! skipped-metadata / skipped-unsupported, with record counts and
+//! reasons — nothing is dropped silently.
 //!
-//! Records (comma separated, `;` starts a comment, keywords and type
-//! tokens are case-insensitive):
+//! Remaining partials (honest list): material ν/α/density are not in
+//! the type-1 record and come from our material DB by grade (or kind
+//! defaults); section offsets / shear-deformation / warping flags are
+//! ignored; unknown DB section names are skipped with a warning and
+//! elements referencing them then fail with a clear error;
+//! translational and warping end releases are unsupported (rotational
+//! `Mx/My/Mz` map to member releases); global-direction beam loads are
+//! mapped to the same-index local axis (exact only for horizontal
+//! members under `GZ`), trapezoidal loads use the mean intensity and
+//! partial-span loads are applied over the full length, all warned;
+//! self-weight factors other than −1 warn (the model stores a bool);
+//! groups, design overrides (`*DGN-*`), plane-load types, load-to-mass
+//! and member grouping are reported in coverage but not applied;
+//! tapered/PSC/user-dimension sections, springs/links, stages,
+//! tendons and design data are not imported.  Export still writes the
+//! documented subset below (not the full real dialect); export →
+//! import round-trips losslessly for everything in the subset
+//! (tested), and the importer keeps reading that subset.
+//!
+//! Export subset records (comma separated, `;` starts a comment,
+//! keywords and type tokens are case-insensitive):
 //!
 //! ```text
 //! *UNIT            ; force, length, heat, temperature
@@ -46,8 +72,7 @@
 //! Node / element numbers are exported as `id + 1` (Civil numbers from
 //! 1; our internal IDs may start at 0).  Import keeps the file numbers.
 //! Units: the force/length tokens scale every quantity to SI on import
-//! (`KN`, `TONF`, `KGF`, `MM`, `CM` understood); density is read as
-//! kg/m³ (partial: Civil stores weight density in some locales).
+//! (`KN`, `TONF`, `KGF`, `MM`, `CM` understood).
 
 use std::collections::HashMap;
 
@@ -58,13 +83,49 @@ use crate::edit_model::{
     MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
     civil_nx_beta, civil_nx_ref_vec,
 };
-use crate::plate::{EditPlate, PlateData};
+use crate::plate::{EditPlate, PlateData, PlatePressure, PressureDir};
 use crate::properties::{
-    MATERIAL_DB, MaterialId, MaterialProp, MaterialType, SectionId, SectionProp, SectionShape,
-    ValueSection,
+    DbFamily, MATERIAL_DB, MaterialId, MaterialProp, MaterialType, SectionId, SectionProp,
+    SectionShape, UserShape, ValueSection,
 };
 
-/// Outcome notes of an import (counts + non-fatal warnings).
+/// How one input section / JSON key was treated by the importer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoverageStatus {
+    /// Read into the model.
+    Imported,
+    /// Read, but with approximations or dropped sub-fields (see note).
+    Partial,
+    /// Known Civil metadata with no model meaning here (colours,
+    /// project info, groups, analysis control, …); skipped on purpose.
+    SkippedMetadata,
+    /// Not understood / not implemented; skipped with a warning.
+    SkippedUnsupported,
+}
+
+impl CoverageStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            CoverageStatus::Imported => "imported",
+            CoverageStatus::Partial => "partial",
+            CoverageStatus::SkippedMetadata => "skipped-metadata",
+            CoverageStatus::SkippedUnsupported => "skipped-unsupported",
+        }
+    }
+}
+
+/// Coverage of one input section (`*NODE`, …) or JSON key (`NODE`, …).
+#[derive(Debug, Clone)]
+pub struct SectionCoverage {
+    pub section: String,
+    /// Data records seen under the section (comment/blank lines excluded).
+    pub records: usize,
+    pub status: CoverageStatus,
+    /// Reason for partial / skipped, empty when fully imported.
+    pub note: String,
+}
+
+/// Outcome notes of an import (counts + coverage + non-fatal warnings).
 #[derive(Debug, Default, Clone)]
 pub struct ImportReport {
     pub nodes: usize,
@@ -75,6 +136,9 @@ pub struct ImportReport {
     pub load_cases: usize,
     pub combinations: usize,
     pub warnings: Vec<String>,
+    /// Per-section coverage in first-seen order (empty for importers
+    /// that do not classify, e.g. DXF/IFC/merge).
+    pub coverage: Vec<SectionCoverage>,
 }
 
 impl ImportReport {
@@ -91,6 +155,88 @@ impl ImportReport {
             self.combinations,
             self.warnings.len()
         )
+    }
+
+    /// Summary plus one line per coverage entry, for reports / logs.
+    pub fn summary_lines(&self) -> Vec<String> {
+        let mut lines = vec![self.summary()];
+        for c in &self.coverage {
+            if c.note.is_empty() {
+                lines.push(format!(
+                    "{}: {} record(s), {}",
+                    c.section,
+                    c.records,
+                    c.status.label()
+                ));
+            } else {
+                lines.push(format!(
+                    "{}: {} record(s), {} ({})",
+                    c.section,
+                    c.records,
+                    c.status.label(),
+                    c.note
+                ));
+            }
+        }
+        lines
+    }
+}
+
+/// Sections that carry no model data for us (display / project /
+/// grouping metadata): skipped, but classified, not warned as unknown.
+fn metadata_note(section: &str) -> Option<&'static str> {
+    Some(match section {
+        "VERSION" | "PRODUCT-SOLVER-TYPE" | "ENDDATA" => "file header",
+        "PROJINFO" => "project information",
+        "STRUCTYPE" => "structure-type / design-code settings",
+        "REBAR-MATL-CODE" => "rebar material code (design)",
+        "GROUP" | "BNDR-GROUP" => "group definitions (membership not imported)",
+        "DOMAIN-ELEMENT" | "MAIN-DOMAIN" => "domain / display grouping",
+        "ANAL-CTRL" => "analysis control settings",
+        "MEMBER" => "member grouping for design checks",
+        _ if section.ends_with("-COLOR") => "display colours",
+        _ if section.starts_with("SECTION MANAGER") => "section-manager stiffener data",
+        _ => return None,
+    })
+}
+
+/// Known sections we understand but deliberately do not apply.
+fn partial_note(section: &str) -> Option<&'static str> {
+    Some(match section {
+        "DGN-SECT" => "design section overrides not applied",
+        "DGN-MATL" => "design material overrides not applied",
+        "LOADTOMASS" => "load-to-mass conversion not applied",
+        "PNLOADTYPE" => "plane-load type definitions not applied",
+        _ => return None,
+    })
+}
+
+/// Record (or extend) the coverage entry for `section`.
+fn coverage_touch(coverage: &mut Vec<SectionCoverage>, section: &str) -> usize {
+    if let Some(i) = coverage.iter().position(|c| c.section == section) {
+        return i;
+    }
+    coverage.push(SectionCoverage {
+        section: section.to_string(),
+        records: 0,
+        status: CoverageStatus::Imported,
+        note: String::new(),
+    });
+    coverage.len() - 1
+}
+
+/// Downgrade a section to partial, appending the reason once.
+fn coverage_partial(coverage: &mut Vec<SectionCoverage>, section: &str, note: &str) {
+    let i = coverage_touch(coverage, section);
+    let c = &mut coverage[i];
+    if c.status == CoverageStatus::Imported {
+        c.status = CoverageStatus::Partial;
+    }
+    if !c.note.contains(note) {
+        if !c.note.is_empty() {
+            c.note.push_str("; ");
+        }
+        c.note.push_str(note);
     }
 }
 
@@ -131,8 +277,8 @@ pub fn export_mgt(model: &EditModel) -> (String, Vec<String>) {
     out.push_str("; MGT text command file (SectionProperties export)\n");
     out.push_str(
         "; Subset: UNIT NODE MATERIAL SECTION THICKNESS ELEMENT CONSTRAINT FRAME-RLS\n\
-         ; STLDCASE USE-STLD SELFWEIGHT CONLOAD BEAMLOAD LOADCOMB (partial dialect,\n\
-         ; not yet calibrated against a real Civil NX export).\n",
+         ; STLDCASE USE-STLD SELFWEIGHT CONLOAD BEAMLOAD LOADCOMB (export subset;\n\
+         ; the importer also reads the real Civil NX 9.6.5 dialect).\n",
     );
     out.push_str("*VERSION\n   1.0\n");
     out.push_str("*UNIT    ; Force, Length, Heat, Temperature\n   N, M, KJ, C\n");
@@ -528,6 +674,93 @@ pub fn export_mgt(model: &EditModel) -> (String, Vec<String>) {
     (out, warnings)
 }
 
+/// Decode Civil text bytes: UTF-8 (with/without BOM) and UTF-16 BOMs
+/// are honoured, anything else that is not valid UTF-8 falls back to
+/// GBK (Civil NX Chinese exports and Chinese Excel CSVs).  Returns the
+/// text and the encoding label actually used.
+pub fn decode_text_bytes(bytes: &[u8]) -> (String, &'static str) {
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return (String::from_utf8_lossy(rest).into_owned(), "UTF-8");
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return (
+            encoding_rs::UTF_16LE.decode(bytes).0.into_owned(),
+            "UTF-16LE",
+        );
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return (
+            encoding_rs::UTF_16BE.decode(bytes).0.into_owned(),
+            "UTF-16BE",
+        );
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => (text.to_string(), "UTF-8"),
+        Err(_) => (encoding_rs::GBK.decode(bytes).0.into_owned(), "GBK"),
+    }
+}
+
+/// Resolve a Civil DB section name (`HW 100x100x6/8`, `C 10.0`,
+/// `P 50x3`, `I20a`, …) to a crate section shape.  Normalisation:
+/// upper-case, spaces dropped, `/` → `X`, a trailing `.0` dropped
+/// (`C10.0` → `C10`); then every [`DbFamily`] designation is tried,
+/// and finally the pipe pattern `P<d>X<t>` (mm) becomes a user pipe.
+/// `None` = not in our tables (caller warns and skips the section).
+pub fn resolve_db_section(name: &str) -> Option<SectionShape> {
+    let norm: String = name
+        .trim()
+        .to_ascii_uppercase()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| if c == '/' || c == '×' { 'X' } else { c })
+        .collect();
+    let mut variants = vec![norm.clone()];
+    if let Some(v) = norm.strip_suffix(".0") {
+        variants.push(v.to_string());
+    }
+    // Civil writes GB channels as `C 10.0`; our GbChannel table keys
+    // them `[10` (GB/T 706 notation).
+    if let Some(rest) = norm.strip_prefix('C') {
+        variants.push(format!("[{rest}"));
+        if let Some(v) = rest.strip_suffix(".0") {
+            variants.push(format!("[{v}"));
+        }
+    }
+    for v in &variants {
+        for family in DbFamily::ALL {
+            if let Some(d) = family
+                .designations()
+                .iter()
+                .find(|d| d.eq_ignore_ascii_case(v))
+            {
+                return Some(SectionShape::Db {
+                    family,
+                    designation: d.to_string(),
+                });
+            }
+        }
+    }
+    // Pipe: P50X3 (outer diameter × wall, mm in Civil DB names).
+    if let Some(rest) = norm.strip_prefix('P') {
+        if let Some((d, t)) = rest.split_once('X') {
+            if let (Ok(d), Ok(t)) = (d.parse::<f64>(), t.parse::<f64>()) {
+                if d > 0.0 && t > 0.0 && 2.0 * t < d {
+                    return Some(SectionShape::User(UserShape::Pipe {
+                        d: d / 1000.0,
+                        t: t / 1000.0,
+                    }));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// True for a 6/7-char Civil flag mask (`111000`, `0000110`).
+fn is_mask(s: &str) -> bool {
+    (6..=7).contains(&s.len()) && s.chars().all(|c| c == '0' || c == '1')
+}
+
 // ── Parser ─────────────────────────────────────────────────────────────
 
 struct Scales {
@@ -563,11 +796,76 @@ fn inum(f: &[String], i: usize) -> Option<i64> {
     f.get(i).and_then(|s| s.parse::<i64>().ok())
 }
 
-/// Parse MGT/MCT text (subset above) into a fresh model.
+/// Map Civil `FLAG_I`/`FLAG_J` masks (Fx Fy Fz Mx My Mz [warping]) to
+/// member rotational releases `[rx_i, ry_i, rz_i, rx_j, ry_j, rz_j]`.
+/// Translational / warping releases have no model counterpart: warned
+/// once and marked partial, never silently dropped.
+fn release_flags(
+    flag_i: &str,
+    flag_j: &str,
+    report: &mut ImportReport,
+    warned: &mut std::collections::HashSet<String>,
+) -> [bool; 6] {
+    let mut rel = [false; 6];
+    for (end, flag) in [(0usize, flag_i), (3usize, flag_j)] {
+        let chars: Vec<char> = flag.chars().collect();
+        for (k, c) in chars.iter().enumerate() {
+            if *c != '1' {
+                continue;
+            }
+            match k {
+                0..=2 => {
+                    warn_once(
+                        report,
+                        warned,
+                        "frame-rls-translational",
+                        "translational end release (Fx/Fy/Fz) unsupported, ignored (partial)"
+                            .into(),
+                    );
+                    coverage_partial(
+                        &mut report.coverage,
+                        "FRAME-RLS",
+                        "translational releases unsupported",
+                    );
+                }
+                3..=5 => rel[end + (k - 3)] = true,
+                _ => {
+                    warn_once(
+                        report,
+                        warned,
+                        "frame-rls-warping",
+                        "warping end release unsupported, ignored (partial)".into(),
+                    );
+                    coverage_partial(
+                        &mut report.coverage,
+                        "FRAME-RLS",
+                        "warping release unsupported",
+                    );
+                }
+            }
+        }
+    }
+    rel
+}
+
+fn warn_once(
+    report: &mut ImportReport,
+    warned: &mut std::collections::HashSet<String>,
+    key: &str,
+    msg: String,
+) {
+    if warned.insert(key.to_string()) {
+        report.warnings.push(msg);
+    }
+}
+
+/// Parse MGT/MCT text into a fresh model: the real Civil NX 9.6.5
+/// dialect (module doc) plus our export subset.
 ///
 /// Tolerant: comments, blank lines, mixed-case keywords, unknown
-/// sections (skipped + warned).  Malformed records of known sections
-/// are errors with line numbers — a half-read model is worse than none.
+/// sections (skipped + warned, classified in the coverage table).
+/// Malformed records of known sections are errors with line numbers —
+/// a half-read model is worse than none.
 pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
     let mut report = ImportReport::default();
     let mut scales = Scales::default();
@@ -595,6 +893,12 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
     let mut uniform: Vec<(MemberId, MemberUniformLoad3D, LoadCaseId)> = Vec::new();
     let mut point: Vec<(MemberId, MemberPointLoad3D, LoadCaseId)> = Vec::new();
     let mut combos: Vec<EditLoadCombination> = Vec::new();
+    let mut pressures: Vec<PlatePressure> = Vec::new();
+    let mut warned: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Two-line *FRAME-RLS: (elem, FLAG_I) awaiting the FLAG_J line.
+    let mut pending_release: Option<(u32, String)> = None;
+    // Unsupported *SECTION type: swallow its continuation lines.
+    let mut section_skip_rest = false;
     let mut current_case: Option<LoadCaseId> = None;
     let mut section = String::new();
     let mut pending_section: Option<(u32, String)> = None; // (id, name) awaiting values
@@ -632,9 +936,20 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
             };
             section = kw.clone();
             pending_section = None;
+            section_skip_rest = false;
             if kw != "LOADCOMB" {
                 pending_combo = None;
             }
+            if let Some((elem, flag_i)) = pending_release.take() {
+                report.warnings.push(format!(
+                    "line {line_no}: *FRAME-RLS for element {elem} missing its FLAG_J line, J end read as unreleased"
+                ));
+                releases.insert(
+                    elem,
+                    release_flags(&flag_i, "000000", &mut report, &mut warned),
+                );
+            }
+            coverage_touch(&mut report.coverage, &kw);
             match kw.as_str() {
                 "USE-STLD" => {
                     let name = if arg.is_empty() { "DL" } else { &arg };
@@ -642,7 +957,8 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
                 }
                 "VERSION" | "UNIT" | "NODE" | "MATERIAL" | "SECTION" | "THICKNESS" | "ELEMENT"
                 | "CONSTRAINT" | "FRAME-RLS" | "STLDCASE" | "SELFWEIGHT" | "CONLOAD"
-                | "BEAMLOAD" | "LOADCOMB" | "ENDDATA" => {}
+                | "BEAMLOAD" | "PRESSURE" | "LOADCOMB" | "ENDDATA" => {}
+                _ if metadata_note(&kw).is_some() || partial_note(&kw).is_some() => {}
                 _ => {
                     if !unknown_sections.contains(&kw) {
                         unknown_sections.push(kw);
@@ -652,6 +968,13 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
             continue;
         }
         let f = fields(raw);
+        if !section.is_empty() {
+            let i = coverage_touch(&mut report.coverage, &section.clone());
+            report.coverage[i].records += 1;
+        }
+        if section_skip_rest {
+            continue;
+        }
         let err = |what: &str| format!("line {line_no}: malformed {what} record: {}", raw.trim());
         match section.as_str() {
             "VERSION" | "ENDDATA" => {}
@@ -705,40 +1028,119 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
             "MATERIAL" => {
                 let id = inum(&f, 0).ok_or_else(|| err("*MATERIAL"))?;
                 let ty = f.get(1).map(|s| s.to_ascii_uppercase()).unwrap_or_default();
-                let name = f.get(2).cloned().unwrap_or_else(|| format!("MAT-{id}"));
+                let name = f
+                    .get(2)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("MAT-{id}"));
                 let kind = match ty.as_str() {
                     "STEEL" => MaterialType::Steel,
                     "CONC" | "CONCRETE" => MaterialType::Concrete,
                     _ => MaterialType::User,
                 };
                 let stress = scales.force / (scales.length * scales.length);
-                let mut e = fnum(&f, 3).unwrap_or(0.0) * stress;
-                let nu = fnum(&f, 4).unwrap_or(0.3);
-                let alpha = fnum(&f, 5).unwrap_or(1.2e-5);
-                let density = fnum(&f, 6).unwrap_or(7850.0);
-                let mut g = fnum(&f, 7).unwrap_or(0.0) * stress;
-                let strength = fnum(&f, 8).unwrap_or(0.0) * stress;
-                if e <= 0.0 {
-                    // Real Civil DB materials carry no E in the record;
-                    // resolve the grade name against our material DB.
-                    match MATERIAL_DB
+                // Real Civil record: id, TYPE, name, SPHEAT, HEATCO,
+                // PLAST, TUNIT, bMASS, DAMPRATIO, DATA1... where DATA1
+                // type 1 = 1, STANDARD, CODE, DB, USEELAST, ELAST and
+                // type 2 = 2, ELAST, POISN, THERMAL, DEN, MASS.  Our
+                // export subset (9 fields, E at index 3) stays readable.
+                let real = f.len() >= 10 && matches!(f[9].trim(), "1" | "2");
+                let (mut e, nu, alpha, density, mut g, strength, standard, grade);
+                if real && f[9].trim() == "1" {
+                    standard = f.get(10).cloned().unwrap_or_default();
+                    grade = f
+                        .get(12)
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| name.clone());
+                    e = fnum(&f, 14).unwrap_or(0.0) * stress;
+                    // ν/α/density/strength are not in the record: take
+                    // them from our material DB by grade, else kind
+                    // defaults (partial, noted in coverage).
+                    let row = MATERIAL_DB
                         .iter()
-                        .find(|r| r.grade.eq_ignore_ascii_case(name.trim()))
-                    {
-                        Some(row) => {
-                            e = row.e;
-                            g = row.g();
-                            report.warnings.push(format!(
-                                "material '{name}': E from database row {} {}",
-                                row.standard, row.grade
-                            ));
+                        .find(|r| r.grade.eq_ignore_ascii_case(&grade));
+                    match row {
+                        Some(r) => {
+                            nu = r.nu;
+                            alpha = r.alpha;
+                            density = r.density;
+                            strength = r.strength;
+                            if e <= 0.0 {
+                                e = r.e;
+                            }
                         }
                         None => {
-                            return Err(format!(
-                                "line {line_no}: material '{name}' has no E and no database grade match"
-                            ));
+                            let (d_nu, d_alpha, d_density) = match kind {
+                                MaterialType::Concrete => (0.2, 1.0e-5, 2500.0),
+                                _ => (0.3, 1.2e-5, 7850.0),
+                            };
+                            nu = d_nu;
+                            alpha = d_alpha;
+                            density = d_density;
+                            strength = 0.0;
                         }
                     }
+                    g = 0.0;
+                    coverage_partial(
+                        &mut report.coverage,
+                        "MATERIAL",
+                        "ν/α/density/strength from material DB or kind defaults (not in record)",
+                    );
+                } else if real {
+                    standard = "User".into();
+                    grade = String::new();
+                    e = fnum(&f, 10).unwrap_or(0.0) * stress;
+                    nu = fnum(&f, 11).unwrap_or(0.3);
+                    alpha = fnum(&f, 12).unwrap_or(1.2e-5);
+                    // DEN is weight density in file units in Civil;
+                    // a value that scales to a plausible mass density
+                    // is read as mass density instead (partial).
+                    let den = fnum(&f, 13).unwrap_or(0.0);
+                    let weight = den * scales.force / scales.length.powi(3);
+                    density = if weight > 20_000.0 {
+                        weight / 9.806_65
+                    } else if den > 0.0 {
+                        den
+                    } else {
+                        7850.0
+                    };
+                    g = 0.0;
+                    strength = 0.0;
+                } else {
+                    standard = "User".into();
+                    grade = String::new();
+                    e = fnum(&f, 3).unwrap_or(0.0) * stress;
+                    nu = fnum(&f, 4).unwrap_or(0.3);
+                    alpha = fnum(&f, 5).unwrap_or(1.2e-5);
+                    density = fnum(&f, 6).unwrap_or(7850.0);
+                    g = fnum(&f, 7).unwrap_or(0.0) * stress;
+                    strength = fnum(&f, 8).unwrap_or(0.0) * stress;
+                    if e <= 0.0 {
+                        // DB materials in the subset carry no E; resolve
+                        // the grade name against our material DB.
+                        match MATERIAL_DB
+                            .iter()
+                            .find(|r| r.grade.eq_ignore_ascii_case(name.trim()))
+                        {
+                            Some(row) => {
+                                e = row.e;
+                                g = row.g();
+                                report.warnings.push(format!(
+                                    "material '{name}': E from database row {} {}",
+                                    row.standard, row.grade
+                                ));
+                            }
+                            None => {
+                                return Err(format!(
+                                    "line {line_no}: material '{name}' has no E and no database grade match"
+                                ));
+                            }
+                        }
+                    }
+                }
+                if e <= 0.0 {
+                    return Err(format!("line {line_no}: material '{name}' has no usable E"));
                 }
                 if g <= 0.0 {
                     g = e / (2.0 * (1.0 + nu));
@@ -747,8 +1149,8 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
                     id: MaterialId(id as u32),
                     name,
                     kind,
-                    standard: "User".into(),
-                    grade: String::new(),
+                    standard,
+                    grade,
                     e,
                     nu,
                     g,
@@ -792,15 +1194,77 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
                     sections.push(prop);
                 } else {
                     let id = inum(&f, 0).ok_or_else(|| err("*SECTION"))?;
-                    let name = f.get(2).cloned().unwrap_or_else(|| format!("SEC-{id}"));
-                    pending_section = Some((id as u32, name));
+                    let ty = f.get(1).map(|s| s.to_ascii_uppercase()).unwrap_or_default();
+                    let name = f
+                        .get(2)
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| format!("SEC-{id}"));
+                    match ty.as_str() {
+                        "VALUE" | "" => pending_section = Some((id as u32, name)),
+                        "DBUSER" | "DB" => {
+                            // Real record: id, DBUSER, name, OFFSET...,
+                            // bSD, bWE, SHAPE, 1, DB_NAME, DB_SECT_NAME.
+                            // Offsets / shear / warping flags are not
+                            // applied (partial).
+                            let db_name = f.last().map(|s| s.trim().to_string());
+                            let shape = resolve_db_section(&name)
+                                .or_else(|| db_name.as_deref().and_then(resolve_db_section));
+                            match shape {
+                                Some(shape) => {
+                                    let prop = SectionProp::new(SectionId(id as u32), &name, shape)
+                                        .map_err(|e| {
+                                            format!("line {line_no}: section '{name}': {e}")
+                                        })?;
+                                    sections.push(prop);
+                                    coverage_partial(
+                                        &mut report.coverage,
+                                        "SECTION",
+                                        "DB sections resolved by name; offsets/shear/warping flags ignored",
+                                    );
+                                }
+                                None => {
+                                    // Skip only this section; elements
+                                    // referencing it fail clearly below.
+                                    report.warnings.push(format!(
+                                        "line {line_no}: DB section '{name}' not in the section tables, skipped (elements referencing section {id} will fail)"
+                                    ));
+                                    coverage_partial(
+                                        &mut report.coverage,
+                                        "SECTION",
+                                        "unresolved DB section name(s) skipped",
+                                    );
+                                }
+                            }
+                        }
+                        other => {
+                            report.warnings.push(format!(
+                                "line {line_no}: section type '{other}' ('{name}') unsupported, skipped (subset: VALUE/DBUSER/DB)"
+                            ));
+                            coverage_partial(
+                                &mut report.coverage,
+                                "SECTION",
+                                "unsupported section type(s) skipped",
+                            );
+                            section_skip_rest = true;
+                        }
+                    }
                 }
             }
             "THICKNESS" => {
                 let id = inum(&f, 0).ok_or_else(|| err("*THICKNESS"))?;
-                let t = fnum(&f, 3)
-                    .or_else(|| fnum(&f, 2))
-                    .ok_or_else(|| err("*THICKNESS"))?;
+                // Real: id, VALUE, name, YES/NO, t_in, t_out, ...;
+                // subset: id, VALUE, name, t.
+                let real = matches!(
+                    f.get(3).map(|s| s.to_ascii_uppercase()).as_deref(),
+                    Some("YES" | "NO")
+                );
+                let t = if real {
+                    fnum(&f, 4)
+                } else {
+                    fnum(&f, 3).or_else(|| fnum(&f, 2))
+                }
+                .ok_or_else(|| err("*THICKNESS"))?;
                 thicknesses.insert(id as u32, t * scales.length);
             }
             "ELEMENT" => {
@@ -808,15 +1272,27 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
                 let kind = f.get(1).map(|s| s.to_ascii_uppercase()).unwrap_or_default();
                 let mat = inum(&f, 2).unwrap_or(0) as u32;
                 let pro = inum(&f, 3).unwrap_or(0) as u32;
-                let ns: Vec<u32> = (4..8)
-                    .filter_map(|i| inum(&f, i))
-                    .filter(|n| *n > 0)
-                    .map(|n| n as u32)
-                    .collect();
-                let beta = if kind == "PLATE" {
-                    0.0
-                } else {
-                    fnum(&f, 6).unwrap_or(0.0)
+                // Nodes by kind: frame elements carry 2 nodes then
+                // ANGLE, iSUB (never nodes); plates carry 4 nodes
+                // (0 = triangle corner) then type fields.
+                let (ns, beta): (Vec<u32>, f64) = match kind.as_str() {
+                    "PLATE" | "WALL" => (
+                        (4..8)
+                            .filter_map(|i| inum(&f, i))
+                            .filter(|n| *n > 0)
+                            .map(|n| n as u32)
+                            .collect(),
+                        0.0,
+                    ),
+                    "BEAM" | "TRUSS" | "TENSTR" | "COMPTR" => (
+                        (4..6)
+                            .filter_map(|i| inum(&f, i))
+                            .filter(|n| *n > 0)
+                            .map(|n| n as u32)
+                            .collect(),
+                        fnum(&f, 6).unwrap_or(0.0),
+                    ),
+                    _ => (Vec::new(), 0.0),
                 };
                 elems.push(RawElem {
                     id: id as u32,
@@ -829,24 +1305,87 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
                 });
             }
             "CONSTRAINT" => {
-                let node = inum(&f, 0).ok_or_else(|| err("*CONSTRAINT"))?;
-                let mask = f.get(1).cloned().unwrap_or_default();
+                // Real Civil lists several nodes space-separated in
+                // field 0 (`1 12, 111000,`); the mask may carry a 7th
+                // warping digit, which we do not model.
+                let mask = f.get(1).map(|s| s.trim().to_string()).unwrap_or_default();
                 let mut dofs = [None; 6];
                 for (i, c) in mask.chars().take(6).enumerate() {
                     if c == '1' {
                         dofs[i] = Some(0.0);
                     }
                 }
-                supports.push((NodeId(node as u32), SupportSpec::custom(dofs)));
+                if mask.chars().nth(6) == Some('1') {
+                    warn_once(
+                        &mut report,
+                        &mut warned,
+                        "constraint-warping",
+                        "warping constraint (7th mask digit) unsupported, ignored (partial)".into(),
+                    );
+                    coverage_partial(
+                        &mut report.coverage,
+                        "CONSTRAINT",
+                        "warping constraint unsupported",
+                    );
+                }
+                let nodes_field = f.first().cloned().unwrap_or_default();
+                let mut any = false;
+                for tok in nodes_field.split_whitespace() {
+                    let node: i64 = tok.parse().map_err(|_| err("*CONSTRAINT"))?;
+                    supports.push((NodeId(node as u32), SupportSpec::custom(dofs)));
+                    any = true;
+                }
+                if !any {
+                    return Err(err("*CONSTRAINT"));
+                }
             }
             "FRAME-RLS" => {
-                let elem = inum(&f, 0).ok_or_else(|| err("*FRAME-RLS"))?;
-                let mask = f.get(1).cloned().unwrap_or_default();
-                let mut rel = [false; 6];
-                for (i, c) in mask.chars().take(6).enumerate() {
-                    rel[i] = c == '1';
+                if let Some((elem, flag_i)) = pending_release.take() {
+                    // FLAG_J line: mask, values...
+                    let flag_j = f.first().map(|s| s.trim().to_string()).unwrap_or_default();
+                    if !is_mask(&flag_j) {
+                        return Err(err("*FRAME-RLS (FLAG_J line)"));
+                    }
+                    let rel = release_flags(&flag_i, &flag_j, &mut report, &mut warned);
+                    releases.insert(elem, rel);
+                } else {
+                    let elem = inum(&f, 0).ok_or_else(|| err("*FRAME-RLS"))?;
+                    let f1 = f
+                        .get(1)
+                        .map(|s| s.trim().to_ascii_uppercase())
+                        .unwrap_or_default();
+                    if (f1 == "YES" || f1 == "NO")
+                        && f.get(2).map(|s| is_mask(s.trim())).unwrap_or(false)
+                    {
+                        // Real two-line record: elem, bVALUE, FLAG_I,
+                        // values... / FLAG_J, values...
+                        if f1 == "YES"
+                            && (3..9).any(|i| fnum(&f, i).map(|v| v != 0.0).unwrap_or(false))
+                        {
+                            warn_once(
+                                &mut report,
+                                &mut warned,
+                                "frame-rls-values",
+                                "end-release spring values ignored, read as fully released (partial)"
+                                    .into(),
+                            );
+                            coverage_partial(
+                                &mut report.coverage,
+                                "FRAME-RLS",
+                                "release spring values ignored",
+                            );
+                        }
+                        pending_release = Some((elem as u32, f[2].trim().to_string()));
+                    } else {
+                        // Export subset: elem, mask6, group.
+                        let mask = f.get(1).cloned().unwrap_or_default();
+                        let mut rel = [false; 6];
+                        for (i, c) in mask.chars().take(6).enumerate() {
+                            rel[i] = c == '1';
+                        }
+                        releases.insert(elem as u32, rel);
+                    }
                 }
-                releases.insert(elem as u32, rel);
             }
             "STLDCASE" => {
                 let name = f.first().cloned().unwrap_or_default();
@@ -855,7 +1394,32 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
                 }
             }
             "SELFWEIGHT" => {
+                let gx = fnum(&f, 0).unwrap_or(0.0);
+                let gy = fnum(&f, 1).unwrap_or(0.0);
                 let gz = fnum(&f, 2).unwrap_or(-1.0);
+                if gz < 0.0 && (gz + 1.0).abs() > 1e-9 {
+                    report.warnings.push(format!(
+                        "line {line_no}: self-weight factor {gz} read as -1 (model stores a bool; partial)"
+                    ));
+                    coverage_partial(
+                        &mut report.coverage,
+                        "SELFWEIGHT",
+                        "factor other than -1 read as -1",
+                    );
+                }
+                if gx != 0.0 || gy != 0.0 {
+                    warn_once(
+                        &mut report,
+                        &mut warned,
+                        "selfweight-xy",
+                        "self-weight X/Y direction factors unsupported, ignored (partial)".into(),
+                    );
+                    coverage_partial(
+                        &mut report.coverage,
+                        "SELFWEIGHT",
+                        "X/Y direction factors unsupported",
+                    );
+                }
                 let case = match current_case {
                     Some(c) => c,
                     None => ensure_case("DL", &mut cases, &mut case_by_name),
@@ -893,11 +1457,27 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
             }
             "BEAMLOAD" => {
                 let elem = inum(&f, 0).ok_or_else(|| err("*BEAMLOAD"))? as u32;
-                let ty = f.get(1).map(|s| s.to_ascii_uppercase()).unwrap_or_default();
-                let dir = f.get(2).map(|s| s.to_ascii_uppercase()).unwrap_or_default();
                 let case = match current_case {
                     Some(c) => c,
                     None => ensure_case("DL", &mut cases, &mut case_by_name),
+                };
+                // Real: elem, BEAM, TYPE, DIR, bPROJ, bECC, ..., D1,
+                // P1, D2, P2, ... (D at 10, P at 11/13).  Subset:
+                // elem, TYPE, DIR, x1, x2, p1, p2.
+                let real = matches!(
+                    f.get(1).map(|s| s.to_ascii_uppercase()).as_deref(),
+                    Some("BEAM" | "TRUSS")
+                );
+                let (ty, dir) = if real {
+                    (
+                        f.get(2).map(|s| s.to_ascii_uppercase()).unwrap_or_default(),
+                        f.get(3).map(|s| s.to_ascii_uppercase()).unwrap_or_default(),
+                    )
+                } else {
+                    (
+                        f.get(1).map(|s| s.to_ascii_uppercase()).unwrap_or_default(),
+                        f.get(2).map(|s| s.to_ascii_uppercase()).unwrap_or_default(),
+                    )
                 };
                 let axis = match dir.as_str() {
                     "LX" | "GX" => 0,
@@ -905,15 +1485,67 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
                     _ => 2,
                 };
                 if dir.starts_with('G') {
-                    report.warnings.push(format!(
-                        "line {line_no}: global-direction beam load read as local (partial)"
-                    ));
+                    // Member loads are local qx/qy/qz; a global load is
+                    // mapped to the same-index local axis (exact for
+                    // GZ on horizontal members), warned as partial.
+                    warn_once(
+                        &mut report,
+                        &mut warned,
+                        "beamload-global",
+                        "global-direction beam load mapped to same-index local axis (partial)"
+                            .into(),
+                    );
+                    coverage_partial(
+                        &mut report.coverage,
+                        "BEAMLOAD",
+                        "global direction mapped to local axis",
+                    );
                 }
                 match ty.as_str() {
-                    "UNILOAD" | "UNIMOMENT" => {
-                        let q = fnum(&f, 5).unwrap_or(0.0) * scales.force / scales.length;
-                        // Merge into an existing uniform load of this
-                        // element+case (one record per direction).
+                    "UNILOAD" => {
+                        let (d1, d2, p1, p2) = if real {
+                            (
+                                fnum(&f, 10).unwrap_or(0.0),
+                                fnum(&f, 12).unwrap_or(1.0),
+                                fnum(&f, 11).unwrap_or(0.0),
+                                fnum(&f, 13).unwrap_or(0.0),
+                            )
+                        } else {
+                            (
+                                fnum(&f, 3).unwrap_or(0.0),
+                                fnum(&f, 4).unwrap_or(1.0),
+                                fnum(&f, 5).unwrap_or(0.0),
+                                fnum(&f, 6).unwrap_or(0.0),
+                            )
+                        };
+                        if d1 > 1e-9 || d2 < 1.0 - 1e-9 {
+                            warn_once(
+                                &mut report,
+                                &mut warned,
+                                "beamload-span",
+                                "partial-span uniform load applied over the full length (partial)"
+                                    .into(),
+                            );
+                            coverage_partial(
+                                &mut report.coverage,
+                                "BEAMLOAD",
+                                "partial span applied full-length",
+                            );
+                        }
+                        if (p1 - p2).abs() > 1e-12 * p1.abs().max(p2.abs()).max(1.0) {
+                            warn_once(
+                                &mut report,
+                                &mut warned,
+                                "beamload-trapezoid",
+                                "trapezoidal uniform load read as mean intensity (partial)".into(),
+                            );
+                            coverage_partial(
+                                &mut report.coverage,
+                                "BEAMLOAD",
+                                "trapezoid read as mean intensity",
+                            );
+                        }
+                        let q = 0.5 * (p1 + p2) * scales.force / scales.length;
                         let entry = uniform
                             .iter_mut()
                             .find(|(m, _, c)| m.0 == elem && *c == case);
@@ -930,16 +1562,24 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
                             _ => load.qz += q,
                         }
                     }
-                    "CONLOAD" | "CONMOMENT" => {
-                        let xi = fnum(&f, 3).unwrap_or(0.5).clamp(0.0, 1.0);
-                        let p = fnum(&f, 5).unwrap_or(0.0) * scales.force;
+                    "CONLOAD" => {
+                        let (xi, p) = if real {
+                            (
+                                fnum(&f, 10).unwrap_or(0.5).clamp(0.0, 1.0),
+                                fnum(&f, 11).unwrap_or(0.0) * scales.force,
+                            )
+                        } else {
+                            (
+                                fnum(&f, 3).unwrap_or(0.5).clamp(0.0, 1.0),
+                                fnum(&f, 5).unwrap_or(0.0) * scales.force,
+                            )
+                        };
                         let mut load = MemberPointLoad3D::new(xi, 0.0, 0.0, 0.0);
                         match axis {
                             0 => load.fx = p,
                             1 => load.fy = p,
                             _ => load.fz = p,
                         }
-                        // Merge same-position point loads.
                         if let Some((_, l, _)) = point
                             .iter_mut()
                             .find(|(m, l, c)| m.0 == elem && *c == case && l.xi == xi)
@@ -952,33 +1592,110 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
                         }
                     }
                     other => {
-                        report.warnings.push(format!(
-                            "line {line_no}: beam load type '{other}' skipped (subset: UNILOAD/CONLOAD)"
-                        ));
+                        warn_once(
+                            &mut report,
+                            &mut warned,
+                            &format!("beamload-type-{other}"),
+                            format!(
+                                "beam load type '{other}' skipped (subset: UNILOAD/CONLOAD; partial)"
+                            ),
+                        );
+                        coverage_partial(
+                            &mut report.coverage,
+                            "BEAMLOAD",
+                            "unsupported load type(s) skipped",
+                        );
                     }
                 }
             }
+            "PRESSURE" => {
+                // Real: elem, PRES, PLATE, FACE, DIR, ..., PU at 9.
+                let elem = inum(&f, 0).ok_or_else(|| err("*PRESSURE"))? as u32;
+                let case = match current_case {
+                    Some(c) => c,
+                    None => ensure_case("DL", &mut cases, &mut case_by_name),
+                };
+                let face = f.get(3).map(|s| s.to_ascii_uppercase()).unwrap_or_default();
+                if !face.is_empty() && face != "FACE" {
+                    warn_once(
+                        &mut report,
+                        &mut warned,
+                        "pressure-edge",
+                        "edge pressure load read as face pressure (partial)".into(),
+                    );
+                    coverage_partial(
+                        &mut report.coverage,
+                        "PRESSURE",
+                        "edge pressure read as face pressure",
+                    );
+                }
+                let dir = match f.get(4).map(|s| s.to_ascii_uppercase()).as_deref() {
+                    Some("GX") => PressureDir::GlobalX,
+                    Some("GY") => PressureDir::GlobalY,
+                    Some("GZ") => PressureDir::GlobalZ,
+                    _ => PressureDir::LocalZ,
+                };
+                let pu = fnum(&f, 9).ok_or_else(|| err("*PRESSURE"))?;
+                pressures.push(PlatePressure {
+                    plate: elem,
+                    case: case.0,
+                    p: pu * scales.force / (scales.length * scales.length),
+                    dir,
+                });
+            }
             "LOADCOMB" => {
-                let first = f
-                    .first()
-                    .map(|s| s.to_ascii_uppercase())
-                    .unwrap_or_default();
-                if first == "ST" || first == "CB" || first == "RS" || first == "MV" {
-                    let name = f.get(1).cloned().unwrap_or_default();
-                    let factor = fnum(&f, 2).unwrap_or(1.0);
-                    match pending_combo {
-                        Some(idx) => {
-                            let case = ensure_case(&name, &mut cases, &mut case_by_name);
-                            combos[idx].terms.push(ComboTerm { case, factor });
+                let first = f.first().cloned().unwrap_or_default();
+                let first_up = first.to_ascii_uppercase();
+                if matches!(first_up.as_str(), "ST" | "CB" | "RS" | "MV") {
+                    // Term line: one or more TYPE,name,factor triples
+                    // (real Civil packs several per line).
+                    let mut i = 0;
+                    while i + 2 < f.len() + 1 && i + 1 < f.len() {
+                        let ty = f[i].to_ascii_uppercase();
+                        if !matches!(ty.as_str(), "ST" | "CB" | "RS" | "MV") {
+                            break;
                         }
-                        None => {
-                            report.warnings.push(format!(
-                                "line {line_no}: combination term without a *LOADCOMB header, skipped"
-                            ));
+                        let name = f.get(i + 1).cloned().unwrap_or_default();
+                        let factor = fnum(&f, i + 2).unwrap_or(1.0);
+                        if ty != "ST" {
+                            warn_once(
+                                &mut report,
+                                &mut warned,
+                                &format!("loadcomb-type-{ty}"),
+                                format!(
+                                    "combination term type '{ty}' skipped (only ST static cases; partial)"
+                                ),
+                            );
+                            coverage_partial(
+                                &mut report.coverage,
+                                "LOADCOMB",
+                                "non-ST terms skipped",
+                            );
+                        } else {
+                            match pending_combo {
+                                Some(idx) => {
+                                    let case = ensure_case(&name, &mut cases, &mut case_by_name);
+                                    combos[idx].terms.push(ComboTerm { case, factor });
+                                }
+                                None => {
+                                    report.warnings.push(format!(
+                                        "line {line_no}: combination term without a *LOADCOMB header, skipped"
+                                    ));
+                                }
+                            }
                         }
+                        i += 3;
                     }
                 } else {
-                    let name = f.first().cloned().unwrap_or_else(|| "COMB".into());
+                    // Header: NAME=xxx, GEN, ACTIVE, ... (real) or the
+                    // subset's plain name, GEN, ACTIVE, 0, description.
+                    let name = first
+                        .strip_prefix("NAME=")
+                        .or_else(|| first.strip_prefix("name="))
+                        .unwrap_or(&first)
+                        .trim()
+                        .to_string();
+                    let name = if name.is_empty() { "COMB".into() } else { name };
                     combos.push(EditLoadCombination {
                         id: LoadCaseId(combos.len() as u32),
                         name,
@@ -990,10 +1707,35 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
             _ => {} // unknown section: skipped, warned once below
         }
     }
+    if let Some((elem, flag_i)) = pending_release.take() {
+        report.warnings.push(format!(
+            "*FRAME-RLS for element {elem} missing its FLAG_J line, J end read as unreleased"
+        ));
+        releases.insert(
+            elem,
+            release_flags(&flag_i, "000000", &mut report, &mut warned),
+        );
+    }
     for kw in unknown_sections {
         report.warnings.push(format!(
             "section *{kw} not in the supported subset, skipped"
         ));
+        let i = coverage_touch(&mut report.coverage, &kw);
+        report.coverage[i].status = CoverageStatus::SkippedUnsupported;
+        report.coverage[i].note = "unknown section".into();
+    }
+    // Classify known-but-not-applied sections in the coverage table.
+    for c in &mut report.coverage {
+        if c.status != CoverageStatus::Imported {
+            continue;
+        }
+        if let Some(note) = metadata_note(&c.section) {
+            c.status = CoverageStatus::SkippedMetadata;
+            c.note = note.into();
+        } else if let Some(note) = partial_note(&c.section) {
+            c.status = CoverageStatus::Partial;
+            c.note = note.into();
+        }
     }
     if nodes.is_empty() {
         return Err("no *NODE records found".into());
@@ -1111,6 +1853,11 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
                     "line {}: element type '{other}' skipped (subset: BEAM/TRUSS/PLATE)",
                     e.line
                 ));
+                coverage_partial(
+                    &mut report.coverage,
+                    "ELEMENT",
+                    "unsupported element type(s) skipped",
+                );
             }
         }
     }
@@ -1151,9 +1898,469 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
     let next_plate = plates.iter().map(|p| p.id).max().unwrap_or(0) + 1;
     model.set_plates_parts(PlateData {
         plates,
-        pressures: Vec::new(),
+        pressures,
         next_id: next_plate,
     });
+    Ok((model, report))
+}
+
+/// Import MGT/MCT from raw bytes, auto-decoding GBK / UTF-8 / UTF-16
+/// (see [`decode_text_bytes`]).  Non-UTF-8 input is noted in warnings.
+pub fn import_mgt_bytes(bytes: &[u8]) -> Result<(EditModel, ImportReport), String> {
+    let (text, encoding) = decode_text_bytes(bytes);
+    let (model, mut report) = import_mgt(&text)?;
+    if encoding != "UTF-8" {
+        report.warnings.push(format!("input decoded as {encoding}"));
+    }
+    Ok((model, report))
+}
+
+// ── Civil NX JSON (DBG) import ─────────────────────────────────────────
+//
+// Calibrated against the same Civil NX 9.6.5 sample: root `{"DBG":
+// {KEY: {id: record, ...}, ...}}` with 211 keys, most empty.  The
+// core tables are converted to equivalent real-dialect MCT text and
+// fed through `import_mgt`, so unit scaling, DB section resolution
+// and warnings are shared; the coverage table is then rebuilt per
+// JSON key (every key present is classified imported / partial /
+// skipped-metadata / skipped-unsupported).
+
+/// JSON keys read into the model.
+const JSON_IMPORTED: &[&str] = &[
+    "UNIT", "NODE", "ELEM", "MATL", "SECT", "THIK", "CONS", "FRLS", "STLD", "BODF", "CNLD", "BMLD",
+    "PRES", "LCOM-GEN",
+];
+/// JSON keys understood but not applied (grouping / design / mass).
+const JSON_PARTIAL: &[(&str, &str)] = &[
+    ("GRUP", "group definitions not imported"),
+    ("BNGR", "boundary groups not imported"),
+    ("LDGR", "load groups not imported"),
+    ("LTOM", "load-to-mass conversion not applied"),
+    ("PNLD", "plane loads not applied"),
+    ("MEMB", "member grouping for design checks"),
+    ("DOEL", "domain / display grouping"),
+    ("MADO", "domain / display grouping"),
+    ("MATD", "design material overrides not applied"),
+    ("ACTL", "analysis control settings"),
+];
+
+fn json_f64(v: &serde_json::Value, keys: &[&str]) -> f64 {
+    for k in keys {
+        if let Some(x) = v.get(k).and_then(|x| x.as_f64()) {
+            return x;
+        }
+    }
+    0.0
+}
+
+fn json_str<'a>(v: &'a serde_json::Value, keys: &[&str]) -> &'a str {
+    for k in keys {
+        if let Some(x) = v.get(k).and_then(|x| x.as_str()) {
+            return x;
+        }
+    }
+    ""
+}
+
+/// Entries of a `{id: record}` table sorted by numeric id.
+fn json_table<'a>(
+    dbg: &'a serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Vec<(String, &'a serde_json::Value)> {
+    let mut rows: Vec<(String, &serde_json::Value)> = match dbg.get(key) {
+        Some(serde_json::Value::Object(map)) => map.iter().map(|(k, v)| (k.clone(), v)).collect(),
+        _ => Vec::new(),
+    };
+    rows.sort_by(|a, b| {
+        let ka = a.0.parse::<i64>().unwrap_or(i64::MAX);
+        let kb = b.0.parse::<i64>().unwrap_or(i64::MAX);
+        ka.cmp(&kb).then_with(|| a.0.cmp(&b.0))
+    });
+    rows
+}
+
+/// Import a Civil NX JSON export (`DBG` wrapper, or the inner object
+/// directly).  See the module doc for calibration and partials.
+pub fn import_civil_json(text: &str) -> Result<(EditModel, ImportReport), String> {
+    let root: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?;
+    let dbg = match root.get("DBG") {
+        Some(serde_json::Value::Object(map)) => map.clone(),
+        _ => match &root {
+            serde_json::Value::Object(map) if map.contains_key("NODE") => map.clone(),
+            _ => return Err("no DBG object (or NODE table) in JSON".into()),
+        },
+    };
+    let mut out = String::new();
+    // UNIT
+    let unit = json_table(&dbg, "UNIT")
+        .first()
+        .map(|(_, v)| (*v).clone())
+        .unwrap_or(serde_json::Value::Null);
+    let force = {
+        let f = json_str(&unit, &["FORCE"]);
+        if f.is_empty() { "N" } else { f }
+    };
+    let dist = {
+        let d = json_str(&unit, &["DIST"]);
+        if d.is_empty() { "M" } else { d }
+    };
+    out.push_str(&format!("*UNIT\n   {force}, {dist}, KJ, C\n"));
+    // NODE
+    out.push_str("*NODE\n");
+    for (id, v) in json_table(&dbg, "NODE") {
+        out.push_str(&format!(
+            "   {id}, {}, {}, {}\n",
+            num(json_f64(v, &["X"])),
+            num(json_f64(v, &["Y"])),
+            num(json_f64(v, &["Z"]))
+        ));
+    }
+    // MATL (emit the real DATA1 record shape)
+    out.push_str("*MATERIAL\n");
+    for (id, v) in json_table(&dbg, "MATL") {
+        let ty = {
+            let t = json_str(v, &["TYPE"]);
+            if t.is_empty() { "USER" } else { t }
+        };
+        let name = clean_name(json_str(v, &["NAME"]), "MAT");
+        let param = v
+            .get("PARAM")
+            .and_then(|p| p.as_array())
+            .and_then(|a| a.first())
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        let p_type = json_f64(&param, &["P_TYPE"]) as i64;
+        if p_type == 2 {
+            out.push_str(&format!(
+                "   {id}, {ty}, {name}, 0, 0, , C, NO, 0, 2, {}, {}, {}, {}, {}\n",
+                num(json_f64(&param, &["ELAST"])),
+                num(json_f64(&param, &["POISN", "POISSON"])),
+                num(json_f64(&param, &["THERMAL"])),
+                num(json_f64(&param, &["DEN", "DENSITY"])),
+                num(json_f64(&param, &["MASS"]))
+            ));
+        } else {
+            out.push_str(&format!(
+                "   {id}, {ty}, {name}, 0, 0, , C, NO, 0, 1, {}, {}, {}, NO, {}\n",
+                clean_name(json_str(&param, &["STANDARD"]), "User"),
+                clean_name(json_str(&param, &["CODE"]), ""),
+                clean_name(json_str(&param, &["DB"]), &name),
+                num(json_f64(&param, &["ELAST"]))
+            ));
+        }
+    }
+    // SECT
+    out.push_str("*SECTION\n");
+    for (id, v) in json_table(&dbg, "SECT") {
+        let before = v
+            .get("SECT_BEFORE")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        let sect_i = before
+            .get("SECT_I")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        let name = {
+            let n = json_str(&sect_i, &["SECT_NAME"]);
+            if n.is_empty() {
+                json_str(v, &["SECT_NAME"])
+            } else {
+                n
+            }
+        };
+        let shape = {
+            let sh = json_str(&before, &["SHAPE"]);
+            if sh.is_empty() { "H" } else { sh }
+        };
+        let db = {
+            let d = json_str(&sect_i, &["DB_NAME"]);
+            if d.is_empty() { "GB-YB05" } else { d }
+        };
+        out.push_str(&format!(
+            "   {id}, DBUSER, {}, CC, 0, 0, 0, 0, 0, 0, YES, NO, {shape}, 1, {db}, {}\n",
+            clean_name(name, "SEC"),
+            clean_name(name, "SEC")
+        ));
+    }
+    // THIK
+    out.push_str("*THICKNESS\n");
+    for (id, v) in json_table(&dbg, "THIK") {
+        out.push_str(&format!(
+            "   {id}, VALUE, {}, YES, {}, {}, NO, 0, 0\n",
+            clean_name(json_str(v, &["NAME"]), "THK"),
+            num(json_f64(v, &["T_IN"])),
+            num(json_f64(v, &["T_OUT"]))
+        ));
+    }
+    // ELEM
+    out.push_str("*ELEMENT\n");
+    for (id, v) in json_table(&dbg, "ELEM") {
+        let ty = {
+            let t = json_str(v, &["TYPE"]);
+            if t.is_empty() { "BEAM" } else { t }
+        };
+        let mat = json_f64(v, &["MATL"]) as i64;
+        let pro = json_f64(v, &["SECT"]) as i64;
+        let nodes: Vec<i64> = v
+            .get("NODE")
+            .and_then(|n| n.as_array())
+            .map(|a| a.iter().map(|x| x.as_i64().unwrap_or(0)).collect())
+            .unwrap_or_default();
+        let node = |i: usize| nodes.get(i).copied().unwrap_or(0);
+        if ty.eq_ignore_ascii_case("PLATE") || ty.eq_ignore_ascii_case("WALL") {
+            out.push_str(&format!(
+                "   {id}, {ty}, {mat}, {pro}, {}, {}, {}, {}, 0, 0\n",
+                node(0),
+                node(1),
+                node(2),
+                node(3)
+            ));
+        } else {
+            out.push_str(&format!(
+                "   {id}, {ty}, {mat}, {pro}, {}, {}, {}, 0\n",
+                node(0),
+                node(1),
+                num(json_f64(v, &["ANGLE"]))
+            ));
+        }
+    }
+    // CONS: key = node, ITEMS[].CONSTRAINT is a 7-char mask.
+    out.push_str("*CONSTRAINT\n");
+    for (node, v) in json_table(&dbg, "CONS") {
+        if let Some(items) = v.get("ITEMS").and_then(|i| i.as_array()) {
+            for item in items {
+                let mask = json_str(item, &["CONSTRAINT"]);
+                if !mask.is_empty() {
+                    out.push_str(&format!("   {node}, {mask},\n"));
+                }
+            }
+        }
+    }
+    // FRLS: key = element, ITEMS[].FLAG_I / FLAG_J (7-char masks).
+    out.push_str("*FRAME-RLS\n");
+    for (elem, v) in json_table(&dbg, "FRLS") {
+        if let Some(items) = v.get("ITEMS").and_then(|i| i.as_array()) {
+            for item in items {
+                let flag_i = json_str(item, &["FLAG_I"]);
+                let flag_j = json_str(item, &["FLAG_J"]);
+                let flag_i = if flag_i.is_empty() { "000000" } else { flag_i };
+                let flag_j = if flag_j.is_empty() { "000000" } else { flag_j };
+                out.push_str(&format!(
+                    "   {elem}, NO, {flag_i}, 0, 0, 0, 0, 0, 0\n   {flag_j}, 0, 0, 0, 0, 0, 0,\n"
+                ));
+            }
+        }
+    }
+    // STLD + per-case loads (BODF / CNLD / BMLD / PRES carry LCNAME).
+    let mut cases: Vec<String> = Vec::new();
+    out.push_str("*STLDCASE\n");
+    for (_, v) in json_table(&dbg, "STLD") {
+        let name = json_str(v, &["NAME"]).to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let ty = {
+            let t = json_str(v, &["TYPE"]);
+            if t.is_empty() { "USER" } else { t }
+        };
+        out.push_str(&format!("   {}, {ty}, \n", clean_name(&name, "CASE")));
+        cases.push(name);
+    }
+    // Collect load records per case name, preserving STLD order and
+    // appending any case only referenced by loads.
+    let mut per_case: Vec<(String, String)> = Vec::new();
+    let push_case = |per_case: &mut Vec<(String, String)>, case: &str, text: String| {
+        let case = if case.is_empty() { "DL" } else { case };
+        match per_case.iter_mut().find(|(c, _)| c == case) {
+            Some((_, buf)) => buf.push_str(&text),
+            None => per_case.push((case.to_string(), text)),
+        }
+    };
+    for (_, v) in json_table(&dbg, "BODF") {
+        let fv: Vec<f64> = v
+            .get("FV")
+            .and_then(|a| a.as_array())
+            .map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect())
+            .unwrap_or_default();
+        let g = |i: usize| fv.get(i).copied().unwrap_or(0.0);
+        push_case(
+            &mut per_case,
+            json_str(v, &["LCNAME"]),
+            format!(
+                "*SELFWEIGHT\n   {}, {}, {},\n",
+                num(g(0)),
+                num(g(1)),
+                num(g(2))
+            ),
+        );
+    }
+    for (node, v) in json_table(&dbg, "CNLD") {
+        if let Some(items) = v.get("ITEMS").and_then(|i| i.as_array()) {
+            for item in items {
+                push_case(
+                    &mut per_case,
+                    json_str(item, &["LCNAME"]),
+                    format!(
+                        "*CONLOAD\n   {node}, {}, {}, {}, {}, {}, {}, ,\n",
+                        num(json_f64(item, &["FX"])),
+                        num(json_f64(item, &["FY"])),
+                        num(json_f64(item, &["FZ"])),
+                        num(json_f64(item, &["MX"])),
+                        num(json_f64(item, &["MY"])),
+                        num(json_f64(item, &["MZ"]))
+                    ),
+                );
+            }
+        }
+    }
+    for (elem, v) in json_table(&dbg, "BMLD") {
+        if let Some(items) = v.get("ITEMS").and_then(|i| i.as_array()) {
+            for item in items {
+                let arr = |key: &str| -> Vec<f64> {
+                    item.get(key)
+                        .and_then(|a| a.as_array())
+                        .map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect())
+                        .unwrap_or_default()
+                };
+                let (d, p) = (arr("D"), arr("P"));
+                let g = |a: &[f64], i: usize| a.get(i).copied().unwrap_or(0.0);
+                let ty = {
+                    let t = json_str(item, &["TYPE"]);
+                    if t.is_empty() { "UNILOAD" } else { t }
+                };
+                let dir = {
+                    let t = json_str(item, &["DIRECTION"]);
+                    if t.is_empty() { "GZ" } else { t }
+                };
+                push_case(
+                    &mut per_case,
+                    json_str(item, &["LCNAME"]),
+                    format!(
+                        "*BEAMLOAD\n   {elem}, BEAM, {ty}, {dir}, NO, NO, LY, , , , {}, {}, {}, {}, 0, 0, 0, 0, , NO, 0, 0, NO,\n",
+                        num(g(&d, 0)),
+                        num(g(&p, 0)),
+                        num(g(&d, 1)),
+                        num(g(&p, 1))
+                    ),
+                );
+            }
+        }
+    }
+    for (elem, v) in json_table(&dbg, "PRES") {
+        if let Some(items) = v.get("ITEMS").and_then(|i| i.as_array()) {
+            for item in items {
+                let forces: Vec<f64> = item
+                    .get("FORCES")
+                    .and_then(|a| a.as_array())
+                    .map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect())
+                    .unwrap_or_default();
+                let dir = {
+                    let t = json_str(item, &["DIRECTION"]);
+                    if t.is_empty() { "GZ" } else { t }
+                };
+                push_case(
+                    &mut per_case,
+                    json_str(item, &["LCNAME"]),
+                    format!(
+                        "*PRESSURE\n   {elem}, PRES, PLATE, FACE, {dir}, 0, 0, 0, NO, {}, 0, 0, 0, 0, ,0\n",
+                        num(forces.first().copied().unwrap_or(0.0))
+                    ),
+                );
+            }
+        }
+    }
+    // Emit cases in STLD order first, then load-only cases.
+    let mut emitted: Vec<String> = Vec::new();
+    for case in cases.iter().chain(per_case.iter().map(|(c, _)| c)) {
+        if emitted.contains(case) {
+            continue;
+        }
+        emitted.push(case.clone());
+        if let Some((_, buf)) = per_case.iter().find(|(c, _)| c == case) {
+            out.push_str(&format!("*USE-STLD, {}\n", clean_name(case, "CASE")));
+            out.push_str(buf);
+        }
+    }
+    // LCOM-GEN
+    out.push_str("*LOADCOMB\n");
+    for (_, v) in json_table(&dbg, "LCOM-GEN") {
+        let name = clean_name(json_str(v, &["NAME"]), "COMB");
+        out.push_str(&format!(
+            "   NAME={name}, GEN, ACTIVE, 0, 0, , 0, 0, 0, 1\n"
+        ));
+        if let Some(terms) = v.get("vCOMB").and_then(|t| t.as_array()) {
+            let parts: Vec<String> = terms
+                .iter()
+                .map(|t| {
+                    format!(
+                        "{}, {}, {}",
+                        {
+                            let a = json_str(t, &["ANAL"]);
+                            if a.is_empty() { "ST" } else { a }
+                        },
+                        clean_name(json_str(t, &["LCNAME"]), "CASE"),
+                        num(json_f64(t, &["FACTOR"]))
+                    )
+                })
+                .collect();
+            if !parts.is_empty() {
+                out.push_str(&format!("   {}\n", parts.join(", ")));
+            }
+        }
+    }
+    out.push_str("*ENDDATA\n");
+
+    let (model, mut report) = import_mgt(&out)?;
+    // Rebuild coverage per JSON key: every key present is classified.
+    let mut coverage: Vec<SectionCoverage> = Vec::new();
+    for (key, value) in &dbg {
+        let records = match value {
+            serde_json::Value::Object(map) => map.len(),
+            serde_json::Value::Array(a) => a.len(),
+            _ => 1,
+        };
+        let (status, note) = if JSON_IMPORTED.contains(&key.as_str()) {
+            (CoverageStatus::Imported, String::new())
+        } else if matches!(key.as_str(), "PJCF" | "STYP" | "MDGN") {
+            (
+                CoverageStatus::SkippedMetadata,
+                "project / structure-type / design settings".to_string(),
+            )
+        } else if let Some((_, note)) = JSON_PARTIAL.iter().find(|(k, _)| *k == key) {
+            (CoverageStatus::Partial, note.to_string())
+        } else if records == 0 {
+            (CoverageStatus::SkippedMetadata, "empty table".to_string())
+        } else if key.starts_with("CO_") || key.starts_with("LCOM-") {
+            (
+                CoverageStatus::SkippedMetadata,
+                "colour / design-combination table".to_string(),
+            )
+        } else {
+            (
+                CoverageStatus::SkippedUnsupported,
+                "not imported".to_string(),
+            )
+        };
+        coverage.push(SectionCoverage {
+            section: key.clone(),
+            records,
+            status,
+            note,
+        });
+    }
+    coverage.sort_by(|a, b| a.section.cmp(&b.section));
+    report.coverage = coverage;
+    Ok((model, report))
+}
+
+/// Import Civil NX JSON from raw bytes (GBK / UTF-8 auto-decode).
+pub fn import_civil_json_bytes(bytes: &[u8]) -> Result<(EditModel, ImportReport), String> {
+    let (text, encoding) = decode_text_bytes(bytes);
+    let (model, mut report) = import_civil_json(&text)?;
+    if encoding != "UTF-8" {
+        report.warnings.push(format!("input decoded as {encoding}"));
+    }
     Ok((model, report))
 }
 
@@ -1269,6 +2476,15 @@ pub fn merge_models(dst: &mut EditModel, src: &EditModel) -> ImportReport {
         p.nodes.iter_mut().for_each(|n| *n += node_off);
         p.material = p.material.map(|id| id + mat_off);
         plates.plates.push(p);
+    }
+    for pr in &src.plates().pressures {
+        if let Some(case) = case_map.get(&pr.case) {
+            plates.pressures.push(PlatePressure {
+                plate: pr.plate + plate_off,
+                case: case.0,
+                ..*pr
+            });
+        }
     }
     plates.next_id = plates.plates.iter().map(|p| p.id).max().unwrap_or(0) + 1;
     let mut materials: Vec<MaterialProp> = merged.materials().to_vec();
@@ -1581,5 +2797,318 @@ mod tests {
         assert_eq!(mids.len(), dst.n_members());
         // Renamed duplicate case.
         assert!(dst.load_cases().iter().any(|c| c.name.contains("IMP")));
+    }
+    /// Synthetic fixture mirroring the real Civil NX 9.6.5 record
+    /// shapes (KN/M, GBK sample): every calibrated format at once.
+    const REAL_MCT: &str = "\
+*VERSION
+   9.6.5
+*UNIT    ; Unit System
+   KN   , M, KJ, C
+*PROJINFO
+   USER=SYNTHETIC
+*NODE
+   1, 0, 0, 0
+   2, 4, 0, 0
+   3, 4, 0, 3
+   4, 0, 0, 3
+   5, 4, 4, 0
+*MATERIAL
+   1, STEEL, Q235, 60, 0, , C, NO, 0.02, 1, GB50017-17(S), , Q235, NO, 2.06e+08
+   2, CONC , C30 , 0, 0, , C, NO, 0.05, 1, GB/T10(RC), , C30, NO, 2.9791e+07
+   3, USER , U1  , 0, 0, , C, NO, 0, 2, 2.0e+08, 0.3, 1.2e-05, 76.982, 0
+*MATL-COLOR
+   1, 131, 131, 131, 178, 178, 178, 131, 131, 131, NO, 0.5
+*SECTION
+   1, DBUSER, HW 100x100x6/8, CC, 0, 0, 0, 0, 0, 0, YES, NO, H, 1, GB-YB05, HW 100x100x6/8
+   2, DBUSER, P 50x3, CC, 0, 0, 0, 0, 0, 0, YES, NO, P, 1, GB-YB05, P 50x3
+   3, DBUSER, C 10.0, CC, 0, 0, 0, 0, 0, 0, YES, NO, C, 1, GB-YB05, C 10.0
+*DGN-SECT
+   1, DBUSER, HW 100x100x6/8, CC, 0, 0, 0, 0, 0, 0, YES, NO, H, 1, GB-YB05, HW 100x100x6/8
+*THICKNESS
+   1, VALUE, 1, YES, 0.12, 0, NO, 0, 0
+*ELEMENT
+   1, BEAM , 1, 1, 1, 2, 0, 7
+   2, BEAM , 1, 3, 2, 3, 0, 0
+   3, TRUSS, 1, 2, 3, 4, 0, 0
+   4, PLATE, 2, 1, 1, 2, 5, 0, 3, 0
+*GROUP
+   G1, , , 0
+*STLDCASE
+   SW, D,
+   DL, D,
+   LL, L,
+*CONSTRAINT
+   1 5, 111000,
+   4, 001000,
+*FRAME-RLS
+   1, NO, 100011, 0, 0, 0, 0, 0, 0
+   000100, 0, 0, 0, 0, 0, 0,
+*USE-STLD, SW
+*SELFWEIGHT
+   0, 0, -1.1,
+*USE-STLD, DL
+*PRESSURE
+   4, PRES, PLATE, FACE, GZ, 0, 0, 0, NO, -2, 0, 0, 0, 0, ,0
+*USE-STLD, LL
+*CONLOAD
+   3, 0, 0, -5, 0, 0, 0, ,
+*BEAMLOAD
+   1, BEAM, UNILOAD, GZ, NO, NO, LY, , , , 0, -5, 1, -5, 0, 0, 0, 0, , NO, 0, 0, NO,
+   2, BEAM, UNILOAD, GZ, NO, NO, LY, , , , 0, -4, 1, -6, 0, 0, 0, 0, , NO, 0, 0, NO,
+   2, BEAM, CONLOAD, GZ, NO, NO, LY, , , , 0.25, -10, 0.25, -10, 0, 0, 0, 0, , NO, 0, 0, NO,
+*PNLOADTYPE
+   NAME=PL1, POINT,
+*LOADCOMB
+   NAME=ULS, GEN, ACTIVE, 0, 0, , 0, 0, 0, 1
+   ST, SW, 1.3, ST, DL, 1.3, ST, LL, 1.5
+*UNKNOWN-X
+   1, 2, 3
+*ENDDATA
+";
+
+    fn coverage_of<'a>(report: &'a ImportReport, section: &str) -> &'a SectionCoverage {
+        report
+            .coverage
+            .iter()
+            .find(|c| c.section == section)
+            .unwrap_or_else(|| panic!("no coverage for {section}: {:?}", report.summary_lines()))
+    }
+
+    #[test]
+    fn real_civil_nx_mct_calibration() {
+        let (m, report) = import_mgt(REAL_MCT).unwrap();
+        assert_eq!(
+            (report.nodes, report.members, report.plates),
+            (5, 3, 1),
+            "{:?}",
+            report.summary_lines()
+        );
+        assert_eq!((report.materials, report.sections), (3, 3));
+        assert_eq!((report.load_cases, report.combinations), (3, 1));
+        // Materials: ELAST last in DATA1 type 1 (kN/m² → Pa); type 2.
+        let q235 = m.materials().iter().find(|x| x.name == "Q235").unwrap();
+        assert!(close(q235.e, 2.06e11), "{}", q235.e);
+        assert!(close(q235.density, 7850.0));
+        let c30 = m.materials().iter().find(|x| x.name == "C30").unwrap();
+        assert!(close(c30.e, 2.9791e10), "{}", c30.e);
+        let u1 = m.materials().iter().find(|x| x.name == "U1").unwrap();
+        assert!(close(u1.e, 2.0e11) && (u1.density - 7850.0).abs() < 1.0);
+        // DB sections resolved by Civil name.
+        let shapes: Vec<String> = m
+            .sections()
+            .iter()
+            .map(|x| format!("{:?}", x.shape))
+            .collect();
+        assert!(
+            shapes
+                .iter()
+                .any(|x| x.contains("GbH") && x.contains("HW100X100X6X8")),
+            "{shapes:?}"
+        );
+        assert!(
+            shapes
+                .iter()
+                .any(|x| x.contains("GbChannel") && x.contains("\"[10\"")),
+            "{shapes:?}"
+        );
+        assert!(shapes.iter().any(|x| x.contains("Pipe")), "{shapes:?}");
+        // Angle/sub fields are not nodes; plate triangle keeps 3 nodes.
+        let beam1 = m.members().iter().find(|x| x.id.0 == 1).unwrap();
+        assert_eq!((beam1.node_i.0, beam1.node_j.0), (1, 2));
+        assert_eq!(m.plates().plates[0].nodes, vec![1, 2, 5]);
+        assert!(close(m.plates().plates[0].thickness, 0.12));
+        // Space-separated constraint node list.
+        assert!(m.support(NodeId(1)).is_some() && m.support(NodeId(5)).is_some());
+        assert!(m.support(NodeId(4)).is_some());
+        // FRAME-RLS: My/Mz at I, Mx at J; translational Fx warned.
+        assert_eq!(beam1.releases, [false, true, true, true, false, false]);
+        assert!(report.warnings.iter().any(|w| w.contains("translational")));
+        // Self-weight factor -1.1 warned, bool set on SW.
+        assert!(m.load_cases()[0].self_weight);
+        assert!(report.warnings.iter().any(|w| w.contains("-1.1")));
+        // Pressure: -2 kN/m² global Z on plate 4 in DL.
+        let pr = &m.plates().pressures;
+        assert_eq!(pr.len(), 1);
+        assert!(close(pr[0].p, -2000.0) && pr[0].dir == PressureDir::GlobalZ);
+        assert_eq!(pr[0].case, m.load_cases()[1].id.0);
+        // Beam loads: uniform GZ → qz, trapezoid mean, point load.
+        let uniform = m.member_uniform_loads_all();
+        assert!(
+            uniform
+                .iter()
+                .any(|(id, q, _)| id.0 == 1 && close(q.qz, -5000.0))
+        );
+        assert!(
+            uniform
+                .iter()
+                .any(|(id, q, _)| id.0 == 2 && close(q.qz, -5000.0))
+        );
+        assert!(report.warnings.iter().any(|w| w.contains("trapezoidal")));
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("global-direction"))
+        );
+        let point = m.member_point_loads_all();
+        assert!(
+            point
+                .iter()
+                .any(|(id, p, _)| id.0 == 2 && close(p.xi, 0.25) && close(p.fz, -10_000.0))
+        );
+        // Combination: NAME= header + three triples on one line.
+        assert_eq!(m.combinations()[0].name, "ULS");
+        assert_eq!(m.combinations()[0].terms.len(), 3);
+        assert!(close(m.combinations()[0].terms[2].factor, 1.5));
+        // Coverage classification.
+        assert_eq!(
+            coverage_of(&report, "NODE").status,
+            CoverageStatus::Imported
+        );
+        assert_eq!(coverage_of(&report, "NODE").records, 5);
+        assert_eq!(coverage_of(&report, "ELEMENT").records, 4);
+        assert_eq!(coverage_of(&report, "FRAME-RLS").records, 2);
+        assert_eq!(
+            coverage_of(&report, "FRAME-RLS").status,
+            CoverageStatus::Partial
+        );
+        assert_eq!(
+            coverage_of(&report, "GROUP").status,
+            CoverageStatus::SkippedMetadata
+        );
+        assert_eq!(
+            coverage_of(&report, "MATL-COLOR").status,
+            CoverageStatus::SkippedMetadata
+        );
+        assert_eq!(
+            coverage_of(&report, "DGN-SECT").status,
+            CoverageStatus::Partial
+        );
+        assert_eq!(
+            coverage_of(&report, "PNLOADTYPE").status,
+            CoverageStatus::Partial
+        );
+        assert_eq!(
+            coverage_of(&report, "BEAMLOAD").status,
+            CoverageStatus::Partial
+        );
+        assert_eq!(
+            coverage_of(&report, "SELFWEIGHT").status,
+            CoverageStatus::Partial
+        );
+        assert_eq!(
+            coverage_of(&report, "UNKNOWN-X").status,
+            CoverageStatus::SkippedUnsupported
+        );
+        assert!(report.warnings.iter().any(|w| w.contains("UNKNOWN-X")));
+    }
+
+    #[test]
+    fn gbk_bytes_decode_and_import() {
+        let text = REAL_MCT.replace("SW", "自重");
+        let (bytes, _, had_errors) = encoding_rs::GBK.encode(&text);
+        assert!(!had_errors);
+        let (decoded, label) = decode_text_bytes(&bytes);
+        assert_eq!(label, "GBK");
+        assert!(decoded.contains("自重"));
+        let (m, report) = import_mgt_bytes(&bytes).unwrap();
+        assert_eq!(m.load_cases()[0].name, "自重");
+        assert!(m.load_cases()[0].self_weight);
+        assert!(report.warnings.iter().any(|w| w.contains("GBK")));
+        // UTF-8 BOM and plain UTF-8 stay UTF-8.
+        assert_eq!(decode_text_bytes("\u{feff}*NODE".as_bytes()).1, "UTF-8");
+        assert_eq!(decode_text_bytes("*NODE".as_bytes()).1, "UTF-8");
+    }
+
+    #[test]
+    fn unknown_db_section_skips_then_element_fails_clearly() {
+        let base = "\
+*UNIT
+   KN, M, KJ, C
+*NODE
+   1, 0, 0, 0
+   2, 1, 0, 0
+*MATERIAL
+   1, STEEL, Q235, 60, 0, , C, NO, 0.02, 1, GB50017-17(S), , Q235, NO, 2.06e+08
+*SECTION
+   9, DBUSER, XX 999x999, CC, 0, 0, 0, 0, 0, 0, YES, NO, H, 1, GB-YB05, XX 999x999
+";
+        let (_, report) = import_mgt(base).unwrap();
+        assert!(report.warnings.iter().any(|w| w.contains("XX 999x999")));
+        let with_elem = format!("{base}*ELEMENT\n   1, BEAM, 1, 9, 1, 2, 0, 0\n");
+        let err = import_mgt(&with_elem).unwrap_err();
+        assert!(err.contains("undefined section 9"), "{err}");
+        // Name normalisation units.
+        assert!(resolve_db_section("HW 100x100x6/8").is_some());
+        assert!(resolve_db_section("C 10.0").is_some());
+        assert!(matches!(
+            resolve_db_section("P 50x3"),
+            Some(SectionShape::User(UserShape::Pipe { d, t }))
+                if close(d, 0.05) && close(t, 0.003)
+        ));
+        assert!(resolve_db_section("XX 999").is_none());
+    }
+
+    #[test]
+    fn civil_json_dbg_import() {
+        // Synthetic DBG fixture mirroring the 9.6.5 sample shapes.
+        let text = r#"{"DBG":{
+          "UNIT":{"1":{"FORCE":"KN","DIST":"M","HEAT":"KJ","TEMPER":"C"}},
+          "NODE":{"1":{"X":0,"Y":0,"Z":0},"2":{"X":4,"Y":0,"Z":0},"3":{"X":4,"Y":4,"Z":0},"4":{"X":0,"Y":4,"Z":0}},
+          "MATL":{"1":{"TYPE":"STEEL","NAME":"Q235","PARAM":[{"P_TYPE":1,"STANDARD":"GB50017-17(S)","CODE":"","DB":"Q235","bELAST":false,"ELAST":206000000.0}]},
+                  "2":{"TYPE":"CONC","NAME":"C30","PARAM":[{"P_TYPE":1,"STANDARD":"GB/T10(RC)","CODE":"","DB":"C30","bELAST":false,"ELAST":29791000.0}]}},
+          "SECT":{"1":{"SECTTYPE":"DBUSER","SECT_NAME":"HW 100x100x6/8","SECT_BEFORE":{"SHAPE":"H","SECT_I":{"DB_NAME":"GB-YB05","SECT_NAME":"HW 100x100x6/8"}}}},
+          "THIK":{"1":{"NAME":"1","TYPE":"VALUE","T_IN":0.12,"T_OUT":0}},
+          "ELEM":{"1":{"TYPE":"BEAM","MATL":1,"SECT":1,"NODE":[1,2,0,0,0,0,0,0],"ANGLE":0},
+                  "2":{"TYPE":"PLATE","MATL":2,"SECT":1,"NODE":[1,2,3,4,0,0,0,0],"ANGLE":0}},
+          "CONS":{"1":{"ITEMS":[{"ID":1,"GROUP_NAME":"","CONSTRAINT":"1110000"}]}},
+          "FRLS":{"1":{"ITEMS":[{"ID":1,"FLAG_I":"0000110","FLAG_J":"0000000"}]}},
+          "STLD":{"1":{"NO":1,"NAME":"SW","TYPE":"D"},"2":{"NO":2,"NAME":"DL","TYPE":"D"},"3":{"NO":3,"NAME":"LL","TYPE":"L"}},
+          "BODF":{"1":{"LCNAME":"SW","FV":[0,0,-1.1]}},
+          "CNLD":{"3":{"ITEMS":[{"LCNAME":"LL","FX":0,"FY":0,"FZ":-5,"MX":0,"MY":0,"MZ":0}]}},
+          "BMLD":{"1":{"ITEMS":[{"LCNAME":"LL","TYPE":"UNILOAD","DIRECTION":"GZ","D":[0,1,0,0],"P":[-5,-5,0,0]}]}},
+          "PRES":{"2":{"ITEMS":[{"LCNAME":"DL","DIRECTION":"GZ","FORCES":[-2,0,0,0,0]}]}},
+          "LCOM-GEN":{"2":{"NO":1,"NAME":"ULS","ACTIVE":"ACTIVE","vCOMB":[{"ANAL":"ST","LCNAME":"SW","FACTOR":1.3},{"ANAL":"ST","LCNAME":"LL","FACTOR":1.5}]}},
+          "GRUP":{"1":{"NAME":"G1"}},
+          "NPLN":{},
+          "ZZZZ":{"1":{"X":1}}
+        }}"#;
+        let (m, report) = import_civil_json(text).unwrap();
+        assert_eq!((report.nodes, report.members, report.plates), (4, 1, 1));
+        assert_eq!((report.load_cases, report.combinations), (3, 1));
+        assert!(close(m.materials()[0].e, 2.06e11));
+        assert_eq!(
+            m.members()[0].releases,
+            [false, true, true, false, false, false]
+        );
+        assert!(m.support(NodeId(1)).is_some());
+        assert!(m.load_cases()[0].self_weight);
+        assert!(close(m.plates().plates[0].thickness, 0.12));
+        assert_eq!(m.plates().pressures.len(), 1);
+        assert!(close(m.plates().pressures[0].p, -2000.0));
+        assert!(
+            m.member_uniform_loads_all()
+                .iter()
+                .any(|(_, q, _)| close(q.qz, -5000.0))
+        );
+        assert_eq!(m.combinations()[0].terms.len(), 2);
+        // Every JSON key classified.
+        assert_eq!(report.coverage.len(), 17);
+        assert_eq!(
+            coverage_of(&report, "NODE").status,
+            CoverageStatus::Imported
+        );
+        assert_eq!(coverage_of(&report, "GRUP").status, CoverageStatus::Partial);
+        assert_eq!(
+            coverage_of(&report, "NPLN").status,
+            CoverageStatus::SkippedMetadata
+        );
+        assert_eq!(
+            coverage_of(&report, "ZZZZ").status,
+            CoverageStatus::SkippedUnsupported
+        );
+        assert!(import_civil_json("{}").is_err());
+        assert!(import_civil_json("not json").is_err());
     }
 }

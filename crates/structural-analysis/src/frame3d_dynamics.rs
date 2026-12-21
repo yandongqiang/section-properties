@@ -1770,6 +1770,8 @@ pub fn response_spectrum(
         .cloned()
         .ok_or_else(|| FemError::InvalidInput("response spectrum: no modes".into()))?;
     let mut out = first;
+    // Modal combination (SRSS/CQC/ABS) is not an equilibrium state.
+    out.applied_resultant = None;
     let omega = &modal.omega;
     let mut buf = vec![0.0; nm];
     let mut fold = |get: &dyn Fn(&FrameAnalysisResult3D) -> f64| {
