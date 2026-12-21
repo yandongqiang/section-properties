@@ -193,6 +193,39 @@ impl EditModel {
                     .map_err(build)?;
             }
         }
+        // B1b soil springs (m-method): expand after the B1a surface
+        // springs (the expansion's `spring_index` invariant), before
+        // links.  Global X/Y springs: point-spring path on nodes
+        // without local axes; with local axes the diagonal global
+        // matrix is rotated into the node DOF axes as R·diag·Rᵀ
+        // (R rows = local axes), so SDx/SDy never silently become
+        // local-axis springs.
+        for g in self.soil_spring_expansion()? {
+            let ni = idx(g.node)?;
+            match model.node_axes(ni) {
+                None => {
+                    model
+                        .add_point_spring(
+                            ni,
+                            [g.k.0, g.k.1, 0.0, 0.0, 0.0, 0.0],
+                            g.kind.to_solver(),
+                        )
+                        .map_err(build)?;
+                }
+                Some(r) => {
+                    let d = [g.k.0, g.k.1, 0.0];
+                    let mut k = [[0.0; 6]; 6];
+                    for a in 0..3 {
+                        for c in 0..3 {
+                            k[a][c] = (0..3).map(|t| r[a][t] * d[t] * r[c][t]).sum();
+                        }
+                    }
+                    model
+                        .add_general_spring(ni, k, g.kind.to_solver())
+                        .map_err(build)?;
+                }
+            }
+        }
         for l in &b.elastic_links {
             model
                 .add_link(Link3D::Elastic {

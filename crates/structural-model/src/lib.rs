@@ -74,6 +74,7 @@ pub mod seismic_design;
 pub mod select;
 pub mod signal;
 pub mod snap;
+pub mod soil_spring;
 pub mod solid;
 pub mod stage;
 pub mod steel_design;

@@ -293,6 +293,89 @@ pub fn soil_pressure_table(model: &EditModel, an: &AnalysisResult) -> ResultTabl
     }
 }
 
+/// B1b soil-spring (m-method) results of the generated pile
+/// springs: depth / kh / tributary length, spring stiffness,
+/// displacement, spring force and soil pressure per direction
+/// plus resultants.  Envelope / Abs / SRSS combinations are
+/// cleared (one note row).
+pub fn soil_spring_table(model: &EditModel, an: &AnalysisResult) -> ResultTable {
+    let header = vec![
+        "Def".into(),
+        "Name".into(),
+        "Node".into(),
+        "Load".into(),
+        "Type".into(),
+        "Depth z (m)".into(),
+        "kh (N/m3)".into(),
+        "Trib L (m)".into(),
+        "Kx (N/m)".into(),
+        "Ky (N/m)".into(),
+        "Ux (m)".into(),
+        "Uy (m)".into(),
+        "Fx (N)".into(),
+        "Fy (N)".into(),
+        "F (N)".into(),
+        "px (Pa)".into(),
+        "py (Pa)".into(),
+        "p (Pa)".into(),
+    ];
+    let mut rows = Vec::new();
+    let rep = &an.soil_springs;
+    let push = |rows: &mut Vec<Vec<String>>,
+                name: &str,
+                ty: &str,
+                src: &[crate::soil_spring::SoilSpringRow]| {
+        for r in src {
+            rows.push(vec![
+                r.def_id.to_string(),
+                r.def_name.clone(),
+                r.node.to_string(),
+                name.to_string(),
+                ty.into(),
+                fmt(r.depth),
+                fmt(r.kh),
+                fmt(r.trib),
+                fmt(r.kx),
+                fmt(r.ky),
+                fmt(r.ux),
+                fmt(r.uy),
+                fmt(r.fx),
+                fmt(r.fy),
+                fmt(r.force()),
+                fmt(r.px),
+                fmt(r.py),
+                fmt(r.pressure()),
+            ]);
+        }
+    };
+    for c in &rep.cases {
+        push(&mut rows, &c.name, "ST", &c.rows);
+    }
+    for combo in &an.combinations {
+        match rep
+            .combo_rows
+            .iter()
+            .find(|(id, _)| *id == combo.combination.0)
+            .and_then(|(_, r)| r.as_ref())
+        {
+            Some(src) => push(&mut rows, &combo.name, "CB", src),
+            None => {
+                let mut row = vec![String::new(); 18];
+                row[3] = combo.name.clone();
+                row[4] = "CB".into();
+                row[17] = "cleared (envelope/Abs/SRSS: no concurrent spring force)".into();
+                rows.push(row);
+            }
+        }
+    }
+    let _ = model;
+    ResultTable {
+        title: "Soil springs m-method (generated pile springs, kh = m*z)".into(),
+        header,
+        rows,
+    }
+}
+
 /// Beam end forces (local) of every case / combination.
 pub fn beam_force_table(model: &EditModel, an: &AnalysisResult) -> ResultTable {
     let mut header = vec!["Elem".into(), "Load".into(), "Type".into(), "Part".into()];

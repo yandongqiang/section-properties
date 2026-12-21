@@ -901,16 +901,33 @@ impl ViewportApp {
             return;
         }
         let values = match (self.project.model.as_ref(), self.project.analysis.as_ref()) {
-            (Some(model), Some(an)) => an
-                .surface_springs
-                .pressures_of(
-                    self.project.active_result_kind(),
-                    self.project.active_result_id().0,
-                )
-                .map(|rows| {
-                    viewport_poc::surface_spring::soil_pressure_field(rows, model.nodes().len())
-                })
-                .unwrap_or_default(),
+            (Some(model), Some(an)) => {
+                let face = an
+                    .surface_springs
+                    .pressures_of(
+                        self.project.active_result_kind(),
+                        self.project.active_result_id().0,
+                    )
+                    .map(|rows| {
+                        viewport_poc::surface_spring::soil_pressure_field(rows, model.nodes().len())
+                    })
+                    .unwrap_or_default();
+                if face.iter().any(|v| v.is_finite()) {
+                    face
+                } else {
+                    // B1b: no face springs — pile resultant soil
+                    // pressure magnitude on the same vertical legend.
+                    an.soil_springs
+                        .rows_of(
+                            self.project.active_result_kind(),
+                            self.project.active_result_id().0,
+                        )
+                        .map(|rows| {
+                            viewport_poc::soil_spring::soil_spring_field(rows, model.nodes().len())
+                        })
+                        .unwrap_or_default()
+                }
+            }
             _ => Vec::new(),
         };
         self.results_view.soil_cache = Some((key, values));

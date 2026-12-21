@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 /// in the UI; generic one-sided iteration is B2).  Generated surface
 /// springs (B1a) are the exception: their one-sided kind is iterated
 /// for real in the linear static cases (see
-/// [`crate::surface_spring`]).
+/// [`crate::surface_spring`]).  Generated soil springs (B1b) default
+/// to `Linear` (soil on both sides of the pile); a one-sided kind
+/// there is likewise stored but analysed as linear (B2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SpringKind {
     #[default]
@@ -442,6 +444,75 @@ impl SurfaceSpringControl {
     }
 }
 
+/// Default m coefficient of a new soil-spring definition (N/m⁴;
+/// the "general soil" preset tier — partial/secondary, see
+/// [`crate::soil_spring::M_PRESETS`]).
+pub const DEFAULT_M: f64 = 1.0e7;
+
+/// Default calculated pile width `b0` of a new soil-spring
+/// definition (m, both horizontal directions).
+pub const DEFAULT_B0: f64 = 1.0;
+
+/// Civil NX *Soil Spring* (B1b): pile soil springs by the m-method.
+/// A definition names a set of pile members (one or more connected
+/// chains — a pile group may share one definition); at assembly
+/// every pile node below `ground_z` gets horizontal springs
+/// `Kx = kh·b0x·L`, `Ky = kh·b0y·L` with `kh = m·z`
+/// (`z = ground_z − node_z` the depth, `L` the tributary length
+/// along the chain) — see [`crate::soil_spring`].  The springs act
+/// in the **global** X/Y directions (pile-side soil on both sides,
+/// hence `Linear` by default); vertical pile-tip / shaft springs
+/// stay manual point springs (partial, labelled in the UI).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoilSpringDef {
+    pub id: u32,
+    pub name: String,
+    /// Pile member ids.  A member may belong to at most one
+    /// definition (overlap is hard-rejected in validation).
+    pub members: Vec<u32>,
+    /// m coefficient (N/m⁴), GUI-editable: `kh = m·z`.
+    pub m: f64,
+    /// Calculated pile width for the global-X springs (m).
+    pub b0_x: f64,
+    /// Calculated pile width for the global-Y springs (m).
+    pub b0_y: f64,
+    /// Width conversion factor applied to both `b0` values
+    /// (GUI-editable partial coefficient, default 1.0: no
+    /// code conversion is baked in).
+    pub b0_factor: f64,
+    /// Ground-surface elevation (m, global Z); nodes at or above
+    /// it get no spring (free length of a high pile cap).
+    pub ground_z: f64,
+    /// Default Linear (soil on both sides of the pile).  A
+    /// one-sided kind is stored but analysed as linear (generic
+    /// one-sided iteration is B2), flagged in the UI.
+    pub kind: SpringKind,
+}
+
+impl Default for SoilSpringDef {
+    fn default() -> Self {
+        SoilSpringDef {
+            id: 0,
+            name: String::new(),
+            members: Vec::new(),
+            m: DEFAULT_M,
+            b0_x: DEFAULT_B0,
+            b0_y: DEFAULT_B0,
+            b0_factor: 1.0,
+            ground_z: 0.0,
+            kind: SpringKind::Linear,
+        }
+    }
+}
+
+impl SoilSpringDef {
+    /// Effective calculated widths `(b0x, b0y)` after the factor.
+    pub fn b0_eff(&self) -> (f64, f64) {
+        (self.b0_x * self.b0_factor, self.b0_y * self.b0_factor)
+    }
+}
+
 /// All P4 boundary data of a model.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct BoundaryData {
@@ -469,6 +540,12 @@ pub struct BoundaryData {
     /// B1a one-sided iteration control (default on).
     #[serde(default, skip_serializing_if = "SurfaceSpringControl::is_default")]
     pub surface_spring_control: SurfaceSpringControl,
+    /// B1b soil-spring (m-method) definitions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub soil_springs: Vec<SoilSpringDef>,
+    /// Next soil-spring definition number (never reused).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub next_soil_spring_id: u32,
 }
 
 fn is_zero_u32(v: &u32) -> bool {
@@ -524,9 +601,32 @@ impl BoundaryData {
             .retain(|d| d.node_i != n && d.node_j != n);
     }
 
+    /// Allocate a soil-spring definition number (never reused).
+    pub fn alloc_soil_spring_id(&mut self) -> u32 {
+        let id = self
+            .next_soil_spring_id
+            .max(self.soil_springs.iter().map(|d| d.id).max().unwrap_or(0) + 1)
+            .max(1);
+        self.next_soil_spring_id = id + 1;
+        id
+    }
+
+    /// Drop members `ids` from every soil-spring definition;
+    /// definitions left empty are removed (B1b reference upkeep).
+    pub fn remove_soil_members(&mut self, ids: &[u32]) {
+        if ids.is_empty() || self.soil_springs.is_empty() {
+            return;
+        }
+        for d in &mut self.soil_springs {
+            d.members.retain(|m| !ids.contains(m));
+        }
+        self.soil_springs.retain(|d| !d.members.is_empty());
+    }
+
     /// Drop everything that references member `m`.
     pub fn remove_member(&mut self, m: u32) {
         self.end_offsets.retain(|o| o.member != m);
+        self.remove_soil_members(&[m]);
     }
 
     /// Validate values and references (`nodes` / `members` / `plates`
@@ -717,6 +817,83 @@ impl BoundaryData {
                     ));
                 }
                 claimed.insert(p, d.id);
+            }
+        }
+        // B1b soil springs (m-method): references exist, m / b0 /
+        // factor > 0, ground_z finite, and a member belongs to at
+        // most one definition (double soil stiffness on one pile
+        // segment is almost certainly a mistake — hard reject).
+        let mut soil_ids = std::collections::HashSet::new();
+        let mut claimed_m: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        for d in &self.soil_springs {
+            if d.id == 0 || !soil_ids.insert(d.id) {
+                return Err(trf!(
+                    "duplicate or zero soil spring number {}",
+                    "土弹簧编号 {} 重复或为零",
+                    d.id
+                ));
+            }
+            if self.next_soil_spring_id != 0 && d.id >= self.next_soil_spring_id {
+                return Err(trf!(
+                    "soil spring {}: number not below the next free number",
+                    "土弹簧 {}：编号不小于下一个可用编号",
+                    d.id
+                ));
+            }
+            if !(d.m.is_finite() && d.m > 0.0) {
+                return Err(trf!(
+                    "soil spring {}: m coefficient must be > 0",
+                    "土弹簧 {}：m 系数必须 > 0",
+                    d.id
+                ));
+            }
+            if !(d.b0_x.is_finite() && d.b0_x > 0.0 && d.b0_y.is_finite() && d.b0_y > 0.0) {
+                return Err(trf!(
+                    "soil spring {}: calculated width b0 must be > 0",
+                    "土弹簧 {}：计算宽度 b0 必须 > 0",
+                    d.id
+                ));
+            }
+            if !(d.b0_factor.is_finite() && d.b0_factor > 0.0) {
+                return Err(trf!(
+                    "soil spring {}: b0 factor must be > 0",
+                    "土弹簧 {}：b0 系数必须 > 0",
+                    d.id
+                ));
+            }
+            if !d.ground_z.is_finite() {
+                return Err(trf!(
+                    "soil spring {}: ground elevation must be finite",
+                    "土弹簧 {}：地面标高必须为有限值",
+                    d.id
+                ));
+            }
+            if d.members.is_empty() {
+                return Err(trf!(
+                    "soil spring {} has no elements",
+                    "土弹簧 {} 没有单元",
+                    d.id
+                ));
+            }
+            for &mm in &d.members {
+                if !members.contains(&mm) {
+                    return Err(trf!(
+                        "soil spring {}: element {} does not exist",
+                        "土弹簧 {}：单元 {} 不存在",
+                        d.id,
+                        mm
+                    ));
+                }
+                if let Some(&other) = claimed_m.get(&mm) {
+                    return Err(trf!(
+                        "element {} is in both soil spring {} and {} — an element carries one soil-spring definition (delete it from one definition)",
+                        "单元 {} 同时属于土弹簧 {} 和 {}——一个单元只能属于一个土弹簧定义（请从其中一个定义中移除）",
+                        mm,
+                        other,
+                        d.id
+                    ));
+                }
+                claimed_m.insert(mm, d.id);
             }
         }
         Ok(())

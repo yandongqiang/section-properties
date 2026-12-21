@@ -1742,6 +1742,14 @@ impl ViewportApp {
                     AppMessage::info(msg)
                 });
             }
+            // B1b: soil-spring (m-method) report.
+            for (warn, msg) in a.soil_springs.messages() {
+                self.messages.push(if warn {
+                    AppMessage::warning(msg)
+                } else {
+                    AppMessage::info(msg)
+                });
+            }
             // B1a: surface-spring lift-off report (per load case).
             for (warn, msg) in a.surface_springs.messages() {
                 self.messages.push(if warn {

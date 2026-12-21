@@ -576,13 +576,13 @@ mod tests {
         for stage in WorkflowStage::ALL {
             assert!(stages.contains(&stage), "stage {stage:?} has a tab");
         }
-        // All 338 commands reachable through the palette registry.
-        assert_eq!(Command::ALL.len(), 338);
+        // All 339 commands reachable through the palette registry.
+        assert_eq!(Command::ALL.len(), 339);
         let located = Command::ALL
             .iter()
             .filter(|&&c| command_location(c).is_some())
             .count();
-        println!("commands with a Ribbon location: {located}/338");
+        println!("commands with a Ribbon location: {located}/339");
         assert!(
             located >= 250,
             "most commands carry a Ribbon location hint, got {located}"
@@ -727,6 +727,9 @@ mod tests {
         // B1a wires Surface Spring Supports (todo -> partial) and
         // deepens spring / boundary-table / reaction notes;
         // -> 136/266/159 (561).
+        // B1b wires Soil Spring (todo -> partial, m-method) and
+        // deepens surface-spring / boundary-table / reaction notes;
+        // -> 136/267/158 (561).
         // Rating's 10 placeholders carry a deferred/not-planned note
         // (yan decision 2026-12-14) but stay Todo: Status has no
         // deferred variant, so the counts above are unaffected.
