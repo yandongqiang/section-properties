@@ -217,6 +217,82 @@ pub fn reaction_table(model: &EditModel, an: &AnalysisResult) -> ResultTable {
     }
 }
 
+/// B1a soil pressure of the generated surface springs (manual
+/// springs never counted), compression positive; lifted rows are
+/// exactly 0, negative rows are tension / lift-off indicators.
+/// Envelope / Abs / SRSS combinations are cleared (one note row).
+pub fn soil_pressure_table(model: &EditModel, an: &AnalysisResult) -> ResultTable {
+    let header = vec![
+        "Def".into(),
+        "Name".into(),
+        "Node".into(),
+        "Load".into(),
+        "Type".into(),
+        "Area (m2)".into(),
+        "Pressure (Pa)".into(),
+        "Force (N)".into(),
+        "Status".into(),
+    ];
+    let mut rows = Vec::new();
+    let rep = &an.surface_springs;
+    for c in &rep.cases {
+        for r in &c.pressures {
+            rows.push(vec![
+                r.def_id.to_string(),
+                r.def_name.clone(),
+                r.node.to_string(),
+                c.name.clone(),
+                "ST".into(),
+                fmt(r.area),
+                fmt(r.pressure),
+                fmt(r.force),
+                r.status().into(),
+            ]);
+        }
+    }
+    for combo in &an.combinations {
+        match rep
+            .combo_pressures
+            .iter()
+            .find(|(id, _)| *id == combo.combination.0)
+            .and_then(|(_, r)| r.as_ref())
+        {
+            Some(pressures) => {
+                for r in pressures {
+                    rows.push(vec![
+                        r.def_id.to_string(),
+                        r.def_name.clone(),
+                        r.node.to_string(),
+                        combo.name.clone(),
+                        "CB".into(),
+                        fmt(r.area),
+                        fmt(r.pressure),
+                        fmt(r.force),
+                        r.status().into(),
+                    ]);
+                }
+            }
+            None => rows.push(vec![
+                String::new(),
+                String::new(),
+                String::new(),
+                combo.name.clone(),
+                "CB".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+                "cleared (envelope/Abs/SRSS: no concurrent soil pressure)".into(),
+            ]),
+        }
+    }
+    let _ = model;
+    ResultTable {
+        title: "Soil pressure (generated surface springs only, compression +)".into(),
+        header,
+        rows,
+    }
+}
+
 /// Beam end forces (local) of every case / combination.
 pub fn beam_force_table(model: &EditModel, an: &AnalysisResult) -> ResultTable {
     let mut header = vec!["Elem".into(), "Load".into(), "Type".into(), "Part".into()];

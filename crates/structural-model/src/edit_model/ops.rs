@@ -1682,6 +1682,22 @@ impl EditModel {
                             }
                         }
                     }
+                    // B1a: mirroring in a horizontal plane puts the
+                    // soil on the other side of a GlobalZ definition
+                    // whose plates all moved (partial: a definition
+                    // only partly in the selection keeps its flip —
+                    // split it first).
+                    if let TransformSpec::Mirror { normal, .. } = spec
+                        && length(cross(normalize(*normal), [0.0, 0.0, 1.0])) < 1e-9
+                    {
+                        for def in &mut self.boundary.surface_springs {
+                            if def.direction == crate::boundary::SurfaceSpringDirection::GlobalZ
+                                && def.plates.iter().all(|p| sel.plates.contains(p))
+                            {
+                                def.flip = !def.flip;
+                            }
+                        }
+                    }
                 }
                 // Keep ref vectors valid on every member touching a
                 // moved node (transformed, then de-paralleled).
@@ -1734,6 +1750,15 @@ impl EditModel {
                     .iter()
                     .map(|&n| (n, self.node_pos(n).unwrap()))
                     .collect();
+                // B1a: surface-spring definitions follow copied plates
+                // under `opts.boundary` (the pressure-load opts
+                // pattern; springs are boundary data).  Snapshot so
+                // copies never copy copies.
+                let surface_protos = if opts.boundary {
+                    self.boundary.surface_springs.clone()
+                } else {
+                    Vec::new()
+                };
                 for k in 1..=times {
                     let xk = x.power(k);
                     let flip = xk.det() < 0.0;
@@ -1780,6 +1805,7 @@ impl EditModel {
                         }
                         out.members.push(nid);
                     }
+                    let mut plate_map: HashMap<u32, u32> = HashMap::new();
                     for p in &plate_protos {
                         let mut ns: Vec<u32> = p.nodes.iter().map(|&n| map[&NodeId(n)].0).collect();
                         if flip {
@@ -1854,7 +1880,41 @@ impl EditModel {
                                 .collect();
                             self.plates.pressures.extend(loads);
                         }
+                        plate_map.insert(p.id, id);
                         out.plates.push(id);
+                    }
+                    // B1a: cloned definitions for the copied plates.
+                    // PlateNormal needs no adjustment (the reversed
+                    // winding under a reflection keeps local +z on
+                    // the transformed soil side); GlobalZ toggles
+                    // `flip` when mirrored in a horizontal plane.
+                    for def in &surface_protos {
+                        let plates: Vec<u32> = def
+                            .plates
+                            .iter()
+                            .filter_map(|p| plate_map.get(p).copied())
+                            .collect();
+                        if plates.is_empty() {
+                            continue;
+                        }
+                        let mut nd = def.clone();
+                        nd.id = self.boundary.alloc_surface_spring_id();
+                        nd.name = if def.name.is_empty() {
+                            format!("Surface spring {} (copy)", def.id)
+                        } else if times > 1 {
+                            format!("{} (copy {})", def.name, k)
+                        } else {
+                            format!("{} (copy)", def.name)
+                        };
+                        nd.plates = plates;
+                        if flip
+                            && def.direction == crate::boundary::SurfaceSpringDirection::GlobalZ
+                            && let TransformSpec::Mirror { normal, .. } = spec
+                            && length(cross(normalize(*normal), [0.0, 0.0, 1.0])) < 1e-9
+                        {
+                            nd.flip = !nd.flip;
+                        }
+                        self.boundary.surface_springs.push(nd);
                     }
                     for p in &solid_protos {
                         let mut ns: Vec<u32> = p.nodes.iter().map(|&n| map[&NodeId(n)].0).collect();

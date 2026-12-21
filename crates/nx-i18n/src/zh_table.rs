@@ -12835,4 +12835,102 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     (" projected", " 投影"),
     ("on", "开"),
+    (
+        "Compression-only iteration (per load case)",
+        "仅受压迭代（逐工况）",
+    ),
+    ("Displacement band", "位移容差带"),
+    ("Flip (soil on the other side)", "翻转（土体在另一侧）"),
+    (
+        "Iterate one-sided surface springs (default on)",
+        "单向面弹簧迭代（默认开）",
+    ),
+    (
+        "Lifted nodes / iterations / convergence are reported per load case after the analysis; non-convergence is flagged. Partial: no tangential friction springs; dynamics / response spectrum / moving load / stages / nonlinear use bidirectional springs; a plate carries one face-spring definition.",
+        "分析后逐工况报告脱开节点/迭代次数/收敛情况；未收敛会明示。Partial：无切向摩擦弹簧；动力/反应谱/移动荷载/施工阶段/非线性按双向弹簧；一块板只属一个面弹簧定义。",
+    ),
+    (
+        "Linear face springs pull in tension: negative soil pressure is then only a lift-off indicator, with no redistribution.",
+        "线性面弹簧受拉：负土压力仅为脱开指示，不做重分布。",
+    ),
+    ("Max. iterations", "最大迭代次数"),
+    (
+        "Partial: manual general springs are analysed as linear — compression / tension-only is stored but not iterated (B2). Generated surface springs do iterate.",
+        "Partial：手工通用弹簧按线性计算——仅受压/仅受拉仅存储不迭代（B2）。生成的面弹簧会迭代。",
+    ),
+    (
+        "Preset tiers are partial/secondary order-of-magnitude values — re-check against the printed standard / site investigation. Selecting fills ks; the definition stores only the number.",
+        "预设档位为 partial/secondary 量级值——请对照规范原文/勘察报告复核。选档填入 ks；定义只存数值。",
+    ),
+    ("Select tier to fill ks", "选档填入 ks"),
+    (
+        "Show soil-pressure cloud (vertical legend; lifted zone = 0)",
+        "显示土压力云图（竖排图例；脱开区 = 0）",
+    ),
+    (
+        "Soil pressure (compression +; negative = tension / lift-off)",
+        "土压力（受压为正；负值 = 受拉/脱开）",
+    ),
+    ("Soil pressure", "土压力"),
+    ("Subgrade modulus ks", "基床系数 ks"),
+    ("Surface spring", "面弹簧"),
+    ("kept by a lifted spring", "脱开弹簧保留"),
+    ("ks preset (partial)", "ks 预设（partial）"),
+    (
+        "n points from the soil into the structure (Global Z: n = +Z; plate normal: local +z from the winding). Penetration δ = −n·u, soil pressure p = −ks·(n·u), compression positive.",
+        "n 由土体指向结构（全局 Z：n = +Z；板法向：绕序决定的局部 +z）。侵入 δ = −n·u，土压力 p = −ks·(n·u)，受压为正。",
+    ),
+    ("per load case", "每工况"),
+    ("relative displacement change", "位移相对变化"),
+    ("Plate normal (local +z)", "板法向（局部 +z）"),
+    ("Soft soil (partial)", "软土（partial）"),
+    ("General soil (partial)", "一般土（partial）"),
+    ("Stiff / hard soil (partial)", "硬土（partial）"),
+    (
+        "Dense gravel / weathered rock (partial)",
+        "密实砾石/风化岩（partial）",
+    ),
+    ("Rock (partial)", "岩石（partial）"),
+    ("Surface Spring Supports Table", "面弹性支承表格"),
+    ("Soil Pressure Result Table", "土压力结果表格"),
+    (
+        "surface_spring needs ks_kn_m3 > 0 (kN/m³)",
+        "surface_spring 需要 ks_kn_m3 > 0（kN/m³）",
+    ),
+    ("Def", "定义"),
+    ("Flip", "翻转"),
+    ("Area (m²)", "面积 (m²)"),
+    ("ks (N/m³)", "ks (N/m³)"),
+    ("contact", "接触"),
+    ("lifted", "脱开"),
+    ("partially lifted", "部分脱开"),
+    ("tension", "受拉"),
+    (
+        "cleared (envelope/Abs/SRSS: no concurrent soil pressure)",
+        "已清场（包络/Abs/SRSS：无并发土压力）",
+    ),
+    (
+        "(no surface springs — Boundary > Surface Spring Supports)",
+        "（无面弹簧——边界 > 面弹性支承）",
+    ),
+    (
+        "6 linear springs (node axes); manual comp./tension-only stored but analysed linear (B2), generated surface springs iterate",
+        "6 个线性弹簧（节点轴）；手工仅受压/仅受拉仅存储按线性（B2），生成的面弹簧迭代",
+    ),
+    (
+        "B1a face springs on plates: ks (N/m³, preset tiers partial/secondary), global-Z / plate-normal direction with flip, lumped nodal areas; compression-only (default) / tension-only active-set iteration per load case with lifted-node report, soil-pressure cloud (vertical legend) + table + CSV; partial: no tangential friction, one definition per plate, dynamics / RS / moving / stages / nonlinear bidirectional, soil-spring m-method is B1b",
+        "B1a 板面弹簧：ks（N/m³，预设档 partial/secondary）、全局 Z/板法向+flip、集总节点面积；仅受压（默认）/仅受拉逐工况 active-set 迭代+脱开节点报告，土压力云图（竖排图例）+表+CSV；partial：无切向摩擦、一块板一个定义、动力/反应谱/移动/阶段/非线性双向、土弹簧 m 法 B1b",
+    ),
+    (
+        "full symmetric 6×6 per node with linear / comp.-only / tension-only type stored; manual one-sided springs analysed linear (B2), generated surface springs iterate; no named spring types",
+        "逐节点全对称 6×6，存线性/仅受压/仅受拉类型；手工单向弹簧按线性（B2），生成的面弹簧迭代；无命名弹簧类型",
+    ),
+    (
+        "reaction indicators; B1a soil pressure of generated surface springs (cloud + table + CSV, compression +); no reaction search",
+        "反力指示；B1a 生成面弹簧土压力（云图+表+CSV，受压为正）；无反力搜索",
+    ),
+    (
+        "supports, point / general / surface spring, elastic / rigid link, end release, end offset tables (read-only); no general link",
+        "支承、点/通用/面弹簧、弹性/刚性连接、端释放、端偏移表（只读）；无通用连接",
+    ),
 ];

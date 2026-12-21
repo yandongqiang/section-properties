@@ -1125,6 +1125,72 @@ pub(crate) fn result_rows(
         );
     };
     let u = model.settings().units;
+    if kind == T::ResultSoilPressure {
+        // B1a: generated face springs only, compression positive;
+        // envelope combinations cleared with an explicit note row.
+        let h = vec![
+            s("Def"),
+            s("Name"),
+            s("Node"),
+            s("Load"),
+            s("Type"),
+            s("Area (m²)"),
+            u.header("Pressure", Quantity::Stress),
+            u.header("Force", Quantity::Force),
+            s("Status"),
+        ];
+        let mut rows = Vec::new();
+        let rep = &an.surface_springs;
+        let push_rows =
+            |rows: &mut Vec<Vec<String>>,
+             name: &str,
+             ty: &str,
+             pressures: &[viewport_poc::surface_spring::SoilPressureRow]| {
+                for r in pressures {
+                    rows.push(vec![
+                        r.def_id.to_string(),
+                        r.def_name.clone(),
+                        r.node.to_string(),
+                        name.to_string(),
+                        s(ty),
+                        fmt_num(r.area),
+                        fmt_num(u.to_display(Quantity::Stress, r.pressure)),
+                        fmt_num(u.to_display(Quantity::Force, r.force)),
+                        s(r.status()),
+                    ]);
+                }
+            };
+        for c in &rep.cases {
+            push_rows(&mut rows, &c.name, "ST", &c.pressures);
+        }
+        for combo in &an.combinations {
+            match rep
+                .combo_pressures
+                .iter()
+                .find(|(id, _)| *id == combo.combination.0)
+                .and_then(|(_, r)| r.as_ref())
+            {
+                Some(pressures) => push_rows(&mut rows, &combo.name, "CB", pressures),
+                None => rows.push(vec![
+                    s(""),
+                    s(""),
+                    s(""),
+                    combo.name.clone(),
+                    s("CB"),
+                    s(""),
+                    s(""),
+                    s(""),
+                    s("cleared (envelope/Abs/SRSS: no concurrent soil pressure)"),
+                ]),
+            }
+        }
+        if rows.is_empty() {
+            rows.push(vec![s(
+                "(no surface springs — Boundary > Surface Spring Supports)",
+            )]);
+        }
+        return (h, rows, None);
+    }
     let f = |v: f64| fmt_num(u.to_display(Quantity::Force, v));
     let mo = |v: f64| fmt_num(u.to_display(Quantity::Moment, v));
     // PP2a: each set also carries its typed combination identity

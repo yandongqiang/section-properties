@@ -3763,6 +3763,34 @@ impl FrameModel3D {
         &self.springs
     }
 
+    /// Scale the whole 6×6 stiffness matrix of spring `idx` by
+    /// `factor` (B1a compression-only surface-spring iteration: a
+    /// lifted face spring keeps only `slack_factor` of its rank-1
+    /// normal stiffness so its node stays connected; the generated
+    /// springs are pure normal, so whole-matrix scaling is exact).
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] for an unknown spring or a factor
+    /// that is not finite and positive.
+    pub fn scale_spring(&mut self, idx: usize, factor: f64) -> Result<(), FemError> {
+        if !(factor.is_finite() && factor > 0.0) {
+            return Err(FemError::InvalidInput(format!(
+                "spring factor must be finite and > 0, got {factor}"
+            )));
+        }
+        let s = self
+            .springs
+            .get_mut(idx)
+            .ok_or_else(|| FemError::InvalidInput(format!("spring {idx} does not exist")))?;
+        for row in &mut s.k {
+            for v in row.iter_mut() {
+                *v *= factor;
+            }
+        }
+        Ok(())
+    }
+
     /// Links.
     pub fn links(&self) -> &[Link3D] {
         &self.links

@@ -500,7 +500,11 @@ impl LegendSettings {
     /// manual divisions the parameter is banded (one colour per division).
     pub fn colour_t(&self, x: f64, lo: f64, hi: f64) -> Result<f64, [u8; 3]> {
         if !x.is_finite() {
-            return Ok(0.0);
+            // B1a: no value (NaN node of a custom field) is neutral
+            // grey, not the low-end colour — a soil-pressure node
+            // without a spring must not look like zero pressure.
+            // (Diff-cloud NaN nodes get the same honest grey.)
+            return Err([128, 128, 128]);
         }
         let span = hi - lo;
         if span.abs() < 1e-300 {
@@ -687,6 +691,9 @@ pub type Legends = BTreeMap<String, LegendSettings>;
 /// Legend key of the displacement contour.
 pub const LEGEND_DISPLACEMENT: &str = "displacement";
 
+/// Legend key of the B1a soil-pressure cloud.
+pub const LEGEND_SOIL_PRESSURE: &str = crate::surface_spring::SOIL_PRESSURE_LEGEND_KEY;
+
 /// Legend key of a plate contour component.
 pub fn plate_legend_key(label: &str) -> String {
     format!("plate:{label}")
@@ -854,6 +861,8 @@ mod tests {
         };
         assert_eq!(man.range(-9.0, 9.0), (-1.0, 2.0));
         assert_eq!(man.colour_t(3.0, -1.0, 2.0), Err([128, 128, 128]));
+        // B1a: NaN (no value) is grey, never the low-end colour.
+        assert_eq!(man.colour_t(f64::NAN, -1.0, 2.0), Err([128, 128, 128]));
         assert_eq!(man.colour_t(2.0, -1.0, 2.0), Ok(1.0));
         let clamp = LegendSettings {
             out_of_range: OutOfRange::Clamp,

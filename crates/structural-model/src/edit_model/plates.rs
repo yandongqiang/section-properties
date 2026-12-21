@@ -19,10 +19,24 @@ impl EditModel {
     }
 
     /// Replace the plate data (validated, undoable through the caller).
+    /// B1a reference upkeep: surface-spring definitions lose plates
+    /// that no longer exist (empty definitions are dropped), so every
+    /// plate-deletion entry point (UI delete, AI delete, wizards
+    /// replacing the plate set) cleans up centrally.  Refinement
+    /// captures and restores the definitions with child inheritance
+    /// around this call.
     pub fn set_plates(&mut self, data: PlateData) -> Result<(), EditError> {
         self.validate_plates(&data)?;
         if data != self.plates {
+            let gone: Vec<u32> = self
+                .plates
+                .plates
+                .iter()
+                .map(|p| p.id)
+                .filter(|id| data.plate(*id).is_none())
+                .collect();
             self.plates = data;
+            self.boundary.remove_plates(&gone);
             self.bump_revision();
         }
         Ok(())

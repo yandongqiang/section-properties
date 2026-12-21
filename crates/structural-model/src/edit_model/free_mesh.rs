@@ -726,6 +726,10 @@ impl EditModel {
         d.plates.retain(|p| !replaced.contains(&p.id));
         d.pressures.retain(|l| !replaced.contains(&l.plate));
         let mut new_plates = Vec::new();
+        // B1a: parent plate -> child plates, for surface-spring
+        // definition inheritance (like the pressure loads below).
+        let mut child_map: std::collections::HashMap<u32, Vec<u32>> =
+            std::collections::HashMap::new();
         for (i, w) in work.iter().enumerate() {
             if !replaced.contains(&w.source) {
                 continue; // untouched original stays
@@ -741,6 +745,7 @@ impl EditModel {
                     kind: src.kind,
                 });
                 new_plates.push(id);
+                child_map.entry(w.source).or_default().push(id);
                 for l in old_pressures.iter().filter(|l| l.plate == w.source) {
                     let mut load = *l;
                     load.plate = id;
@@ -749,7 +754,29 @@ impl EditModel {
             }
         }
         let removed_plates: Vec<u32> = replaced.iter().copied().collect();
+        // B1a: capture definitions before `set_plates` cleans the
+        // replaced parents out of them, then restore with every
+        // child plate inheriting its parent's definition.
+        let saved_defs = self.boundary.surface_springs.clone();
         self.set_plates(d)?;
+        if !saved_defs.is_empty() {
+            self.boundary.surface_springs = saved_defs
+                .into_iter()
+                .map(|mut def| {
+                    let mut plates: Vec<u32> = Vec::new();
+                    for p in def.plates.drain(..) {
+                        match child_map.get(&p) {
+                            Some(kids) => plates.extend(kids.iter().copied()),
+                            None => plates.push(p),
+                        }
+                    }
+                    plates.dedup();
+                    def.plates = plates;
+                    def
+                })
+                .filter(|def| !def.plates.is_empty())
+                .collect();
+        }
         self.bump_revision();
         Ok(RefineReport {
             created_nodes: created,

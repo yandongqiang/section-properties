@@ -1742,6 +1742,14 @@ impl ViewportApp {
                     AppMessage::info(msg)
                 });
             }
+            // B1a: surface-spring lift-off report (per load case).
+            for (warn, msg) in a.surface_springs.messages() {
+                self.messages.push(if warn {
+                    AppMessage::warning(msg)
+                } else {
+                    AppMessage::info(msg)
+                });
+            }
             if let Some(st) = a.dynamics.modal.as_ref().and_then(|m| m.sturm) {
                 let msg = trf!(
                     "Sturm sequence check: {} eigenvalue(s) below {:.4e} rad\u{b2}/s\u{b2}, {} mode(s) found \u{2014} {}",

@@ -175,7 +175,9 @@ pub(crate) fn frame_geometry(
             .map(|c| app.legend_for(&super::nx::results_view::solid_key(c)))
             .unwrap_or_default(),
         // PP4a diff cloud field injection.
-        custom_field: app.compare_custom_field(),
+        custom_field: app
+            .compare_custom_field()
+            .or_else(|| app.soil_custom_field()),
     };
     cache.geometry(&inputs, &app.camera, aspect)
 }
@@ -275,6 +277,10 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // PP4a: keep the diff cache current (key-checked).
         if app.results_view.compare.is_some() {
             app.refresh_compare();
+        }
+        // B1a: keep the soil-pressure cache current (key-checked).
+        if app.results_view.soil_cloud {
+            app.refresh_soil();
         }
         // Refresh the model size the orthographic depth range uses (view
         // options round): edits change it without re-framing.
@@ -722,6 +728,84 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                                 ),
                                 lo,
                                 hi,
+                                &ticks,
+                                &leg,
+                                pal,
+                            );
+                            legend_stack = viewport_poc::result_view::legend_stack_offset(&leg);
+                        }
+                    }
+                }
+            } else if app.results_view.soil_cloud
+                && app
+                    .results_view
+                    .soil_cache
+                    .as_ref()
+                    .is_some_and(|(_, v)| v.iter().any(|x| x.is_finite()))
+            {
+                // B1a soil-pressure cloud: vertical legend right,
+                // lo pinned at min(0, lo), negative = tension /
+                // lift-off; contour/extrema overlay on the same
+                // nodal values (NaN nodes stay grey / uncoloured).
+                let units = app.display_units();
+                let q = viewport_poc::units::Quantity::Stress;
+                let leg = app.legend_for(viewport_poc::surface_spring::SOIL_PRESSURE_LEGEND_KEY);
+                if let Some((_, values)) = &app.results_view.soil_cache {
+                    if let Some((alo, ahi)) =
+                        viewport_poc::surface_spring::soil_pressure_range(values)
+                    {
+                        let (lo, hi) = leg.range(alo, ahi);
+                        if !app.plate_scene.plates.is_empty() {
+                            draw_field_overlay(
+                                &painter,
+                                rect,
+                                &app.camera,
+                                &cut,
+                                &app.plate_scene.plates,
+                                &scene.node_positions,
+                                values,
+                                lo,
+                                hi,
+                                &pv,
+                                &|v| units.to_display(q, v),
+                                pal,
+                            );
+                        }
+                        if pv.extrema_markers {
+                            draw_extrema(
+                                &painter,
+                                rect,
+                                &app.camera,
+                                &cut,
+                                &scene.node_positions,
+                                values,
+                                &|v| units.to_display(q, v),
+                                pal,
+                            );
+                        }
+                        if !hide_legend && hi > lo {
+                            let ticks: Vec<f64> = leg
+                                .ticks(lo, hi)
+                                .into_iter()
+                                .map(|v| units.to_display(q, v))
+                                .collect();
+                            draw_range_legend(
+                                &painter,
+                                rect,
+                                &format!(
+                                    "{} ({}){}",
+                                    tr(
+                                        "Soil pressure (compression +; negative = tension / lift-off)"
+                                    ),
+                                    units.label(q),
+                                    if leg.manual {
+                                        format!(" {}", tr("(locked)"))
+                                    } else {
+                                        String::new()
+                                    }
+                                ),
+                                units.to_display(q, lo),
+                                units.to_display(q, hi),
                                 &ticks,
                                 &leg,
                                 pal,

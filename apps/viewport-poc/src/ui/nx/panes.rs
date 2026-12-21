@@ -309,6 +309,10 @@ pub enum TableKind {
     EndOffset,
     NodeAxes,
     BeamRelease,
+    /// B1a surface-spring definitions.
+    SurfaceSpring,
+    /// B1a soil-pressure results (generated face springs only).
+    ResultSoilPressure,
     /// P5 load tables.
     Trapezoid,
     SystemTemp,
@@ -403,7 +407,7 @@ pub enum TableKind {
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 89] = [
+    pub const ALL: [TableKind; 91] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -422,6 +426,8 @@ impl TableKind {
         TableKind::BeamRelease,
         TableKind::EndOffset,
         TableKind::NodeAxes,
+        TableKind::SurfaceSpring,
+        TableKind::ResultSoilPressure,
         TableKind::Trapezoid,
         TableKind::SystemTemp,
         TableKind::ElementTemp,
@@ -535,6 +541,7 @@ impl TableKind {
                 | TableKind::PunchingResult
                 | TableKind::BridgeResult
                 | TableKind::ResultEnvelope
+                | TableKind::ResultSoilPressure
         )
     }
 
@@ -558,6 +565,8 @@ impl TableKind {
             TableKind::BeamRelease => "Beam End Release Table",
             TableKind::EndOffset => "Beam End Offsets Table",
             TableKind::NodeAxes => "Node Local Axis Table",
+            TableKind::SurfaceSpring => "Surface Spring Supports Table",
+            TableKind::ResultSoilPressure => "Soil Pressure Result Table",
             TableKind::Trapezoid => "Beam Load (Trapezoidal) Table",
             TableKind::SystemTemp => "System Temperature Table",
             TableKind::ElementTemp => "Element Temperatures Table",
@@ -653,6 +662,8 @@ impl TableKind {
             TableKind::BeamRelease => "beam_release",
             TableKind::EndOffset => "end_offset",
             TableKind::NodeAxes => "node_axes",
+            TableKind::SurfaceSpring => "surface_spring",
+            TableKind::ResultSoilPressure => "result_soil_pressure",
             TableKind::Trapezoid => "trapezoid",
             TableKind::SystemTemp => "system_temp",
             TableKind::ElementTemp => "element_temp",
@@ -1198,7 +1209,8 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::RigidLink
         | TableKind::BeamRelease
         | TableKind::EndOffset
-        | TableKind::NodeAxes => super::p4::boundary_rows(model, kind),
+        | TableKind::NodeAxes
+        | TableKind::SurfaceSpring => super::p4::boundary_rows(model, kind),
         TableKind::Trapezoid
         | TableKind::SystemTemp
         | TableKind::ElementTemp
@@ -1242,7 +1254,8 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::PlateRcResult
         | TableKind::PunchingResult
         | TableKind::BridgeResult
-        | TableKind::ResultEnvelope => (Vec::new(), Vec::new()),
+        | TableKind::ResultEnvelope
+        | TableKind::ResultSoilPressure => (Vec::new(), Vec::new()),
         TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
         TableKind::SteelDesign => super::steel::model_rows(model),
         TableKind::ConcreteDesign => super::concrete::model_rows(model),

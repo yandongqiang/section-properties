@@ -1728,6 +1728,29 @@ pub enum AiCommand {
         #[serde(default)]
         dofs: Option<[bool; 6]>,
     },
+    /// B1a surface (face) spring on plates: one definition for the
+    /// listed plates.  `ks_kn_m3` is the subgrade modulus in
+    /// kN/m³ (AI force unit); direction `global_z` (default, soil
+    /// below) or `plate_normal` (local +z from the winding);
+    /// kind `compression_only` (default, iterated per load case),
+    /// `linear` or `tension_only`.  A plate already in a
+    /// definition is rejected (delete first).  `delete: true`
+    /// removes the plates from their definitions.
+    SurfaceSpring {
+        plates: Vec<u32>,
+        #[serde(default)]
+        ks_kn_m3: Option<f64>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        direction: Option<String>,
+        #[serde(default)]
+        flip: Option<bool>,
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        delete: Option<bool>,
+    },
     /// Nodal load in the active load case (kN, kN·m, global axes).
     /// All-zero clears the load.
     NodalLoad {
@@ -2222,6 +2245,7 @@ impl AiCommand {
             AiCommand::AssignMaterial { .. } => "assign_material",
             AiCommand::ModifyElements { .. } => "modify_elements",
             AiCommand::SetBoundary { .. } => "set_boundary",
+            AiCommand::SurfaceSpring { .. } => "surface_spring",
             AiCommand::NodalLoad { .. } => "nodal_load",
             AiCommand::ElementLoad { .. } => "element_load",
             AiCommand::DeleteElements { .. } => "delete_elements",
@@ -2307,6 +2331,16 @@ fn allowed_fields(op: &str) -> Option<&'static [&'static str]> {
         "assign_material" => &["op", "elements", "material_id"],
         "modify_elements" => &["op", "elements", "section_id", "material_id"],
         "set_boundary" => &["op", "node", "kind", "dofs"],
+        "surface_spring" => &[
+            "op",
+            "plates",
+            "ks_kn_m3",
+            "name",
+            "direction",
+            "flip",
+            "kind",
+            "delete",
+        ],
         "nodal_load" => &["op", "node", "fx", "fy", "fz", "mx", "my", "mz"],
         "element_load" => &["op", "element", "qx", "qy", "qz"],
         "delete_elements" => &["op", "elements", "plates"],
@@ -2759,6 +2793,41 @@ fn validate_command_shape(cmd: &AiCommand) -> Result<(), String> {
                 "未知边界类型“{other}”（fixed/pinned/free/custom）"
             )),
         },
+        AiCommand::SurfaceSpring {
+            plates,
+            ks_kn_m3,
+            direction,
+            kind,
+            delete,
+            ..
+        } => {
+            check_id_list(plates.len())?;
+            if delete != &Some(true) {
+                match ks_kn_m3 {
+                    Some(ks) if ks.is_finite() && *ks > 0.0 => {}
+                    _ => {
+                        return Err(tr("surface_spring needs ks_kn_m3 > 0 (kN/m³)").to_string());
+                    }
+                }
+            }
+            if let Some(d) = direction
+                && !matches!(d.as_str(), "global_z" | "plate_normal")
+            {
+                return Err(trf!(
+                    "unknown surface_spring direction \"{d}\" (global_z/plate_normal)",
+                    "未知 surface_spring direction“{d}”（global_z/plate_normal）"
+                ));
+            }
+            if let Some(k) = kind
+                && !matches!(k.as_str(), "compression_only" | "linear" | "tension_only")
+            {
+                return Err(trf!(
+                    "unknown surface_spring kind \"{k}\" (compression_only/linear/tension_only)",
+                    "未知 surface_spring kind“{k}”（compression_only/linear/tension_only）"
+                ));
+            }
+            Ok(())
+        }
         AiCommand::NodalLoad {
             fx,
             fy,
@@ -4092,6 +4161,79 @@ pub fn apply_batch_with_mesh(
                         _ => "custom",
                     })
                 ));
+            }
+            AiCommand::SurfaceSpring {
+                plates,
+                ks_kn_m3,
+                name,
+                direction,
+                flip,
+                kind,
+                delete,
+            } => {
+                use crate::boundary::{SpringKind, SurfaceSpringDef, SurfaceSpringDirection};
+                if *delete == Some(true) {
+                    m.edit_boundary(|b| b.remove_plates(plates))
+                        .map_err(|e| step(e.message()))?;
+                    lines.push(trf!(
+                        "Remove surface spring from {} plate(s)",
+                        "移除 {} 个板单元的面弹簧",
+                        plates.len()
+                    ));
+                } else {
+                    // Overlap is rejected, not silently reassigned:
+                    // the preview must show the conflict.
+                    if let Some(def) = m
+                        .surface_springs()
+                        .iter()
+                        .find(|d| d.plates.iter().any(|p| plates.contains(p)))
+                    {
+                        return Err(step(trf!(
+                            "plate already carries surface spring definition {} ({}) — delete it first (one definition per plate)",
+                            "板单元已属于面弹簧定义 {}（{}）——请先删除（一块板一个定义）",
+                            def.id,
+                            def.name
+                        )));
+                    }
+                    let ks = ks_kn_m3.unwrap_or(0.0) * 1000.0;
+                    let dir = match direction.as_deref() {
+                        Some("plate_normal") => SurfaceSpringDirection::PlateNormal,
+                        _ => SurfaceSpringDirection::GlobalZ,
+                    };
+                    let kind = match kind.as_deref() {
+                        Some("linear") => SpringKind::Linear,
+                        Some("tension_only") => SpringKind::TensionOnly,
+                        _ => SpringKind::CompressionOnly,
+                    };
+                    let mut new_id = 0;
+                    m.edit_boundary(|b| {
+                        new_id = b.alloc_surface_spring_id();
+                        b.surface_springs.push(SurfaceSpringDef {
+                            id: new_id,
+                            name: name
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|n| !n.is_empty())
+                                .map(str::to_string)
+                                .unwrap_or_else(|| format!("Surface spring {new_id}")),
+                            plates: plates.clone(),
+                            ks,
+                            direction: dir,
+                            flip: flip.unwrap_or(false),
+                            kind,
+                        });
+                    })
+                    .map_err(|e| step(e.message()))?;
+                    lines.push(trf!(
+                        "Surface spring {} on {} plate(s): ks={} kN/m³, {}, {} (compression-only iterates per load case; soil pressure in the results)",
+                        "面弹簧 {} 赋给 {} 个板单元：ks={} kN/m³，{}，{}（仅受压逐工况迭代；土压力见结果）",
+                        new_id,
+                        plates.len(),
+                        ks_kn_m3.unwrap_or(0.0),
+                        tr(dir.label()),
+                        tr(kind.label())
+                    ));
+                }
             }
             AiCommand::NodalLoad {
                 node,
@@ -6239,6 +6381,27 @@ pub fn model_summary(model: &EditModel) -> String {
             out.push_str(&format!("  {}: {} = {}\n", c.id.0, c.name, terms));
         }
     }
+    if model.surface_springs().is_empty() {
+        out.push_str("surface springs: none defined\n");
+    } else {
+        let ctl = model.boundary().surface_spring_control;
+        out.push_str(&format!(
+            "surface springs (compression-only iteration {}):\n",
+            if ctl.enabled { "on" } else { "OFF" }
+        ));
+        for d in model.surface_springs().iter().take(50) {
+            out.push_str(&format!(
+                "  {}: {} plates={} ks={:.0} kN/m³ direction={:?} flip={} kind={:?}\n",
+                d.id,
+                d.name,
+                d.plates.len(),
+                d.ks / 1000.0,
+                d.direction,
+                d.flip,
+                d.kind
+            ));
+        }
+    }
     {
         let a = &model.loads().analysis;
         let nl = &model.loads().nonlinear;
@@ -6977,6 +7140,7 @@ Commands (\"op\" plus fields; no other fields are allowed):\n\
 - assign_material {{elements: [ids/refs], material_id}}\n\
 - modify_elements {{elements: [ids/refs], section_id?, material_id?}}\n\
 - set_boundary {{node, kind: \"fixed\"|\"pinned\"|\"free\"|\"custom\", dofs?: [ux,uy,uz,rx,ry,rz] booleans for custom}}\n\
+- surface_spring {{plates: [plate ids], ks_kn_m3 (subgrade modulus kN/m³, e.g. 20000), name?, direction?: \"global_z\" (default, soil below) | \"plate_normal\" (local +z from winding), flip?, kind?: \"compression_only\" (default; lift-off iterated per load case) | \"linear\" | \"tension_only\", delete?: true (remove from plates)}} (one definition per plate; an already-assigned plate is rejected — delete first; no tangential friction)\n\
 - nodal_load {{node, fx?, fy?, fz?, mx?, my?, mz?}} (active load case, global axes; all zero clears)\n\
 - element_load {{element, qx?, qy?, qz?}} (uniform, local axes; all zero clears)\n\
 - delete_elements {{elements?: [ids/refs], plates?: [plate ids]}}\n\
@@ -7520,6 +7684,52 @@ mod tests {
         let text = run_query(&model, None, &ratios, &q.commands[0]);
         assert!(text.find("1.200").unwrap() < text.find("0.500").unwrap());
         assert!(!run_query(&model, None, &[], &q.commands[0]).contains("1.200"));
+    }
+
+    #[test]
+    fn surface_spring_command() {
+        // B1a: parse + preview-apply + overlap rejection + delete.
+        let mut model = fixture_model();
+        let pid = model
+            .add_plate(&[NodeId(0), NodeId(1), NodeId(2), NodeId(3)])
+            .unwrap();
+        let batch = parse_batch_json(&format!(
+            r#"{{"commands":[{{"op":"surface_spring","plates":[{pid}],"ks_kn_m3":20000,"name":"Raft"}}]}}"#
+        ))
+        .unwrap();
+        assert!(batch.has_mutations());
+        let (m, out) = apply_batch(&model, &batch).unwrap();
+        assert!(out.changed);
+        assert_eq!(m.surface_springs().len(), 1);
+        assert_eq!(m.surface_springs()[0].ks, 2.0e7);
+        assert_eq!(
+            m.surface_springs()[0].kind,
+            crate::boundary::SpringKind::CompressionOnly
+        );
+        assert!(model_summary(&m).contains("surface springs (compression-only iteration on)"));
+        // Overlap: rejected, nothing applied.
+        assert!(apply_batch(&m, &batch).is_err());
+        // Delete removes the definition.
+        let del = parse_batch_json(&format!(
+            r#"{{"commands":[{{"op":"surface_spring","plates":[{pid}],"delete":true}}]}}"#
+        ))
+        .unwrap();
+        let (m2, _) = apply_batch(&m, &del).unwrap();
+        assert!(m2.surface_springs().is_empty());
+        // Shape validation: ks required, enums checked.
+        assert!(
+            parse_batch_json(&format!(
+                r#"{{"commands":[{{"op":"surface_spring","plates":[{pid}]}}]}}"#
+            ))
+            .is_err()
+        );
+        assert!(
+            parse_batch_json(&format!(
+                r#"{{"commands":[{{"op":"surface_spring","plates":[{pid}],"ks_kn_m3":1,"direction":"sideways"}}]}}"#
+            ))
+            .is_err()
+        );
+        assert!(system_prompt().contains("surface_spring"));
     }
 
     #[test]

@@ -11,6 +11,31 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+### 边界 B1a（面弹簧 + 仅受压迭代 + 土压力）Boundary B1a
+
+- **Surface Spring Supports**（partial）：板面弹簧定义
+  （ks N/m³ + 预设档位 partial/secondary 选档填入、全局 Z/
+  板法向+flip、仅受压默认/线性/仅受拉），集总面积展开
+  k_i=ks·A_i，倾斜板 k·n·nᵀ + 节点局部轴变换；一块板
+  一个定义（重叠硬拒绝），删板/删节点清理、refine 继承、
+  复制/镜像随边界选项。GeneralSpring 新增 kind 字段
+  （旧文件默认 Linear）+ 对话框类型/警告。
+- **仅受压 active-set 迭代**（逐工况，默认开，参数 GUI
+  可编辑）：n·u 符号判据、整矩阵 slack 缩放、滞回带、
+  振荡检测、与索迭代合并；逐工况脱开节点/迭代/收敛
+  报告，未收敛明示。基准：偏心筏板脱开重分布与离散
+  刚体手算一致（p=0/200/1600 kPa），挡土墙向土/离土
+  两工况。
+- **土压力** p=−ks·(n·u) 受压为正：云图（竖排图例、
+  lo=min(0,lo)、负值标注、无弹簧节点灰色）、结果表、
+  CSV 导出；Add 组合叠加（非精确标注），包络清场。
+- 面弹簧定义表 + 土压力结果表（表格 89→91）；AI
+  `surface_spring` 命令 + 模型摘要清单。
+- partial：无切向摩擦；手工单向弹簧线性（B2）；动力/
+  反应谱/移动/阶段/非线性双向；土弹簧 m 法 B1b。
+- 命令 337 → 338，注册表 136/265/160（561）→
+  136/266/159（561）。
+
 ### 荷载快赢 L1（线/标准梁荷载 + 自重系数方向 + 投影 + 自动保存）Load quick wins L1
 
 - **Line Beam Loads**（partial）：均布/梯形参数一次填，施加到
