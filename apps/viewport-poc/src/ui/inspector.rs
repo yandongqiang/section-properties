@@ -1381,6 +1381,29 @@ impl ViewportApp {
         }
     }
 
+    ///Set a load case's self-weight factor + direction (L1, undoable).
+    pub(crate) fn set_case_self_weight_params(
+        &mut self,
+        id: LoadCaseId,
+        factor: f64,
+        dir: [f64; 3],
+    ) -> Result<(), String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".into());
+        };
+        let mut candidate = model.clone();
+        match candidate.set_case_self_weight_params(id, factor, dir) {
+            Ok(()) => {
+                if candidate.revision() == model.revision() {
+                    return Ok(());
+                }
+                self.commit_edit(candidate, "Self weight factor / direction");
+                Ok(())
+            }
+            Err(e) => Err(e.message()),
+        }
+    }
+
     ///Add a load combination (undoable engineering edit).
     pub(crate) fn add_load_combination(&mut self, name: &str) -> Result<LoadCaseId, String> {
         let Some(model) = self.project.model.as_ref() else {
@@ -1452,10 +1475,18 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
         return;
     };
     let active = model.active_case();
-    let cases: Vec<(LoadCaseId, String, bool)> = model
+    let cases: Vec<(LoadCaseId, String, bool, f64, [f64; 3])> = model
         .load_cases()
         .iter()
-        .map(|c| (c.id, c.name.clone(), c.self_weight))
+        .map(|c| {
+            (
+                c.id,
+                c.name.clone(),
+                c.self_weight,
+                c.self_weight_factor,
+                c.self_weight_dir,
+            )
+        })
         .collect();
     let case_names: Vec<(LoadCaseId, String)> = model
         .load_cases()
@@ -1506,7 +1537,7 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
     // ──── Active case ——————————————————————————————————————————————————————————————————————————————————————————————————————
     ui.label(theme::header(tr("Load case")));
-    for (id, name, sw) in &cases {
+    for (id, name, sw, sw_factor, sw_dir) in &cases {
         ui.horizontal(|ui| {
             let selected = active == *id;
             if ui.selectable_label(selected, trs(name.as_str())).clicked()
@@ -1526,6 +1557,44 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 }
             });
         });
+        // L1: factor + direction of the active case (defaults
+        // 1.0 / -Z, reset restores both).
+        if active == *id && *sw {
+            let (mut factor, mut dir) = (*sw_factor, *sw_dir);
+            let mut changed = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Factor"));
+                changed |= ui
+                    .add(egui::DragValue::new(&mut factor).speed(0.05))
+                    .changed();
+                ui.label(tr("Direction"));
+                for v in &mut dir {
+                    changed |= ui.add(egui::DragValue::new(v).speed(0.05)).changed();
+                }
+                let is_default = factor
+                    == viewport_poc::edit_model::EditLoadCase::DEFAULT_SELF_WEIGHT_FACTOR
+                    && dir == viewport_poc::edit_model::EditLoadCase::DEFAULT_SELF_WEIGHT_DIR;
+                if ui
+                    .add_enabled(!is_default, egui::Button::new(tr("Reset")).small())
+                    .clicked()
+                {
+                    factor = viewport_poc::edit_model::EditLoadCase::DEFAULT_SELF_WEIGHT_FACTOR;
+                    dir = viewport_poc::edit_model::EditLoadCase::DEFAULT_SELF_WEIGHT_DIR;
+                    changed = true;
+                }
+            });
+            if changed && let Err(e) = app.set_case_self_weight_params(*id, factor, dir) {
+                app.messages
+                    .push(viewport_poc::app_state::AppMessage::error(e));
+            }
+            ui.label(
+                egui::RichText::new(tr(
+                    "Self weight = factor x direction (default 1.0 x -Z); applies to members, plates and solids. Partial: cable weight uses the -Z component only.",
+                ))
+                .color(text.help)
+                .small(),
+            );
+        }
     }
 
     // ──── Case management ——————————————————————————————————————————————————————————————————————————————————————————————

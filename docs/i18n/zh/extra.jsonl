@@ -1969,3 +1969,38 @@
 {"en": "extra (PP4b): external CSV/TSV/text table (UTF-8/GBK/UTF-16, title+header+unit rows, whitespace delimiter, thousands/parenthesis numbers) mapped by header name (preset saved in project), external force/length/angle units converted to SI with header unit hints, node displacement/reaction + element end-force diff by id (absolute + relative % floors, ID offset) with unmatched/missing lists and CSV export; partial: plate/solid external diff deferred, sign/local-axis as exported, no xlsx", "zh": "extra（PP4b）：外部 CSV/TSV/文本表（UTF-8/GBK/UTF-16、标题+表头+单位行、空白分隔、千分位/括号数值）按表头名映射（预设存项目），外部力/长度/转角单位换算 SI 且表头单位提示优先，节点位移/反力+单元杆端力按编号差异（绝对+相对%下限、编号偏移），未匹配/缺失清单与 CSV 导出；partial：板/实体外部对比延期，符号/局部轴按导出原样，无 xlsx"}
 {"en": "extra (PP4b): equilibrium balance from solver applied-load resultant vs constrained reactions (cases + Add combinations, envelope/SRSS not checked), magnitude outliers by median ratio and adjacency end-force jumps with support/release/section-change suppression, thresholds GUI-editable, click-to-select hints only; partial: springs/prescribed displacement residual expected non-zero", "zh": "extra（PP4b）：求解器施加荷载合力对约束反力的平衡校核（工况+Add 组合，包络/SRSS 不校），量级异常（中位数倍数）与邻接杆端力突变（支座/释放/截面变化抑制），阈值 GUI 可编辑，点击定位仅提示；partial：地弹簧/强迫位移残差预期非零"}
 {"en": "Current model has no current analysis — run the analysis first.", "zh": "当前模型无最新分析——请先运行分析。"}
+{"en": "Projected (per projected length)", "zh": "投影（按投影长度）"}
+{"en": "Projected", "zh": "投影"}
+{"en": "Partial: Global directions only. w is per unit length projected onto the plane normal to the load direction (snow-load convention), scaled by sqrt(1-(axis.n)^2) per member.", "zh": "Partial：仅全局方向。w 按投影到荷载方向法平面上的单位长度计（雪荷载口径），逐单元乘 sqrt(1-(axis·n)^2)。"}
+{"en": "One parameter set applied to every selected element (selection or Select by Rule) as one undo step. Delete removes beam loads of the selection in this case.", "zh": "一组参数施加到全部已选单元（选择集或按规则选择），一步撤销。删除将移除本工况选择集的梁荷载。"}
+{"en": "Select by Rule…", "zh": "按规则选择…"}
+{"en": "Trapezoidal", "zh": "梯形"}
+{"en": "(new)", "zh": "（新建）"}
+{"en": "Delete template", "zh": "删除模板"}
+{"en": "Add load item", "zh": "添加荷载项"}
+{"en": "Templates are stored in the app settings (cross-project). Apply expands the template into ordinary beam loads on the selected elements, one undo step. Partial: no binding afterwards — editing the template does not update loads already applied. Delete removes beam loads of the selection in this case.", "zh": "模板存于应用设置（跨项目）。应用时展开为已选单元上的普通梁荷载，一步撤销。Partial：展开后无绑定——改模板不回改已施加荷载。删除将移除本工况选择集的梁荷载。"}
+{"en": "Self weight = factor x direction (default 1.0 x -Z); applies to members, plates and solids. Partial: cable weight uses the -Z component only.", "zh": "自重 = 系数 × 方向（默认 1.0 × -Z）；作用于杆件、板与实体。Partial：索自重仅取 -Z 分量。"}
+{"en": "Autosave", "zh": "自动保存"}
+{"en": "Autosave (crash recovery)", "zh": "自动保存（崩溃恢复）"}
+{"en": "Periodically write a dirty project to <name>.autosave.saproject beside the project file (config folder when untitled). On startup a newer autosave prompts for recovery; it never overwrites the project file by itself.", "zh": "定期将未保存项目写到项目文件旁的 <name>.autosave.saproject（未命名时写配置目录）。启动时若自动保存更新则提示恢复；绝不自行覆盖项目文件。"}
+{"en": "Autosave interval (min)", "zh": "自动保存间隔（分钟）"}
+{"en": "Recover autosaved project?", "zh": "恢复自动保存的项目？"}
+{"en": "Recover loads the autosave; the project file is not overwritten until you save.", "zh": "恢复将加载自动保存文件；保存前不覆盖项目文件。"}
+{"en": "Recover", "zh": "恢复"}
+{"en": "Discard autosave", "zh": "丢弃自动保存"}
+{"en": "Later", "zh": "稍后"}
+{"en": "Global X (proj.)", "zh": "全局 X（投影）"}
+{"en": "Global Y (proj.)", "zh": "全局 Y（投影）"}
+{"en": "Global Z (proj.)", "zh": "全局 Z（投影）"}
+{"en": "per-case toggle + factor (default 1.0) and direction vector (default -Z), GUI-editable with reset, applied to members/plates/solids; partial: cable weight uses the -Z component only, construction stages share the first self-weight case vector", "zh": "逐工况开关+系数（默认 1.0）与方向向量（默认 -Z），GUI 可编辑可重置，作用于杆件/板/实体；partial：索自重仅取 -Z 分量，施工阶段共用首个自重工况向量"}
+{"en": "uniform / concentrated (Load panel) + trapezoidal / partial-span in local or global direction + projected loads (L1, Global projection subset: q per projected length, scaled sqrt(1-(axis.n)^2)); no moment loads (L2)", "zh": "均布/集中（荷载面板）+局部或全局向梯形/局部跨荷载+投影荷载（L1，全局投影子集：q 按投影长度，乘 sqrt(1-(axis·n)^2)）；无弯矩荷载（L2）"}
+{"en": "uniform/trapezoidal parameters entered once, applied to the selected / rule-selected beam chain as one undo step, optional projected (Global subset); partial: no named line-load definition kept after applying", "zh": "均布/梯形参数一次填，施加到已选/规则选择的梁链，一步撤销，可选投影（全局子集）；partial：施加后不保留命名线荷载定义"}
+{"en": "template library in app settings (cross-project): relative-position uniform/trapezoidal/concentrated items expanded into ordinary beam loads on the selection, one undo step; partial: no binding after expansion (editing a template does not update applied loads)", "zh": "模板库存应用设置（跨项目）：相对位置均布/梯形/集中项展开为选择集上的普通梁荷载，一步撤销；partial：展开后无绑定（改模板不回改已施加荷载）"}
+{"en": "deferred / not planned (yan decision 2026-12-21): multi-window group is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX", "zh": "延期/不做（yan 2026-12-21 决定）：多窗口组未实现且未排期；保留占位以与 Civil NX Ribbon 形状一致"}
+{"en": "deferred / not planned (yan decision 2026-12-21): railway cluster is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX", "zh": "延期/不做（yan 2026-12-21 决定）：轨道簇未实现且未排期；保留占位以与 Civil NX Ribbon 形状一致"}
+{"en": "deferred / not planned (yan decision 2026-12-21): heat-of-hydration cluster is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX", "zh": "延期/不做（yan 2026-12-21 决定）：水化热簇未实现且未排期；保留占位以与 Civil NX Ribbon 形状一致"}
+{"en": "line_load needs 0 ≤ xi1 < xi2 ≤ 1", "zh": "line_load 需要 0 ≤ xi1 < xi2 ≤ 1"}
+{"en": "set_self_weight needs enabled, factor and/or direction", "zh": "set_self_weight 需要 enabled、factor 和/或 direction"}
+{"en": "direction must be finite and non-zero", "zh": "方向须为有限非零向量"}
+{"en": " projected", "zh": " 投影"}
+{"en": "on", "zh": "开"}

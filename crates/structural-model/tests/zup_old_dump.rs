@@ -171,6 +171,7 @@ fn misc() -> EditModel {
             xi2: 0.9,
             q1,
             q2,
+            projected: false,
         };
         l.trapezoids.push(tz(beam.0, LoadDir::GlobalY, -2e3, -4e3));
         l.trapezoids.push(tz(b45.0, LoadDir::GlobalZ, 1e3, 1.5e3));

@@ -227,6 +227,32 @@ pub struct LoadCaseFileV4 {
     pub name: String,
     #[serde(default)]
     pub self_weight: bool,
+    /// L1 self-weight factor (additive; absent = 1.0, written only
+    /// when non-default so older files stay byte-identical).
+    #[serde(
+        default = "default_self_weight_factor",
+        skip_serializing_if = "is_default_self_weight_factor"
+    )]
+    pub self_weight_factor: f64,
+    /// L1 self-weight direction (additive; absent = -Z).
+    #[serde(
+        default = "default_self_weight_dir",
+        skip_serializing_if = "is_default_self_weight_dir"
+    )]
+    pub self_weight_dir: [f64; 3],
+}
+
+fn default_self_weight_factor() -> f64 {
+    EditLoadCase::DEFAULT_SELF_WEIGHT_FACTOR
+}
+fn is_default_self_weight_factor(v: &f64) -> bool {
+    *v == EditLoadCase::DEFAULT_SELF_WEIGHT_FACTOR
+}
+fn default_self_weight_dir() -> [f64; 3] {
+    EditLoadCase::DEFAULT_SELF_WEIGHT_DIR
+}
+fn is_default_self_weight_dir(v: &[f64; 3]) -> bool {
+    *v == EditLoadCase::DEFAULT_SELF_WEIGHT_DIR
 }
 
 /// One term of a load combination DTO (version 4).
@@ -450,6 +476,8 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
             id: c.id.0,
             name: c.name.clone(),
             self_weight: c.self_weight,
+            self_weight_factor: c.self_weight_factor,
+            self_weight_dir: c.self_weight_dir,
         })
         .collect();
 
@@ -1140,6 +1168,20 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
             id: LoadCaseId(c.id),
             name: c.name.clone(),
             self_weight: c.self_weight,
+            self_weight_factor: if c.self_weight_factor.is_finite() {
+                c.self_weight_factor
+            } else {
+                EditLoadCase::DEFAULT_SELF_WEIGHT_FACTOR
+            },
+            self_weight_dir: {
+                let d = c.self_weight_dir;
+                let n = d[0].hypot(d[1]).hypot(d[2]);
+                if n.is_finite() && n > 1e-12 {
+                    [d[0] / n, d[1] / n, d[2] / n]
+                } else {
+                    EditLoadCase::DEFAULT_SELF_WEIGHT_DIR
+                }
+            },
         })
         .collect();
 

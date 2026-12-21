@@ -898,15 +898,20 @@ impl EditModel {
                         def.member
                     ));
                 }
-                let self_weight = self.load_case(cid).is_some_and(|x| x.self_weight);
+                // L1: factor applies; the catenary weight is a scalar
+                // along -Z, so a tilted direction contributes its -Z
+                // component only (partial, labelled in the registry).
+                let sw_factor = self
+                    .load_case(cid)
+                    .filter(|x| x.self_weight)
+                    .map(|x| -x.self_weight_vector()[2]);
                 cables.push(CableElement3D {
                     node_i: node_index(m.node_i).ok_or("node")?,
                     node_j: node_index(m.node_j).ok_or("node")?,
                     ea,
-                    w: if self_weight {
-                        m.density * self.gravity() * m.section.area()
-                    } else {
-                        0.0
+                    w: match sw_factor {
+                        Some(f) => f * m.density * self.gravity() * m.section.area(),
+                        None => 0.0,
                     },
                     l0,
                     formulation: if ctl.catenary {

@@ -206,6 +206,12 @@ impl ViewportApp {
             },
             start_open: false,
             start_notice: None,
+            beam_load_templates: settings.beam_load_templates.clone(),
+            autosave_prefs: settings.autosave.sanitized(),
+            autosave_last: None,
+            autosave_fingerprint: None,
+            recovery_offer: None,
+            recovery_checked: false,
         }
     }
 
@@ -238,6 +244,8 @@ impl ViewportApp {
             nav: self.nav.clone(),
             font_scale: (self.font_scale != persistence::DEFAULT_FONT_SCALE)
                 .then_some(self.font_scale),
+            beam_load_templates: self.beam_load_templates.clone(),
+            autosave: self.autosave_prefs,
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages.push(AppMessage::warning(trf!(
@@ -1806,6 +1814,73 @@ impl ViewportApp {
         self.project.model.as_ref().map_or(false, |m| {
             self.saved_fingerprint != Some(m.fingerprint()) || self.snapview.views_dirty()
         })
+    }
+
+    /// L1 autosave + crash-recovery tick (called every frame):
+    /// - once per launch, if the last project's autosave is newer
+    ///   than the project file, offer recovery (never auto-overwrite);
+    /// - every interval (default 5 min, GUI-editable, default on),
+    ///   write a dirty model to `<stem>.autosave.saproject` beside
+    ///   the project (config dir when untitled), skipping unchanged
+    ///   fingerprints.  Autosaving does not clear the dirty flag.
+    pub(crate) fn autosave_tick(&mut self, ctx: &egui::Context) {
+        if !self.recovery_checked {
+            self.recovery_checked = true;
+            if self.autosave_prefs.enabled
+                && let Some(proj) = self.last_project_path.clone()
+                && let Some(auto) = persistence::recovery_candidate(&proj)
+            {
+                self.recovery_offer = Some((proj, auto));
+            }
+        }
+        if !self.autosave_prefs.enabled || self.recovery_offer.is_some() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let due = match self.autosave_last {
+            None => {
+                self.autosave_last = Some(now);
+                false
+            }
+            Some(t) => now.duration_since(t) >= self.autosave_prefs.interval(),
+        };
+        // Wake up when the next autosave is due even if idle.
+        ctx.request_repaint_after(self.autosave_prefs.interval());
+        if !due {
+            return;
+        }
+        self.autosave_last = Some(now);
+        if !self.is_dirty() {
+            return;
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            return;
+        };
+        let fp = model.fingerprint();
+        if self.autosave_fingerprint == Some(fp) {
+            return;
+        }
+        let path = match &self.project_path {
+            Some(p) => persistence::autosave_path_for(p),
+            None => persistence::untitled_autosave_path(&self.settings_path),
+        };
+        let section = self.section_editor.def.clone();
+        match persistence::save_project_full(&path, model, Some(&section), &self.snapview.named) {
+            Ok(()) => {
+                self.autosave_fingerprint = Some(fp);
+                self.messages.push(AppMessage::info(trf!(
+                    "Autosaved to {}",
+                    "已自动保存到 {}",
+                    path.display()
+                )));
+            }
+            Err(e) => {
+                self.messages.push(AppMessage::warning(trf!(
+                    "Autosave failed: {e}",
+                    "自动保存失败：{e}"
+                )));
+            }
+        }
     }
 
     /// Create a new empty model.

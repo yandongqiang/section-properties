@@ -150,7 +150,7 @@ impl EditModel {
         model: &mut FrameModel3D,
         id_to_idx: &HashMap<NodeId, usize>,
         case: LoadCaseId,
-        self_weight: bool,
+        self_weight: Option<[f64; 3]>,
     ) -> Result<(), EditError> {
         let build = |e: structural_analysis::FemError| EditError::FrameModelBuild(format!("{e}"));
         let mut index = HashMap::new();
@@ -211,9 +211,12 @@ impl EditModel {
                     .map_err(build)?;
             }
         }
-        if self_weight && !self.solids.solids.is_empty() {
+        if let Some(sw) = self_weight
+            && !self.solids.solids.is_empty()
+        {
+            // L1: factor × direction vector (default -Z x 1) times g.
             model
-                .add_solid_self_weight(crate::edit_model::GRAVITY_DIR.map(|c| c * self.gravity()))
+                .add_solid_self_weight(sw.map(|c| c * self.gravity()))
                 .map_err(build)?;
         }
         Ok(())

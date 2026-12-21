@@ -585,7 +585,13 @@ pub fn export_mgt(model: &EditModel) -> (String, Vec<String>) {
     for c in model.load_cases() {
         out.push_str(&format!("*USE-STLD, {}\n", clean_name(&c.name, "CASE")));
         if c.self_weight {
-            out.push_str("*SELFWEIGHT    ; gx, gy, gz\n   0, 0, -1\n");
+            let v = c.self_weight_vector();
+            out.push_str(&format!(
+                "*SELFWEIGHT    ; gx, gy, gz\n   {}, {}, {}\n",
+                num(v[0]),
+                num(v[1]),
+                num(v[2])
+            ));
         }
         let nodal = model.nodal_loads_in(c.id);
         if !nodal.is_empty() {
@@ -918,6 +924,8 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
             id,
             name: name.to_string(),
             self_weight: false,
+            self_weight_factor: EditLoadCase::DEFAULT_SELF_WEIGHT_FACTOR,
+            self_weight_dir: EditLoadCase::DEFAULT_SELF_WEIGHT_DIR,
         });
         by_name.insert(key, id);
         id
@@ -1394,44 +1402,28 @@ pub fn import_mgt(text: &str) -> Result<(EditModel, ImportReport), String> {
                 }
             }
             "SELFWEIGHT" => {
-                let gx = fnum(&f, 0).unwrap_or(0.0);
-                let gy = fnum(&f, 1).unwrap_or(0.0);
-                let gz = fnum(&f, 2).unwrap_or(-1.0);
-                if gz < 0.0 && (gz + 1.0).abs() > 1e-9 {
-                    report.warnings.push(format!(
-                        "line {line_no}: self-weight factor {gz} read as -1 (model stores a bool; partial)"
-                    ));
-                    coverage_partial(
-                        &mut report.coverage,
-                        "SELFWEIGHT",
-                        "factor other than -1 read as -1",
-                    );
-                }
-                if gx != 0.0 || gy != 0.0 {
-                    warn_once(
-                        &mut report,
-                        &mut warned,
-                        "selfweight-xy",
-                        "self-weight X/Y direction factors unsupported, ignored (partial)".into(),
-                    );
-                    coverage_partial(
-                        &mut report.coverage,
-                        "SELFWEIGHT",
-                        "X/Y direction factors unsupported",
-                    );
-                }
+                // L1: (gx, gy, gz) is the factor x direction vector
+                // (Civil NX -1.1 in z = factor 1.1 along -Z).
+                let g = [
+                    fnum(&f, 0).unwrap_or(0.0),
+                    fnum(&f, 1).unwrap_or(0.0),
+                    fnum(&f, 2).unwrap_or(-1.0),
+                ];
                 let case = match current_case {
                     Some(c) => c,
                     None => ensure_case("DL", &mut cases, &mut case_by_name),
                 };
-                if gz < 0.0 {
+                let n = g[0].hypot(g[1]).hypot(g[2]);
+                if n > 1e-12 && g.iter().all(|v| v.is_finite()) {
                     if let Some(c) = cases.iter_mut().find(|c| c.id == case) {
                         c.self_weight = true;
+                        c.self_weight_factor = n;
+                        c.self_weight_dir = [g[0] / n, g[1] / n, g[2] / n];
                     }
                 } else {
                     report
                         .warnings
-                        .push("self weight with gz >= 0 ignored (only -Z supported)".into());
+                        .push(format!("line {line_no}: zero self-weight vector ignored"));
                 }
             }
             "CONLOAD" => {
@@ -2425,6 +2417,8 @@ pub fn merge_models(dst: &mut EditModel, src: &EditModel) -> ImportReport {
             id,
             name,
             self_weight: c.self_weight,
+            self_weight_factor: c.self_weight_factor,
+            self_weight_dir: c.self_weight_dir,
         });
     }
     let mut combos: Vec<EditLoadCombination> = merged.combinations().to_vec();
@@ -2924,9 +2918,10 @@ mod tests {
         // FRAME-RLS: My/Mz at I, Mx at J; translational Fx warned.
         assert_eq!(beam1.releases, [false, true, true, true, false, false]);
         assert!(report.warnings.iter().any(|w| w.contains("translational")));
-        // Self-weight factor -1.1 warned, bool set on SW.
+        // L1: self-weight factor -1.1 imported as factor 1.1 along -Z.
         assert!(m.load_cases()[0].self_weight);
-        assert!(report.warnings.iter().any(|w| w.contains("-1.1")));
+        assert!(close(m.load_cases()[0].self_weight_factor, 1.1));
+        assert_eq!(m.load_cases()[0].self_weight_dir, [0.0, 0.0, -1.0]);
         // Pressure: -2 kN/m² global Z on plate 4 in DL.
         let pr = &m.plates().pressures;
         assert_eq!(pr.len(), 1);
@@ -2993,9 +2988,10 @@ mod tests {
             coverage_of(&report, "BEAMLOAD").status,
             CoverageStatus::Partial
         );
+        // L1: factor x direction fully imported.
         assert_eq!(
             coverage_of(&report, "SELFWEIGHT").status,
-            CoverageStatus::Partial
+            CoverageStatus::Imported
         );
         assert_eq!(
             coverage_of(&report, "UNKNOWN-X").status,

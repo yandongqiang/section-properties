@@ -12752,4 +12752,87 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Current model has no current analysis — run the analysis first.",
         "当前模型无最新分析——请先运行分析。",
     ),
+    ("Projected (per projected length)", "投影（按投影长度）"),
+    ("Projected", "投影"),
+    (
+        "Partial: Global directions only. w is per unit length projected onto the plane normal to the load direction (snow-load convention), scaled by sqrt(1-(axis.n)^2) per member.",
+        "Partial：仅全局方向。w 按投影到荷载方向法平面上的单位长度计（雪荷载口径），逐单元乘 sqrt(1-(axis·n)^2)。",
+    ),
+    (
+        "One parameter set applied to every selected element (selection or Select by Rule) as one undo step. Delete removes beam loads of the selection in this case.",
+        "一组参数施加到全部已选单元（选择集或按规则选择），一步撤销。删除将移除本工况选择集的梁荷载。",
+    ),
+    ("Select by Rule…", "按规则选择…"),
+    ("Trapezoidal", "梯形"),
+    ("(new)", "（新建）"),
+    ("Delete template", "删除模板"),
+    ("Add load item", "添加荷载项"),
+    (
+        "Templates are stored in the app settings (cross-project). Apply expands the template into ordinary beam loads on the selected elements, one undo step. Partial: no binding afterwards — editing the template does not update loads already applied. Delete removes beam loads of the selection in this case.",
+        "模板存于应用设置（跨项目）。应用时展开为已选单元上的普通梁荷载，一步撤销。Partial：展开后无绑定——改模板不回改已施加荷载。删除将移除本工况选择集的梁荷载。",
+    ),
+    (
+        "Self weight = factor x direction (default 1.0 x -Z); applies to members, plates and solids. Partial: cable weight uses the -Z component only.",
+        "自重 = 系数 × 方向（默认 1.0 × -Z）；作用于杆件、板与实体。Partial：索自重仅取 -Z 分量。",
+    ),
+    ("Autosave", "自动保存"),
+    ("Autosave (crash recovery)", "自动保存（崩溃恢复）"),
+    (
+        "Periodically write a dirty project to <name>.autosave.saproject beside the project file (config folder when untitled). On startup a newer autosave prompts for recovery; it never overwrites the project file by itself.",
+        "定期将未保存项目写到项目文件旁的 <name>.autosave.saproject（未命名时写配置目录）。启动时若自动保存更新则提示恢复；绝不自行覆盖项目文件。",
+    ),
+    ("Autosave interval (min)", "自动保存间隔（分钟）"),
+    ("Recover autosaved project?", "恢复自动保存的项目？"),
+    (
+        "Recover loads the autosave; the project file is not overwritten until you save.",
+        "恢复将加载自动保存文件；保存前不覆盖项目文件。",
+    ),
+    ("Recover", "恢复"),
+    ("Discard autosave", "丢弃自动保存"),
+    ("Later", "稍后"),
+    ("Global X (proj.)", "全局 X（投影）"),
+    ("Global Y (proj.)", "全局 Y（投影）"),
+    ("Global Z (proj.)", "全局 Z（投影）"),
+    (
+        "per-case toggle + factor (default 1.0) and direction vector (default -Z), GUI-editable with reset, applied to members/plates/solids; partial: cable weight uses the -Z component only, construction stages share the first self-weight case vector",
+        "逐工况开关+系数（默认 1.0）与方向向量（默认 -Z），GUI 可编辑可重置，作用于杆件/板/实体；partial：索自重仅取 -Z 分量，施工阶段共用首个自重工况向量",
+    ),
+    (
+        "uniform / concentrated (Load panel) + trapezoidal / partial-span in local or global direction + projected loads (L1, Global projection subset: q per projected length, scaled sqrt(1-(axis.n)^2)); no moment loads (L2)",
+        "均布/集中（荷载面板）+局部或全局向梯形/局部跨荷载+投影荷载（L1，全局投影子集：q 按投影长度，乘 sqrt(1-(axis·n)^2)）；无弯矩荷载（L2）",
+    ),
+    (
+        "uniform/trapezoidal parameters entered once, applied to the selected / rule-selected beam chain as one undo step, optional projected (Global subset); partial: no named line-load definition kept after applying",
+        "均布/梯形参数一次填，施加到已选/规则选择的梁链，一步撤销，可选投影（全局子集）；partial：施加后不保留命名线荷载定义",
+    ),
+    (
+        "template library in app settings (cross-project): relative-position uniform/trapezoidal/concentrated items expanded into ordinary beam loads on the selection, one undo step; partial: no binding after expansion (editing a template does not update applied loads)",
+        "模板库存应用设置（跨项目）：相对位置均布/梯形/集中项展开为选择集上的普通梁荷载，一步撤销；partial：展开后无绑定（改模板不回改已施加荷载）",
+    ),
+    (
+        "deferred / not planned (yan decision 2026-12-21): multi-window group is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX",
+        "延期/不做（yan 2026-12-21 决定）：多窗口组未实现且未排期；保留占位以与 Civil NX Ribbon 形状一致",
+    ),
+    (
+        "deferred / not planned (yan decision 2026-12-21): railway cluster is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX",
+        "延期/不做（yan 2026-12-21 决定）：轨道簇未实现且未排期；保留占位以与 Civil NX Ribbon 形状一致",
+    ),
+    (
+        "deferred / not planned (yan decision 2026-12-21): heat-of-hydration cluster is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX",
+        "延期/不做（yan 2026-12-21 决定）：水化热簇未实现且未排期；保留占位以与 Civil NX Ribbon 形状一致",
+    ),
+    (
+        "line_load needs 0 ≤ xi1 < xi2 ≤ 1",
+        "line_load 需要 0 ≤ xi1 < xi2 ≤ 1",
+    ),
+    (
+        "set_self_weight needs enabled, factor and/or direction",
+        "set_self_weight 需要 enabled、factor 和/或 direction",
+    ),
+    (
+        "direction must be finite and non-zero",
+        "方向须为有限非零向量",
+    ),
+    (" projected", " 投影"),
+    ("on", "开"),
 ];

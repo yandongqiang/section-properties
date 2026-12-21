@@ -224,8 +224,44 @@ pub struct EditMember {
 pub struct EditLoadCase {
     pub id: LoadCaseId,
     pub name: String,
-    /// Include member self weight (`density × g × A`) as global `-Z` loads.
+    /// Include self weight (`density × g × A` members, plate/solid
+    /// density × g) in this case, scaled by
+    /// [`self_weight_factor`](Self::self_weight_factor) along
+    /// [`self_weight_dir`](Self::self_weight_dir) (L1).
     pub self_weight: bool,
+    /// L1 self-weight factor (Civil NX *Self Weight* factor; default
+    /// 1.0, GUI-editable with reset).  Applied on the member, plate
+    /// and solid self-weight paths alike.
+    pub self_weight_factor: f64,
+    /// L1 self-weight direction (unit vector, default global `-Z`,
+    /// GUI-editable with reset).  Stored normalised.
+    pub self_weight_dir: [f64; 3],
+}
+
+impl EditLoadCase {
+    /// Default self-weight factor (code default, GUI-editable).
+    pub const DEFAULT_SELF_WEIGHT_FACTOR: f64 = 1.0;
+    /// Default self-weight direction (code default, GUI-editable).
+    pub const DEFAULT_SELF_WEIGHT_DIR: [f64; 3] = GRAVITY_DIR;
+
+    /// Scaled self-weight direction `factor × unit(dir)`; a degenerate
+    /// stored direction falls back to `-Z` (validation rejects it on
+    /// edit, this only guards hand-edited files).
+    pub fn self_weight_vector(&self) -> [f64; 3] {
+        let d = self.self_weight_dir;
+        let n = d[0].hypot(d[1]).hypot(d[2]);
+        let u = if n.is_finite() && n > 1e-12 {
+            [d[0] / n, d[1] / n, d[2] / n]
+        } else {
+            GRAVITY_DIR
+        };
+        let f = if self.self_weight_factor.is_finite() {
+            self.self_weight_factor
+        } else {
+            Self::DEFAULT_SELF_WEIGHT_FACTOR
+        };
+        [u[0] * f, u[1] * f, u[2] * f]
+    }
 }
 
 /// One term of a load combination: a case scaled by its factor.
@@ -259,6 +295,8 @@ impl Default for EditLoadCase {
             id: LoadCaseId(0),
             name: DEFAULT_CASE_NAME.to_string(),
             self_weight: false,
+            self_weight_factor: EditLoadCase::DEFAULT_SELF_WEIGHT_FACTOR,
+            self_weight_dir: EditLoadCase::DEFAULT_SELF_WEIGHT_DIR,
         }
     }
 }
@@ -914,6 +952,10 @@ impl EditModel {
             c.id.0.hash(&mut hasher);
             c.name.hash(&mut hasher);
             c.self_weight.hash(&mut hasher);
+            c.self_weight_factor.to_bits().hash(&mut hasher);
+            for v in c.self_weight_dir {
+                v.to_bits().hash(&mut hasher);
+            }
         }
         // Load combinations.
         self.combinations.len().hash(&mut hasher);
@@ -1582,6 +1624,8 @@ impl EditModel {
             id,
             name: name.to_string(),
             self_weight: false,
+            self_weight_factor: EditLoadCase::DEFAULT_SELF_WEIGHT_FACTOR,
+            self_weight_dir: EditLoadCase::DEFAULT_SELF_WEIGHT_DIR,
         });
         self.active_case = id;
         self.bump_revision();
@@ -1651,6 +1695,42 @@ impl EditModel {
             return Ok(());
         }
         case.self_weight = on;
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Set a load case's self-weight factor + direction (L1; GUI
+    /// editable, defaults factor 1.0 / direction `-Z`, reset restores
+    /// both).  The direction is stored normalised; it must be finite
+    /// and non-zero, the factor finite.
+    pub fn set_case_self_weight_params(
+        &mut self,
+        id: LoadCaseId,
+        factor: f64,
+        dir: [f64; 3],
+    ) -> Result<(), EditError> {
+        if !factor.is_finite() || dir.iter().any(|v| !v.is_finite()) {
+            return Err(EditError::InvalidOperation(
+                "self-weight factor and direction must be finite".into(),
+            ));
+        }
+        let n = dir[0].hypot(dir[1]).hypot(dir[2]);
+        if n < 1e-12 {
+            return Err(EditError::InvalidOperation(
+                "self-weight direction must be non-zero".into(),
+            ));
+        }
+        let unit = [dir[0] / n, dir[1] / n, dir[2] / n];
+        let case = self
+            .load_cases
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or(EditError::LoadCaseNotFound(id))?;
+        if case.self_weight_factor == factor && case.self_weight_dir == unit {
+            return Ok(());
+        }
+        case.self_weight_factor = factor;
+        case.self_weight_dir = unit;
         self.bump_revision();
         Ok(())
     }
@@ -2403,8 +2483,18 @@ impl EditModel {
         self.apply_boundary(&mut model, &id_to_idx)?;
         // Round 3: rigid-diaphragm storey constraints.
         self.apply_diaphragms(&mut model, &id_to_idx)?;
-        self.add_plates_to_frame_model(&mut model, &id_to_idx, case, case_def.self_weight)?;
-        self.add_solids_to_frame_model(&mut model, &id_to_idx, case, case_def.self_weight)?;
+        self.add_plates_to_frame_model(
+            &mut model,
+            &id_to_idx,
+            case,
+            case_def.self_weight.then(|| case_def.self_weight_vector()),
+        )?;
+        self.add_solids_to_frame_model(
+            &mut model,
+            &id_to_idx,
+            case,
+            case_def.self_weight.then(|| case_def.self_weight_vector()),
+        )?;
 
         for (nid, spec) in &self.supports {
             let idx = *id_to_idx.get(nid).ok_or(EditError::NodeNotFound(*nid))?;
@@ -2536,10 +2626,12 @@ impl EditModel {
             }
         }
 
-        // Self weight: a global −Z line load of `w = ρ·g·A` per member length,
+        // Self weight: a line load of `w = ρ·g·A` per member length along
+        // the case's factor × direction vector (L1; default −Z × 1),
         // resolved into the member's (constant) local axes.  For a vertical
-        // member this degenerates to a pure axial load, which is correct.
+        // member under −Z this degenerates to a pure axial load, correct.
         if case_def.self_weight {
+            let sw_dir = case_def.self_weight_vector();
             for member in &self.members {
                 let node_i = self
                     .node(member.node_i)
@@ -2547,15 +2639,18 @@ impl EditModel {
                 let idx = *member_id_to_idx
                     .get(&member.id)
                     .ok_or(EditError::MemberNotFound(member.id))?;
-                self.add_self_weight(&mut model, idx, member, node_i, GRAVITY_DIR)?;
+                self.add_self_weight(&mut model, idx, member, node_i, sw_dir)?;
             }
         }
 
         Ok(model)
     }
 
-    /// P8: self-weight member loads (global −Z) of every member, in model
-    /// member order (indices of the frame model).
+    /// P8: self-weight member loads of every member, in model member
+    /// order (indices of the frame model), along the first self-weight
+    /// case's factor × direction (L1; default −Z × 1 when none —
+    /// partial: construction stages share one self-weight vector even
+    /// if several cases differ).
     pub fn self_weight_member_loads(
         &self,
     ) -> Result<Vec<Vec<structural_analysis::FrameMemberLoad>>, EditError> {
@@ -2565,13 +2660,19 @@ impl EditModel {
             .ok_or(EditError::FrameModelBuild("no load case".into()))?
             .id;
         let mut model = self.to_frame_model_for_case(case)?;
+        let sw_dir = self
+            .load_cases()
+            .iter()
+            .find(|c| c.self_weight)
+            .map(|c| c.self_weight_vector())
+            .unwrap_or(GRAVITY_DIR);
         let mut out = Vec::with_capacity(self.members.len());
         for (idx, member) in self.members.iter().enumerate() {
             let node_i = self
                 .node(member.node_i)
                 .ok_or(EditError::NodeNotFound(member.node_i))?;
             let before = model.member_loads().len();
-            self.add_self_weight(&mut model, idx, member, node_i, GRAVITY_DIR)?;
+            self.add_self_weight(&mut model, idx, member, node_i, sw_dir)?;
             out.push(model.member_loads()[before..].to_vec());
         }
         Ok(out)

@@ -206,6 +206,41 @@ pub fn settings_ui(app: &mut ViewportApp, ui: &mut egui::Ui) -> bool {
             ));
         });
     }
+    ui.separator();
+    // L1 autosave + crash recovery (persisted in settings).
+    ui.label(super::theme::header(tr("Autosave")));
+    {
+        let mut a = app.autosave_prefs;
+        let before_a = a;
+        ui.checkbox(&mut a.enabled, tr("Autosave (crash recovery)"))
+            .on_hover_text(tr(
+                "Periodically write a dirty project to <name>.autosave.saproject beside the project file (config folder when untitled). On startup a newer autosave prompts for recovery; it never overwrites the project file by itself.",
+            ));
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(a.enabled, |ui| {
+                ui.label(tr("Autosave interval (min)"));
+                ui.add(
+                    egui::DragValue::new(&mut a.interval_min)
+                        .speed(0.5)
+                        .range(crate::persistence::AutosavePrefs::INTERVAL_RANGE),
+                );
+                if ui
+                    .add_enabled(
+                        a.interval_min != crate::persistence::AutosavePrefs::DEFAULT_INTERVAL_MIN,
+                        egui::Button::new(tr("Reset")).small(),
+                    )
+                    .clicked()
+                {
+                    a.interval_min = crate::persistence::AutosavePrefs::DEFAULT_INTERVAL_MIN;
+                }
+            });
+        });
+        if a != before_a {
+            app.autosave_prefs = a.sanitized();
+            app.autosave_last = None;
+            app.persist_settings();
+        }
+    }
     if v != before {
         app.view_prefs = v;
         app.apply_view_prefs();

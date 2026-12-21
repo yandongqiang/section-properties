@@ -5,7 +5,7 @@ use egui;
 use viewport_poc::app_state::AppMessage;
 
 use crate::ViewportApp;
-use viewport_poc::i18n::tr;
+use viewport_poc::i18n::{tr, trf};
 
 /// Draw the unsaved-changes dialog when it is pending.
 pub fn show_unsaved_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
@@ -77,4 +77,51 @@ pub fn show_exit_while_running_dialog(app: &mut ViewportApp, ctx: &egui::Context
                 }
             });
         });
+}
+
+/// L1 crash-recovery prompt: an autosave newer than the project file
+/// was found at startup.  Recover loads the autosave (the project
+/// file itself is untouched until the user saves); Discard deletes
+/// the autosave; Later keeps both and asks again next launch.
+pub fn show_recovery_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    let Some((proj, auto)) = app.recovery_offer.clone() else {
+        return;
+    };
+    let mut done = false;
+    egui::Window::new(tr("Recover autosaved project?"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            ui.label(trf!(
+                "An autosave newer than {} was found:",
+                "发现比 {} 更新的自动保存文件：",
+                proj.display()
+            ));
+            ui.label(auto.display().to_string());
+            ui.label(tr(
+                "Recover loads the autosave; the project file is not overwritten until you save.",
+            ));
+            ui.horizontal(|ui| {
+                if ui.button(tr("Recover")).clicked() {
+                    // Load autosave content, but keep saving to the
+                    // real project path (dirty until saved).
+                    app.open_from_path(&auto);
+                    app.project_path = Some(proj.clone());
+                    app.file_path_input = proj.to_string_lossy().to_string();
+                    app.saved_fingerprint = None;
+                    done = true;
+                }
+                if ui.button(tr("Discard autosave")).clicked() {
+                    let _ = std::fs::remove_file(&auto);
+                    done = true;
+                }
+                if ui.button(tr("Later")).clicked() {
+                    done = true;
+                }
+            });
+        });
+    if done {
+        app.recovery_offer = None;
+    }
 }

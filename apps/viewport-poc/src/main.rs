@@ -311,6 +311,20 @@ struct ViewportApp {
     start_open: bool,
     /// Inline notice on the start page (e.g. a recent file is missing).
     start_notice: Option<String>,
+    /// Typical beam-load template library (L1, persisted in settings,
+    /// cross-project).
+    beam_load_templates: Vec<viewport_poc::loads::BeamLoadTemplate>,
+    /// Autosave preferences (L1, persisted in settings).
+    autosave_prefs: persistence::AutosavePrefs,
+    /// Last autosave attempt (L1); `None` until the first tick.
+    autosave_last: Option<std::time::Instant>,
+    /// Fingerprint last autosaved (avoid rewriting unchanged models).
+    autosave_fingerprint: Option<u64>,
+    /// Pending crash-recovery offer (L1): (project, autosave) paths,
+    /// shown once at startup; never auto-overwrites.
+    recovery_offer: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    /// Recovery check done (once per launch).
+    recovery_checked: bool,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -603,7 +617,9 @@ impl eframe::App for ViewportApp {
         ui::sweep::step(self, ctx);
 
         // ── Modal dialogs ───────────────────────────────────────────────
+        self.autosave_tick(ctx);
         ui::dialogs::show_unsaved_dialog(self, ctx);
+        ui::dialogs::show_recovery_dialog(self, ctx);
         ui::dialogs::show_exit_while_running_dialog(self, ctx);
         ui::nx::ribbon::show_placeholder_dialog(self, ctx);
         ui::nx::p2::show_windows(self, ctx);
