@@ -7,7 +7,7 @@ use structural_analysis::{FrameModel3D, FrameSection3D, Link3D, Taper3D, TaperVa
 
 use super::{EditError, EditMember, EditModel, NodeId};
 use crate::boundary::BoundaryData;
-use crate::properties::{self, SectionShape, Variation};
+use crate::properties::{self, SectionShape, Variation, translate_civil_error};
 
 fn op(msg: impl Into<String>) -> EditError {
     EditError::InvalidOperation(msg.into())
@@ -105,7 +105,8 @@ impl EditModel {
         else {
             return Ok(None);
         };
-        let vj = properties::compute(j).map_err(EditError::InvalidSection)?;
+        let vj = properties::compute(j)
+            .map_err(|e| EditError::InvalidSection(translate_civil_error(&e)))?;
         let s = member.section;
         let mut section_j = FrameSection3D::new(s.E(), s.G(), vj.area, vj.iy, vj.iz, vj.j)
             .map_err(|e| EditError::InvalidSection(format!("{e:?}")))?;

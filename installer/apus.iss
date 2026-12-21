@@ -30,7 +30,7 @@
 #define AppName "雨燕 Apus"
 #define AppExeName "apus.exe"
 #define AppPublisher "yandongqiang"
-#define AppURL "https://github.com/yandongqiang/section-properties"
+#define AppURL "https://github.com/yandongqiang/apus"
 
 [Setup]
 ; Fixed AppId — never change, upgrades/uninstall key off it.

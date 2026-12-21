@@ -2,7 +2,7 @@
 //!
 //! On startup (throttled to once a day, toggleable) and on manual
 //! request the app asks the GitHub releases API for the latest
-//! release of `yandongqiang/section-properties` and, if it is newer
+//! release of `yandongqiang/apus` and, if it is newer
 //! than the running version, shows a non-modal banner linking to the
 //! release page.  Nothing is downloaded or installed automatically
 //! (yan decision for D3); the user decides on the download page.
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 /// GitHub API endpoint for the latest published release.
 pub const LATEST_RELEASE_URL: &str =
-    "https://api.github.com/repos/yandongqiang/section-properties/releases/latest";
+    "https://api.github.com/repos/yandongqiang/apus/releases/latest";
 
 /// Automatic checks run at most once per this many seconds (24 h).
 pub const AUTO_CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
@@ -297,7 +297,7 @@ mod tests {
         let body = r#"{
             "tag_name": "v0.5.0",
             "name": "雨燕 Apus v0.5.0",
-            "html_url": "https://github.com/yandongqiang/section-properties/releases/tag/v0.5.0",
+            "html_url": "https://github.com/yandongqiang/apus/releases/tag/v0.5.0",
             "draft": false,
             "prerelease": false,
             "published_at": "2026-12-16T01:07:44Z",

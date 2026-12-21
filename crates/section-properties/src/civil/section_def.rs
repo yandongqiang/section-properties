@@ -52,6 +52,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use super::CivilError;
 use crate::material::{Material, presets};
 use crate::section_library::ParametricSection;
 use crate::section_library::primitive::{
@@ -59,7 +60,6 @@ use crate::section_library::primitive::{
 };
 use crate::section_library::steel::{ISection, RectangularHollowSection};
 use crate::{Section, SectionProperties, WarpingProperties};
-use nx_i18n::trf;
 
 /// Millimetre → metre conversion factor.
 const MM: f64 = 1.0e-3;
@@ -340,7 +340,7 @@ impl SectionDef {
     /// physically invalid dimension set.  Validation happens *before* the
     /// crate constructors (which panic on invalid input) are called, so this
     /// method never panics on bad user input.
-    pub fn build_section(&self) -> Result<Section, String> {
+    pub fn build_section(&self) -> Result<Section, CivilError> {
         self.validate()?;
         let p = &self.params;
         let section = match self.kind {
@@ -374,9 +374,9 @@ impl SectionDef {
         // wall equals half the width): property/FEM code would divide by zero.
         let area = section.area();
         if !area.is_finite() || area <= 0.0 {
-            return Err(trf!(
-                "resulting section has non-positive area (A = {area:.3e} m²)",
-                "所得截面面积非正 (A = {area:.3e} m²)"
+            return Err(CivilError::keyed(
+                "resulting section has non-positive area (A = {} m²)",
+                vec![format!("{area:.3e}")],
             ));
         }
         Ok(section)
@@ -388,7 +388,7 @@ impl SectionDef {
     /// constraints (wall thickness < half the smallest dimension, tube inner
     /// radius > 0, …) are enforced here so the crate's panicking constructors
     /// are never called with invalid input.
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), CivilError> {
         let p = &self.params;
         for (label, v) in [
             ("width", p.width),
@@ -398,7 +398,7 @@ impl SectionDef {
             ("web thickness", p.web_thickness),
         ] {
             if !v.is_finite() {
-                return Err(trf!("{label} must be finite", "{label} 必须为有限值"));
+                return Err(CivilError::keyed("{} must be finite", vec![label.into()]));
             }
         }
         if !p.radius.is_finite() || p.radius < 0.0 {
@@ -417,11 +417,12 @@ impl SectionDef {
                 require_positive("diameter", p.diameter)?;
                 require_positive("thickness", p.thickness)?;
                 if p.thickness >= p.diameter / 2.0 {
-                    return Err(trf!(
-                        "wall thickness ({:.3} mm) must be less than the radius ({:.3} mm)",
-                        "壁厚 ({:.3} mm) 必须小于半径 ({:.3} mm)",
-                        p.thickness,
-                        p.diameter / 2.0
+                    return Err(CivilError::keyed(
+                        "wall thickness ({} mm) must be less than the radius ({} mm)",
+                        vec![
+                            format!("{:.3}", p.thickness),
+                            format!("{:.3}", p.diameter / 2.0),
+                        ],
                     ));
                 }
             }
@@ -431,29 +432,26 @@ impl SectionDef {
                 require_positive("flange thickness", p.thickness)?;
                 require_positive("web thickness", p.web_thickness)?;
                 if 2.0 * p.thickness >= p.height {
-                    return Err(trf!(
-                        "flange thickness ({:.3} mm) too large: 2·tf must be < height ({:.3} mm)",
-                        "翼缘厚度 ({:.3} mm) 过大：2·tf 必须 < 高度 ({:.3} mm)",
-                        p.thickness,
-                        p.height
+                    return Err(CivilError::keyed(
+                        "flange thickness ({} mm) too large: 2·tf must be < height ({} mm)",
+                        vec![format!("{:.3}", p.thickness), format!("{:.3}", p.height)],
                     ));
                 }
                 if p.web_thickness >= p.width {
-                    return Err(trf!(
-                        "web thickness ({:.3} mm) must be less than flange width ({:.3} mm)",
-                        "腹板厚度 ({:.3} mm) 必须小于翼缘宽度 ({:.3} mm)",
-                        p.web_thickness,
-                        p.width
+                    return Err(CivilError::keyed(
+                        "web thickness ({} mm) must be less than flange width ({} mm)",
+                        vec![format!("{:.3}", p.web_thickness), format!("{:.3}", p.width)],
                     ));
                 }
                 let r_max_width = (p.width - p.web_thickness) / 2.0;
                 let r_max_height = (p.height - 2.0 * p.thickness) / 2.0;
                 if p.radius > r_max_width.min(r_max_height) {
-                    return Err(trf!(
-                        "root radius ({:.3} mm) too large (max {:.3} mm)",
-                        "根部圆角半径 ({:.3} mm) 过大（最大 {:.3} mm）",
-                        p.radius,
-                        r_max_width.min(r_max_height)
+                    return Err(CivilError::keyed(
+                        "root radius ({} mm) too large (max {} mm)",
+                        vec![
+                            format!("{:.3}", p.radius),
+                            format!("{:.3}", r_max_width.min(r_max_height)),
+                        ],
                     ));
                 }
             }
@@ -462,11 +460,12 @@ impl SectionDef {
                 require_positive("height", p.height)?;
                 require_positive("thickness", p.thickness)?;
                 if 2.0 * p.thickness >= p.width.min(p.height) {
-                    return Err(trf!(
-                        "wall thickness ({:.3} mm) too large: 2·t must be < min(width, height) ({:.3} mm)",
-                        "壁厚 ({:.3} mm) 过大：2·t 必须 < min(宽度, 高度) ({:.3} mm)",
-                        p.thickness,
-                        p.width.min(p.height)
+                    return Err(CivilError::keyed(
+                        "wall thickness ({} mm) too large: 2·t must be < min(width, height) ({} mm)",
+                        vec![
+                            format!("{:.3}", p.thickness),
+                            format!("{:.3}", p.width.min(p.height)),
+                        ],
                     ));
                 }
             }
@@ -479,17 +478,18 @@ impl SectionDef {
     }
 
     /// Validate the material selection, returning the resolved crate material.
-    fn checked_material(&self) -> Result<Material, String> {
+    fn checked_material(&self) -> Result<Material, CivilError> {
         let material = self.material.material();
         if material.is_valid() {
             Ok(material)
         } else {
-            Err(trf!(
-                "invalid material: E = {:.4e} Pa, ν = {:.4}, G = {:.4e} Pa",
-                "材料无效：E = {:.4e} Pa, ν = {:.4}, G = {:.4e} Pa",
-                material.youngs_modulus,
-                material.poissons_ratio,
-                material.shear_modulus
+            Err(CivilError::keyed(
+                "invalid material: E = {} Pa, ν = {}, G = {} Pa",
+                vec![
+                    format!("{:.4e}", material.youngs_modulus),
+                    format!("{:.4}", material.poissons_ratio),
+                    format!("{:.4e}", material.shear_modulus),
+                ],
             ))
         }
     }
@@ -497,14 +497,14 @@ impl SectionDef {
     /// Fast path: geometry, centroid and second moments (no FEM).
     ///
     /// This is safe to run on every edit; it is plain polygon integration.
-    pub fn compute_geometry(&self) -> Result<(Section, GeometryProperties), String> {
+    pub fn compute_geometry(&self) -> Result<(Section, GeometryProperties), CivilError> {
         let section = self.build_section()?;
         let material = self.checked_material()?;
 
         let geo = SectionProperties::from_section(&section);
         let centroid = section
             .try_centroid()
-            .ok_or_else(|| "section area is too small to locate the centroid".to_string())?;
+            .ok_or_else(|| CivilError::plain("section area is too small to locate the centroid"))?;
         let principal = geo.principal_properties();
 
         // Axis mapping (see module docs): Iy = ixx, Iz = iyy.
@@ -545,7 +545,7 @@ impl SectionDef {
     /// for that polygon takes minutes (see module docs).  For a true circular
     /// section the torsion constant is known in closed form, so we bypass the
     /// crate entirely instead of paying minutes for an approximation.
-    pub fn compute_torsion(&self) -> Result<TorsionProperties, String> {
+    pub fn compute_torsion(&self) -> Result<TorsionProperties, CivilError> {
         if let Some(props) = self.analytical_torsion()? {
             return Ok(props);
         }
@@ -553,10 +553,7 @@ impl SectionDef {
         let material = self.checked_material()?;
         let warping = WarpingProperties::try_from_section(&section, material.poissons_ratio)
             .map_err(|e| {
-                trf!(
-                    "warping/torsion analysis failed: {e}",
-                    "翘曲/扭转分析失败：{e}"
-                )
+                CivilError::keyed("warping/torsion analysis failed: {}", vec![e.to_string()])
             })?;
         Ok(TorsionProperties {
             j: warping.j,
@@ -570,7 +567,7 @@ impl SectionDef {
     ///
     /// Validates the dimensions and material so degenerate input is rejected
     /// exactly as the FEM path would reject it.
-    pub fn analytical_torsion(&self) -> Result<Option<TorsionProperties>, String> {
+    pub fn analytical_torsion(&self) -> Result<Option<TorsionProperties>, CivilError> {
         let Some(j) = analytical_torsion_j(self.kind, &self.params) else {
             return Ok(None);
         };
@@ -587,7 +584,7 @@ impl SectionDef {
     ///
     /// Convenience for callers that want everything in one shot (e.g. tests);
     /// the GUI keeps the two halves separate so the fast path never blocks.
-    pub fn compute(&self) -> Result<SectionResult, String> {
+    pub fn compute(&self) -> Result<SectionResult, CivilError> {
         let (section, geo) = self.compute_geometry()?;
         let torsion = self.compute_torsion()?;
         Ok(SectionResult {
@@ -614,13 +611,13 @@ impl SectionDef {
     }
 }
 
-fn require_positive(label: &str, v: f64) -> Result<(), String> {
+fn require_positive(label: &str, v: f64) -> Result<(), CivilError> {
     if v > 0.0 {
         Ok(())
     } else {
-        Err(trf!(
-            "{label} must be positive, got {v:.3} mm",
-            "{label} 必须为正值，当前为 {v:.3} mm"
+        Err(CivilError::keyed(
+            "{} must be positive, got {} mm",
+            vec![label.into(), format!("{v:.3}")],
         ))
     }
 }

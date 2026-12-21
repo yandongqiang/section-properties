@@ -24,8 +24,7 @@ use viewport_poc::model::PresetModel;
 use viewport_poc::trf;
 
 /// User manual (repository `docs/README.md`, the manual index).
-pub const MANUAL_URL: &str =
-    "https://github.com/yandongqiang/section-properties/blob/main/docs/README.md";
+pub const MANUAL_URL: &str = "https://github.com/yandongqiang/apus/blob/main/docs/README.md";
 
 /// Whether the start page shows on launch: the persisted toggle, skipped
 /// when a CLI project argument was given; `forced` (`NX_START=1/0`, for

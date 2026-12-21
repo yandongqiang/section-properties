@@ -23,8 +23,9 @@ use egui;
 
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::edit_model::MemberId;
+use viewport_poc::properties::translate_civil_error;
 use viewport_poc::section_def::{
-    GeometryProperties, MaterialPreset, SectionDef, SectionKind, SectionMaterial,
+    CivilError, GeometryProperties, MaterialPreset, SectionDef, SectionKind, SectionMaterial,
     TorsionProperties, outline,
 };
 use viewport_poc::selection::SelectionState;
@@ -58,7 +59,7 @@ pub struct SectionEditorState {
 }
 
 /// Result sent back from a background torsion worker.
-type TorsionReply = (u64, SectionDef, Result<TorsionProperties, String>);
+type TorsionReply = (u64, SectionDef, Result<TorsionProperties, CivilError>);
 
 /// Handles for one in-flight background torsion solve.
 struct TorsionPending {
@@ -172,7 +173,7 @@ impl SectionEditorState {
     fn apply_torsion_result(
         &mut self,
         def: SectionDef,
-        result: Result<TorsionProperties, String>,
+        result: Result<TorsionProperties, CivilError>,
     ) -> Option<String> {
         match result {
             Ok(t) => {
@@ -182,6 +183,7 @@ impl SectionEditorState {
                 None
             }
             Err(e) => {
+                let e = translate_civil_error(&e);
                 self.torsion = None;
                 self.torsion_for = None;
                 self.torsion_error = Some(e.clone());
@@ -209,7 +211,7 @@ impl SectionEditorState {
             }
             Err(e) => {
                 self.geometry = None;
-                self.geometry_error = Some(e);
+                self.geometry_error = Some(translate_civil_error(&e));
             }
         }
     }
