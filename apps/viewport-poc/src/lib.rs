@@ -29,8 +29,8 @@ pub use structural_model::{
     model, model_check, model_compare, moving, nonlinear, plate, precamber, prestress_data,
     progress, project, properties, psc_design, rebar_drawing, report, result_stats, result_view,
     results_export, sanity, section_optimize, seismic_design, signal, solid, stage, steel_design,
-    steel_intl_design, storey, table_import, table_view, timber_design, ucs, units, views, wizards,
-    zup,
+    steel_intl_design, storey, surface_spring, table_import, table_view, timber_design, ucs, units,
+    views, wizards, zup,
 };
 
 /// UI language and string table (crate `nx-i18n`; path kept for the GUI).

@@ -1236,6 +1236,28 @@ impl ShellElement3D {
         Ok(f)
     }
 
+    /// Lumped nodal areas `A_i = ∫N_i dA` (B1a surface springs): the
+    /// shape-function tributary area of every node, integrated with the
+    /// same Gauss rule / projected geometry as [`Self::pressure_loads`]
+    /// so a uniform pressure `p` gives nodal loads `p·A_i` and
+    /// `ΣA_i` is the (projected) facet area.  A triangle gives `A/3`
+    /// per node; a distorted quad gives unequal shares (not `A/4`).
+    ///
+    /// # Errors
+    ///
+    /// Invalid geometry (see [`Self::geometry`]).
+    pub fn lumped_areas(&self, coords: &[[f64; 3]]) -> Result<Vec<f64>, FemError> {
+        let g = self.geometry(coords)?;
+        let mut a = vec![0.0; self.n];
+        for (xi, eta, w) in gauss(self.n) {
+            let s = eval_shape(&g.local_xy, xi, eta)?;
+            for i in 0..self.n {
+                a[i] += s.nl[i] * w * s.det;
+            }
+        }
+        Ok(a)
+    }
+
     /// Mass matrix (global axes, `6n × 6n`): translational `ρt`, rotary
     /// `ρt³/12` on all three rotations; lumped (equal shares) or consistent
     /// (bi-/linear `N_i N_j`).  Isotropic per node, hence frame invariant.

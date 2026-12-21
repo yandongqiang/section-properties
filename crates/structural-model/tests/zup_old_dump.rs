@@ -135,7 +135,11 @@ fn misc() -> EditModel {
         k[2][1] = -1.5e6;
         k[0][5] = 3e5;
         k[5][0] = 3e5;
-        b.general_springs.push(GeneralSpring { node: u(4), k });
+        b.general_springs.push(GeneralSpring {
+            node: u(4),
+            k,
+            kind: Default::default(),
+        });
         b.elastic_links.push(ElasticLink {
             id: 1,
             node_i: u(5),

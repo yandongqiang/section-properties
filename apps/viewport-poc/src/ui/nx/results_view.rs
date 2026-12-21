@@ -273,6 +273,11 @@ pub struct ResultsViewUi {
     /// Show the diff cloud / member segments in the viewport.
     pub compare_cloud: bool,
     pub compare_cache: Option<CompareCache>,
+    /// B1a soil-pressure cloud switch + cached nodal values
+    /// (scene order, NaN = no face spring at the node).
+    pub soil_cloud: bool,
+    pub soil_cache: Option<(u64, Vec<f64>)>,
+    pub soil_gen: u64,
     /// PP4b external-comparison dialog open.
     pub external_dialog: bool,
     pub external_path_text: String,
@@ -318,6 +323,9 @@ impl Default for ResultsViewUi {
             compare_percent: true,
             compare_cloud: false,
             compare_cache: None,
+            soil_cloud: false,
+            soil_cache: None,
+            soil_gen: 0,
             external_dialog: false,
             external_path_text: String::new(),
             external_table: None,
@@ -588,6 +596,9 @@ impl ViewportApp {
         if self.results_view.compare_cloud && self.results_view.compare_cache.is_some() {
             return viewport_poc::model_compare::COMPARE_LEGEND_KEY.to_string();
         }
+        if self.soil_custom_field().is_some() {
+            return viewport_poc::surface_spring::SOIL_PRESSURE_LEGEND_KEY.to_string();
+        }
         if self.display.mode == ResultViewMode::Displacement {
             return rv::LEGEND_DISPLACEMENT.to_string();
         }
@@ -600,6 +611,10 @@ impl ViewportApp {
 
     /// Automatic range of a legend key for the displayed result.
     fn auto_range(&self, key: &str) -> Option<(f64, f64)> {
+        if key == viewport_poc::surface_spring::SOIL_PRESSURE_LEGEND_KEY {
+            let field = self.soil_custom_field()?;
+            return field.range();
+        }
         if key == viewport_poc::model_compare::COMPARE_LEGEND_KEY {
             let cache = self.results_view.compare_cache.as_ref()?;
             let vals: Vec<f64> = if cache.field_values.is_empty() {
@@ -849,6 +864,74 @@ impl ViewportApp {
             values: &cache.field_values,
             legend: self.legend_for(viewport_poc::model_compare::COMPARE_LEGEND_KEY),
             generation: cache.key,
+            range_override: None,
+        })
+    }
+
+    /// B1a: refresh the cached soil-pressure nodal values for the
+    /// active case / combination (key-checked; envelope combos are
+    /// cleared and yield no values).
+    pub(crate) fn refresh_soil(&mut self) {
+        if !self.results_view.soil_cloud {
+            return;
+        }
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            self.project.result_gen().hash(&mut h);
+            self.project
+                .model
+                .as_ref()
+                .map(|m| m.revision())
+                .hash(&mut h);
+            format!(
+                "{:?}:{}",
+                self.project.active_result_kind(),
+                self.project.active_result_id().0
+            )
+            .hash(&mut h);
+            h.finish()
+        };
+        if self
+            .results_view
+            .soil_cache
+            .as_ref()
+            .is_some_and(|(k, _)| *k == key)
+        {
+            return;
+        }
+        let values = match (self.project.model.as_ref(), self.project.analysis.as_ref()) {
+            (Some(model), Some(an)) => an
+                .surface_springs
+                .pressures_of(
+                    self.project.active_result_kind(),
+                    self.project.active_result_id().0,
+                )
+                .map(|rows| {
+                    viewport_poc::surface_spring::soil_pressure_field(rows, model.nodes().len())
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        self.results_view.soil_cache = Some((key, values));
+        self.results_view.soil_gen += 1;
+    }
+
+    /// B1a: the soil-pressure field for the viewport (the compare
+    /// cloud takes precedence when both are on).
+    pub(crate) fn soil_custom_field(&self) -> Option<super::super::gl_renderer::CustomField<'_>> {
+        if !self.results_view.soil_cloud {
+            return None;
+        }
+        let (_, values) = self.results_view.soil_cache.as_ref()?;
+        if !values.iter().any(|v| v.is_finite()) {
+            return None;
+        }
+        Some(super::super::gl_renderer::CustomField {
+            values,
+            legend: self.legend_for(viewport_poc::surface_spring::SOIL_PRESSURE_LEGEND_KEY),
+            generation: self.results_view.soil_gen,
+            range_override: viewport_poc::surface_spring::soil_pressure_range(values),
         })
     }
 }
@@ -2811,6 +2894,9 @@ fn legend_label(key: &str) -> String {
     if key == viewport_poc::model_compare::COMPARE_LEGEND_KEY {
         return tr("Dual-model diff cloud").to_string();
     }
+    if key == viewport_poc::surface_spring::SOIL_PRESSURE_LEGEND_KEY {
+        return tr("Soil pressure (compression +; negative = tension / lift-off)").to_string();
+    }
     if key == rv::LEGEND_DISPLACEMENT {
         return tr("Displacement contour").to_string();
     }
@@ -2827,6 +2913,9 @@ fn legend_label(key: &str) -> String {
 }
 
 fn legend_quantity(key: &str) -> Quantity {
+    if key == viewport_poc::surface_spring::SOIL_PRESSURE_LEGEND_KEY {
+        return Quantity::Stress;
+    }
     if key == viewport_poc::model_compare::COMPARE_LEGEND_KEY {
         // Relative % by default (dimensionless); absolute mode is SI.
         return Quantity::None;
@@ -2877,6 +2966,10 @@ fn legend_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                         let keys = std::iter::once(rv::LEGEND_DISPLACEMENT.to_string())
                             .chain(std::iter::once(
                                 viewport_poc::model_compare::COMPARE_LEGEND_KEY.to_string(),
+                            ))
+                            .chain(std::iter::once(
+                                viewport_poc::surface_spring::SOIL_PRESSURE_LEGEND_KEY
+                                    .to_string(),
                             ))
                             .chain(PLATE_COMPONENTS.iter().map(|c| plate_key(*c)))
                             .chain(SolidComponent::ALL.iter().map(|c| solid_key(*c)));

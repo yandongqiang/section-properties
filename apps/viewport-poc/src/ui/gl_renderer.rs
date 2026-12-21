@@ -789,6 +789,9 @@ pub struct CustomField<'a> {
     pub values: &'a [f64],
     pub legend: viewport_poc::result_view::LegendSettings,
     pub generation: u64,
+    /// B1a: automatic-range override (soil pressure pins
+    /// `lo = min(0, lo)`); `None` = finite min/max of the values.
+    pub range_override: Option<(f64, f64)>,
 }
 
 impl CustomField<'_> {
@@ -810,6 +813,7 @@ impl CustomField<'_> {
         } else {
             (lo - 0.5, hi + 0.5)
         };
+        let (lo, hi) = self.range_override.unwrap_or((lo, hi));
         Some(self.legend.range(lo, hi))
     }
 }

@@ -53,11 +53,13 @@ impl EditModel {
         self.boundary = data;
     }
 
-    /// Validate boundary data against this model's nodes / members.
+    /// Validate boundary data against this model's nodes / members /
+    /// plates (B1a: surface-spring definitions reference plates).
     pub fn validate_boundary(&self, data: &BoundaryData) -> Result<(), EditError> {
         let nodes: Vec<u32> = self.nodes.iter().map(|n| n.id.0).collect();
         let members: Vec<u32> = self.members.iter().map(|m| m.id.0).collect();
-        data.validate(&nodes, &members).map_err(op)?;
+        let plates: Vec<u32> = self.plates.plates.iter().map(|p| p.id).collect();
+        data.validate(&nodes, &members, &plates).map_err(op)?;
         for o in &data.end_offsets {
             let m = self
                 .members
@@ -153,12 +155,43 @@ impl EditModel {
         }
         for s in &b.general_springs {
             model
-                .add_general_spring(
-                    idx(s.node)?,
-                    s.k,
-                    structural_analysis::SpringDirection::Linear,
-                )
+                .add_general_spring(idx(s.node)?, s.k, s.kind.to_solver())
                 .map_err(build)?;
+        }
+        // B1a surface springs: expand after the manual point/general
+        // springs (the expansion's `spring_index` invariant), before
+        // links.  Vertical normal on a node without local axes takes
+        // the point-spring path; everything else is the rank-1
+        // general spring k·n·nᵀ, rotated into the node DOF axes
+        // (R rows = local axes) as k·(R n)(R n)ᵀ when the node has
+        // local axes — so a raft node with local axes still gets a
+        // true global-Z spring, not a local-z one.
+        for g in self.surface_spring_expansion()? {
+            let ni = idx(g.node)?;
+            let vertical = g.n[0].abs() < 1e-12 && g.n[1].abs() < 1e-12;
+            if vertical && model.node_axes(ni).is_none() {
+                model
+                    .add_point_spring(ni, [0.0, 0.0, g.k, 0.0, 0.0, 0.0], g.kind.to_solver())
+                    .map_err(build)?;
+            } else {
+                let m = match model.node_axes(ni) {
+                    Some(r) => [
+                        r[0][0] * g.n[0] + r[0][1] * g.n[1] + r[0][2] * g.n[2],
+                        r[1][0] * g.n[0] + r[1][1] * g.n[1] + r[1][2] * g.n[2],
+                        r[2][0] * g.n[0] + r[2][1] * g.n[1] + r[2][2] * g.n[2],
+                    ],
+                    None => g.n,
+                };
+                let mut k = [[0.0; 6]; 6];
+                for a in 0..3 {
+                    for c in 0..3 {
+                        k[a][c] = g.k * m[a] * m[c];
+                    }
+                }
+                model
+                    .add_general_spring(ni, k, g.kind.to_solver())
+                    .map_err(build)?;
+            }
         }
         for l in &b.elastic_links {
             model

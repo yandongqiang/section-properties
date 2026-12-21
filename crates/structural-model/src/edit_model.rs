@@ -1116,8 +1116,17 @@ impl EditModel {
         self.nodes.retain(|n| n.id != id);
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
+        // B1a: plates dying with the node leave surface-spring defs.
+        let gone_plates: Vec<u32> = self
+            .plates
+            .plates
+            .iter()
+            .filter(|p| p.nodes.contains(&id.0))
+            .map(|p| p.id)
+            .collect();
         self.plates.remove_node(id.0);
         self.solids.remove_node(id.0);
+        self.boundary.remove_plates(&gone_plates);
         self.boundary.remove_node(id.0);
         self.loads.remove_node(id.0);
         self.bump_revision();
@@ -1153,8 +1162,17 @@ impl EditModel {
         self.nodes.retain(|n| n.id != id);
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
+        // B1a: plates dying with the node leave surface-spring defs.
+        let gone_plates: Vec<u32> = self
+            .plates
+            .plates
+            .iter()
+            .filter(|p| p.nodes.contains(&id.0))
+            .map(|p| p.id)
+            .collect();
         self.plates.remove_node(id.0);
         self.solids.remove_node(id.0);
+        self.boundary.remove_plates(&gone_plates);
         self.boundary.remove_node(id.0);
         self.loads.remove_node(id.0);
         for m in &removed {

@@ -1278,6 +1278,12 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         dto.sections.clone(),
         dto.tapered_groups.clone(),
     );
+    // B1a: plates before boundary — surface-spring definitions
+    // reference plate ids, so boundary validation needs them loaded.
+    model
+        .validate_plates(&dto.plates)
+        .map_err(|e| PersistenceError::Validation(format!("plates: {}", e.message())))?;
+    model.set_plates_parts(dto.plates.clone());
     model
         .validate_boundary(&dto.boundary)
         .map_err(|e| PersistenceError::Validation(format!("boundary: {}", e.message())))?;
@@ -1286,10 +1292,6 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         .validate_loads(&dto.loads)
         .map_err(|e| PersistenceError::Validation(format!("loads: {}", e.message())))?;
     model.set_loads_parts(dto.loads.clone());
-    model
-        .validate_plates(&dto.plates)
-        .map_err(|e| PersistenceError::Validation(format!("plates: {}", e.message())))?;
-    model.set_plates_parts(dto.plates.clone());
     model
         .validate_solids(&dto.solids)
         .map_err(|e| PersistenceError::Validation(format!("solids: {}", e.message())))?;

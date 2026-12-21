@@ -13,9 +13,13 @@
 use nx_i18n::trf;
 use serde::{Deserialize, Serialize};
 
-/// Direction restriction of a spring / link (Civil NX *Type*).  The solver
-/// is linear: `CompressionOnly` / `TensionOnly` are stored and shown but
-/// analysed as linear (flagged in the UI).
+/// Direction restriction of a spring / link (Civil NX *Type*).  Manual
+/// point / general springs and elastic links: `CompressionOnly` /
+/// `TensionOnly` are stored and shown but analysed as linear (flagged
+/// in the UI; generic one-sided iteration is B2).  Generated surface
+/// springs (B1a) are the exception: their one-sided kind is iterated
+/// for real in the linear static cases (see
+/// [`crate::surface_spring`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SpringKind {
     #[default]
@@ -64,6 +68,12 @@ pub struct PointSpring {
 pub struct GeneralSpring {
     pub node: u32,
     pub k: [[f64; 6]; 6],
+    /// B1a: one-sided type (older files default to Linear).  Manual
+    /// general springs are still analysed as linear (B2); the field
+    /// exists so inclined surface springs keep their kind through
+    /// the general-spring assembly path.
+    #[serde(default)]
+    pub kind: SpringKind,
 }
 
 /// Civil NX *Elastic Link* (General type): six springs between two nodes
@@ -290,6 +300,148 @@ impl NodeAxes {
     }
 }
 
+/// Direction of a surface (face) spring definition (B1a, Civil NX
+/// *Surface Spring Supports*).  The unit vector `n` always points
+/// **from the soil into the structure**: penetration is `δ = −n·u`,
+/// a compression-only spring is active iff `n·u < 0`, and the soil
+/// pressure (compression positive) is `p = −k_s·(n·u)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SurfaceSpringDirection {
+    /// `n = +Z` (raft on soil below; `flip` gives `n = −Z`).
+    #[default]
+    GlobalZ,
+    /// `n` = plate local +z from the node winding (`flip` reverses
+    /// it).  The winding therefore pins the soil side: for a
+    /// retaining wall wound with local +z towards the retained soil,
+    /// set `flip` so `n` points from the soil into the wall.
+    PlateNormal,
+}
+
+impl SurfaceSpringDirection {
+    pub const ALL: [SurfaceSpringDirection; 2] = [
+        SurfaceSpringDirection::GlobalZ,
+        SurfaceSpringDirection::PlateNormal,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            SurfaceSpringDirection::GlobalZ => "Global Z",
+            SurfaceSpringDirection::PlateNormal => "Plate normal (local +z)",
+        }
+    }
+}
+
+/// Default subgrade modulus `k_s` of a new surface-spring definition
+/// (N/m³; the "general soil" preset tier — partial/secondary, see
+/// [`crate::surface_spring::KS_PRESETS`]).
+pub const DEFAULT_KS: f64 = 2.0e7;
+
+/// Civil NX *Surface Spring Supports* (B1a): a Winkler face spring on
+/// a set of plates.  Expansion (per definition / plate / node, at
+/// assembly time) gives a rank-1 normal spring `k_i = k_s·A_i` with
+/// `A_i = ∫N_i dA` the lumped nodal area — see
+/// [`crate::surface_spring`].  Tangential (friction) springs are not
+/// generated (partial, labelled in the UI).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SurfaceSpringDef {
+    pub id: u32,
+    pub name: String,
+    /// Plate ids carrying the spring.  A plate may belong to at most
+    /// one definition (overlap is hard-rejected in validation).
+    pub plates: Vec<u32>,
+    /// Subgrade modulus `k_s` (N/m³), GUI-editable.
+    pub ks: f64,
+    pub direction: SurfaceSpringDirection,
+    /// Reverse `n` (soil on the other side).
+    pub flip: bool,
+    /// Default compression-only: foundation contact cannot pull.
+    pub kind: SpringKind,
+}
+
+impl Default for SurfaceSpringDef {
+    fn default() -> Self {
+        SurfaceSpringDef {
+            id: 0,
+            name: String::new(),
+            plates: Vec::new(),
+            ks: DEFAULT_KS,
+            direction: SurfaceSpringDirection::GlobalZ,
+            flip: false,
+            kind: SpringKind::CompressionOnly,
+        }
+    }
+}
+
+/// B1a compression-only iteration control for generated surface
+/// springs (GUI-editable, stored with the project).  Default **on**:
+/// a foundation spring that pulls is the misleading case, so the
+/// one-sided behaviour is the default whenever face springs exist;
+/// models without face springs are unaffected.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SurfaceSpringControl {
+    /// Iterate the one-sided generated springs per load case.
+    pub enabled: bool,
+    /// Iteration cap per load case.
+    pub max_iterations: usize,
+    /// Relative displacement-change tolerance (secondary acceptance
+    /// when the active set oscillates within the band, see
+    /// `app_state::compute_analysis`).
+    pub tolerance: f64,
+    /// Stiffness factor kept by a lifted spring.
+    pub slack_factor: f64,
+    /// Hysteresis band on `n·u` (m): an active spring lifts only
+    /// above `+band`, a lifted one re-engages only below `−band`.
+    pub disp_band: f64,
+}
+
+impl Default for SurfaceSpringControl {
+    fn default() -> Self {
+        SurfaceSpringControl {
+            enabled: true,
+            max_iterations: 20,
+            tolerance: 1e-6,
+            slack_factor: 1e-6,
+            disp_band: 1e-9,
+        }
+    }
+}
+
+impl SurfaceSpringControl {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=1000).contains(&self.max_iterations) {
+            return Err(trf!(
+                "surface spring control: 1–1000 iterations per load case",
+                "面弹簧控制：每工况迭代次数须为 1–1000"
+            ));
+        }
+        if !(self.tolerance.is_finite() && self.tolerance > 0.0) {
+            return Err(trf!(
+                "surface spring control: tolerance must be > 0",
+                "面弹簧控制：容差必须 > 0"
+            ));
+        }
+        if !(self.slack_factor.is_finite() && self.slack_factor > 0.0 && self.slack_factor < 1.0) {
+            return Err(trf!(
+                "surface spring control: slack stiffness factor must be in (0, 1)",
+                "面弹簧控制：脱开刚度系数必须在 (0, 1) 内"
+            ));
+        }
+        if !(self.disp_band.is_finite() && self.disp_band >= 0.0) {
+            return Err(trf!(
+                "surface spring control: displacement band must be ≥ 0",
+                "面弹簧控制：位移容差带必须 ≥ 0"
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// All P4 boundary data of a model.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct BoundaryData {
@@ -308,6 +460,19 @@ pub struct BoundaryData {
     /// F3 seismic isolation / damping devices (partial).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seismic_devices: Vec<SeismicDevice>,
+    /// B1a surface (face) spring definitions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surface_springs: Vec<SurfaceSpringDef>,
+    /// Next surface-spring definition number (never reused).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub next_surface_spring_id: u32,
+    /// B1a one-sided iteration control (default on).
+    #[serde(default, skip_serializing_if = "SurfaceSpringControl::is_default")]
+    pub surface_spring_control: SurfaceSpringControl,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 impl BoundaryData {
@@ -318,6 +483,29 @@ impl BoundaryData {
     /// Next free elastic-link number (Civil NX numbers from 1).
     pub fn next_link_id(&self) -> u32 {
         self.elastic_links.iter().map(|l| l.id).max().unwrap_or(0) + 1
+    }
+
+    /// Allocate a surface-spring definition number (never reused,
+    /// even after the highest-numbered definition is deleted).
+    pub fn alloc_surface_spring_id(&mut self) -> u32 {
+        let id = self
+            .next_surface_spring_id
+            .max(self.surface_springs.iter().map(|d| d.id).max().unwrap_or(0) + 1)
+            .max(1);
+        self.next_surface_spring_id = id + 1;
+        id
+    }
+
+    /// Drop plates `ids` from every surface-spring definition;
+    /// definitions left empty are removed (B1a reference upkeep).
+    pub fn remove_plates(&mut self, ids: &[u32]) {
+        if ids.is_empty() || self.surface_springs.is_empty() {
+            return;
+        }
+        for d in &mut self.surface_springs {
+            d.plates.retain(|p| !ids.contains(p));
+        }
+        self.surface_springs.retain(|d| !d.plates.is_empty());
     }
 
     /// Drop everything that references node `n`.
@@ -341,9 +529,9 @@ impl BoundaryData {
         self.end_offsets.retain(|o| o.member != m);
     }
 
-    /// Validate values and references (`nodes` / `members` are the ids
-    /// that exist).
-    pub fn validate(&self, nodes: &[u32], members: &[u32]) -> Result<(), String> {
+    /// Validate values and references (`nodes` / `members` / `plates`
+    /// are the ids that exist).
+    pub fn validate(&self, nodes: &[u32], members: &[u32], plates: &[u32]) -> Result<(), String> {
         let node = |n: u32| {
             if nodes.contains(&n) {
                 Ok(())
@@ -475,6 +663,62 @@ impl BoundaryData {
                 return Err("node axis angles must be finite".into());
             }
         }
+        // B1a surface springs: references exist, ks > 0, and a plate
+        // belongs to at most one definition (double subgrade stiffness
+        // on one plate is almost certainly a mistake — hard reject).
+        self.surface_spring_control.validate()?;
+        let mut def_ids = std::collections::HashSet::new();
+        let mut claimed: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        for d in &self.surface_springs {
+            if d.id == 0 || !def_ids.insert(d.id) {
+                return Err(trf!(
+                    "duplicate or zero surface spring number {}",
+                    "面弹簧编号 {} 重复或为零",
+                    d.id
+                ));
+            }
+            if self.next_surface_spring_id != 0 && d.id >= self.next_surface_spring_id {
+                return Err(trf!(
+                    "surface spring {}: number not below the next free number",
+                    "面弹簧 {}：编号不小于下一个可用编号",
+                    d.id
+                ));
+            }
+            if !(d.ks.is_finite() && d.ks > 0.0) {
+                return Err(trf!(
+                    "surface spring {}: subgrade modulus ks must be > 0",
+                    "面弹簧 {}：基床系数 ks 必须 > 0",
+                    d.id
+                ));
+            }
+            if d.plates.is_empty() {
+                return Err(trf!(
+                    "surface spring {} has no plates",
+                    "面弹簧 {} 没有板单元",
+                    d.id
+                ));
+            }
+            for &p in &d.plates {
+                if !plates.contains(&p) {
+                    return Err(trf!(
+                        "surface spring {}: plate {} does not exist",
+                        "面弹簧 {}：板单元 {} 不存在",
+                        d.id,
+                        p
+                    ));
+                }
+                if let Some(&other) = claimed.get(&p) {
+                    return Err(trf!(
+                        "plate {} is in both surface spring {} and {} — a plate carries one face spring (delete it from one definition)",
+                        "板单元 {} 同时属于面弹簧 {} 和 {}——一块板只能属于一个面弹簧定义（请从其中一个定义中移除）",
+                        p,
+                        other,
+                        d.id
+                    ));
+                }
+                claimed.insert(p, d.id);
+            }
+        }
         Ok(())
     }
 }
@@ -544,7 +788,7 @@ mod tests {
         d.remove_node(1);
         assert!(d.point_springs.is_empty() && d.elastic_links.is_empty());
         assert_eq!(d.rigid_links[0].slaves, vec![3]);
-        assert!(d.validate(&[2, 3], &[]).is_ok());
+        assert!(d.validate(&[2, 3], &[], &[]).is_ok());
         assert!(BoundaryData::default().is_empty());
     }
 }

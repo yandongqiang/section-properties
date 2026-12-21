@@ -184,6 +184,8 @@ pub struct IoDraft {
     /// Solid centroid stresses + beam section stresses (solids & mesh round).
     pub inc_solid: bool,
     pub inc_envelope: bool,
+    /// B1a soil pressure (generated surface springs only).
+    pub inc_soil: bool,
     pub inc_design: bool,
     /// MCT shell command text.
     pub shell_text: String,
@@ -257,6 +259,7 @@ impl IoDraft {
             inc_stress: false,
             inc_solid: true,
             inc_envelope: true,
+            inc_soil: true,
             inc_design: true,
             shell_text:
                 "; MCT commands, e.g.\n*USE-STLD, DL\n*CONLOAD\n   2, 0, 0, -10000, 0, 0, 0,\n"
@@ -492,6 +495,9 @@ fn analysis_tables(app: &mut ViewportApp, d: &IoDraft) -> Result<Vec<ResultTable
     }
     if d.inc_envelope {
         tables.extend(results_export::envelope_tables(model, an));
+    }
+    if d.inc_soil && !model.surface_springs().is_empty() {
+        tables.push(results_export::soil_pressure_table(model, an));
     }
     Ok(tables)
 }
@@ -1087,6 +1093,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         ui.checkbox(&mut d.inc_stress, tr("Beam stress"));
                         ui.checkbox(&mut d.inc_solid, tr("Solid + beam section stress"));
                         ui.checkbox(&mut d.inc_envelope, tr("Combination envelope"));
+                        ui.checkbox(&mut d.inc_soil, tr("Soil pressure"));
                         ui.checkbox(&mut d.inc_design, tr("Design results"));
                     });
                 }

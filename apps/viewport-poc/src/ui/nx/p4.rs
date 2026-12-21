@@ -12,7 +12,7 @@ use egui;
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::boundary::{
     ElasticLink, EndOffset, GeneralSpring, NodeAxes, OffsetCoord, PointSpring, RigidLink,
-    SpringKind,
+    SpringKind, SurfaceSpringControl, SurfaceSpringDef, SurfaceSpringDirection,
 };
 use viewport_poc::edit_model::EditModel;
 use viewport_poc::units::Quantity;
@@ -35,11 +35,13 @@ pub enum BoundaryTool {
     NodeAxes,
     /// Specified displacement (support settlement) of the selected nodes.
     Settlement,
+    /// B1a surface (face) spring on the selected plates.
+    SurfaceSpring,
 }
 
 impl BoundaryTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [BoundaryTool; 7] = [
+    pub const ALL: [BoundaryTool; 8] = [
         BoundaryTool::PointSpring,
         BoundaryTool::GeneralSpring,
         BoundaryTool::ElasticLink,
@@ -47,6 +49,7 @@ impl BoundaryTool {
         BoundaryTool::EndOffset,
         BoundaryTool::NodeAxes,
         BoundaryTool::Settlement,
+        BoundaryTool::SurfaceSpring,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -58,6 +61,7 @@ impl BoundaryTool {
             BoundaryTool::EndOffset => "Beam End Offsets",
             BoundaryTool::NodeAxes => "Node Local Axis",
             BoundaryTool::Settlement => "Specified Displacements of Supports",
+            BoundaryTool::SurfaceSpring => "Surface Spring Supports",
         }
     }
 }
@@ -79,6 +83,14 @@ pub struct BoundaryDraft {
     pub angles: [f64; 3],
     /// Settlement: prescribed displacement per DOF (SI), `None` = keep.
     pub disp: [Option<f64>; 6],
+    /// B1a surface spring: definition name / ks (N/m³) / direction /
+    /// flip; the one-sided type reuses `kind` (default comp.-only).
+    pub ss_name: String,
+    pub ss_ks: f64,
+    pub ss_direction: SurfaceSpringDirection,
+    pub ss_flip: bool,
+    /// B1a compression-only iteration control (project-wide).
+    pub ss_control: SurfaceSpringControl,
 }
 
 impl BoundaryDraft {
@@ -99,6 +111,11 @@ impl BoundaryDraft {
             off_j: [0.3, 0.0, 0.0],
             angles: [0.0, 0.0, 0.0],
             disp: [None, Some(-0.01), None, None, None, None],
+            ss_name: String::new(),
+            ss_ks: viewport_poc::boundary::DEFAULT_KS,
+            ss_direction: SurfaceSpringDirection::GlobalZ,
+            ss_flip: false,
+            ss_control: SurfaceSpringControl::default(),
         }
     }
 }
@@ -110,11 +127,31 @@ pub struct P4State {
 
 impl ViewportApp {
     pub(crate) fn open_boundary_tool(&mut self, tool: BoundaryTool) {
-        if self.project.model.is_none() {
+        let Some(model) = self.project.model.as_ref() else {
             self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
+        };
+        let mut d = BoundaryDraft::new(tool);
+        if tool == BoundaryTool::SurfaceSpring {
+            // Foundation contact cannot pull: comp.-only default,
+            // control from the project, definition values from the
+            // first selected plate that already carries a spring.
+            d.kind = SpringKind::CompressionOnly;
+            d.ss_control = model.boundary().surface_spring_control;
+            let sel: Vec<u32> = self.selected.plates().iter().map(|p| p.0).collect();
+            if let Some(def) = model
+                .surface_springs()
+                .iter()
+                .find(|def| def.plates.iter().any(|p| sel.contains(p)))
+            {
+                d.ss_name = def.name.clone();
+                d.ss_ks = def.ks;
+                d.ss_direction = def.direction;
+                d.ss_flip = def.flip;
+                d.kind = def.kind;
+            }
         }
-        self.p4.draft = Some(BoundaryDraft::new(tool));
+        self.p4.draft = Some(d);
     }
 }
 
@@ -136,9 +173,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         return;
     };
     let u = app.display_units();
-    let (nodes, members) = (
+    let mut soil_cloud = app.results_view.soil_cloud;
+    let (nodes, members, plates) = (
         app.selected.nodes().to_vec(),
         app.selected.members().to_vec(),
+        app.selected.plates().to_vec(),
     );
     let mut open = true;
     let (mut apply, mut remove, mut close) = (false, false, false);
@@ -154,6 +193,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 BoundaryTool::EndOffset => trf!("{} selected element(s)", "已选 {} 个单元", members.len()),
                 BoundaryTool::ElasticLink => trf!("{} selected node(s) — first = i, second = j", "已选 {} 个节点 — 第一个 = i，第二个 = j", nodes.len()),
                 BoundaryTool::RigidLink => trf!("{} selected node(s) — first = master, rest = slaves", "已选 {} 个节点 — 第一个 = 主节点，其余 = 从属节点", nodes.len()),
+                BoundaryTool::SurfaceSpring => trf!("{} selected plate(s) — Apply assigns them to one definition (no plate selected: iteration control only)", "已选 {} 个板单元——应用将它们归入一个定义（未选板时仅改迭代控制）", plates.len()),
                 _ => trf!("{} selected node(s)", "已选 {} 个节点", nodes.len()),
             };
             ui.label(theme::small(target).color(ui.visuals().weak_text_color()));
@@ -216,6 +256,107 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                     });
                     ui.label(theme::small(tr("Symmetric 6×6 stiffness (N/m, N, N·m/rad).")));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("Type"));
+                        for k in SpringKind::ALL {
+                            ui.radio_value(&mut d.kind, k, trs(k.label()));
+                        }
+                    });
+                    if d.kind != SpringKind::Linear {
+                        ui.label(
+                            theme::small(tr("Partial: manual general springs are analysed as linear — compression / tension-only is stored but not iterated (B2). Generated surface springs do iterate."))
+                                .color(ui.visuals().warn_fg_color),
+                        );
+                    }
+                }
+                BoundaryTool::SurfaceSpring => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("Name"));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut d.ss_name)
+                                .desired_width(180.0)
+                                .hint_text(tr("Surface spring")),
+                        );
+                    });
+                    egui::Grid::new("p4_ss").num_columns(3).spacing([8.0, 3.0]).show(ui, |ui| {
+                        ui.label(tr("Subgrade modulus ks"));
+                        drag(ui, &mut d.ss_ks);
+                        ui.label(theme::small("N/m³"));
+                        ui.end_row();
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("ks preset (partial)"));
+                        egui::ComboBox::from_id_salt("p4_ss_preset")
+                            .selected_text(tr("Select tier to fill ks"))
+                            .show_ui(ui, |ui| {
+                                for preset in viewport_poc::surface_spring::KS_PRESETS {
+                                    if ui
+                                        .selectable_label(
+                                            false,
+                                            trf!(
+                                                "{} — {} N/m³",
+                                                "{} — {} N/m³",
+                                                trs(preset.label),
+                                                fmt_num(preset.ks)
+                                            ),
+                                        )
+                                        .clicked()
+                                    {
+                                        d.ss_ks = preset.ks;
+                                    }
+                                }
+                            });
+                    });
+                    ui.label(theme::small(tr("Preset tiers are partial/secondary order-of-magnitude values — re-check against the printed standard / site investigation. Selecting fills ks; the definition stores only the number.")));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("Direction"));
+                        for dir in SurfaceSpringDirection::ALL {
+                            ui.radio_value(&mut d.ss_direction, dir, trs(dir.label()));
+                        }
+                        ui.checkbox(&mut d.ss_flip, tr("Flip (soil on the other side)"));
+                    });
+                    ui.label(theme::small(tr("n points from the soil into the structure (Global Z: n = +Z; plate normal: local +z from the winding). Penetration δ = −n·u, soil pressure p = −ks·(n·u), compression positive.")));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("Type"));
+                        for k in SpringKind::ALL {
+                            ui.radio_value(&mut d.kind, k, trs(k.label()));
+                        }
+                    });
+                    if d.kind == SpringKind::Linear {
+                        ui.label(
+                            theme::small(tr("Linear face springs pull in tension: negative soil pressure is then only a lift-off indicator, with no redistribution."))
+                                .color(ui.visuals().warn_fg_color),
+                        );
+                    }
+                    ui.separator();
+                    ui.strong(tr("Compression-only iteration (per load case)"));
+                    ui.checkbox(
+                        &mut d.ss_control.enabled,
+                        tr("Iterate one-sided surface springs (default on)"),
+                    );
+                    egui::Grid::new("p4_ss_ctl").num_columns(3).spacing([8.0, 3.0]).show(ui, |ui| {
+                        ui.label(tr("Max. iterations"));
+                        ui.add(egui::DragValue::new(&mut d.ss_control.max_iterations).range(1..=1000));
+                        ui.label(theme::small(tr("per load case")));
+                        ui.end_row();
+                        ui.label(tr("Tolerance"));
+                        ui.add(egui::DragValue::new(&mut d.ss_control.tolerance).speed(1e-7));
+                        ui.label(theme::small(tr("relative displacement change")));
+                        ui.end_row();
+                        ui.label(tr("Slack stiffness factor"));
+                        ui.add(egui::DragValue::new(&mut d.ss_control.slack_factor).speed(1e-7));
+                        ui.label(theme::small(tr("kept by a lifted spring")));
+                        ui.end_row();
+                        ui.label(tr("Displacement band"));
+                        ui.add(egui::DragValue::new(&mut d.ss_control.disp_band).speed(1e-10));
+                        ui.label(theme::small("m"));
+                        ui.end_row();
+                    });
+                    ui.label(theme::small(tr("Lifted nodes / iterations / convergence are reported per load case after the analysis; non-convergence is flagged. Partial: no tangential friction springs; dynamics / response spectrum / moving load / stages / nonlinear use bidirectional springs; a plate carries one face-spring definition.")));
+                    ui.checkbox(
+                        &mut soil_cloud,
+                        tr("Show soil-pressure cloud (vertical legend; lifted zone = 0)"),
+                    );
                 }
                 BoundaryTool::RigidLink => {
                     ui.horizontal_wrapped(|ui| {
@@ -282,16 +423,22 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 let ok = match d.tool {
                     BoundaryTool::EndOffset => !members.is_empty(),
                     BoundaryTool::ElasticLink | BoundaryTool::RigidLink => nodes.len() >= 2,
+                    // No plate selected still allows control-only Apply.
+                    BoundaryTool::SurfaceSpring => true,
                     _ => !nodes.is_empty(),
                 };
                 apply = ui.add_enabled(ok, egui::Button::new(tr("Apply"))).clicked();
                 remove = ui
-                    .add_enabled(!nodes.is_empty() || !members.is_empty(), egui::Button::new(tr("Delete")))
+                    .add_enabled(
+                        !nodes.is_empty() || !members.is_empty() || !plates.is_empty(),
+                        egui::Button::new(tr("Delete")),
+                    )
                     .on_hover_text(tr("Remove this boundary type from the selection"))
                     .clicked();
                 close = ui.button(tr("Close")).clicked();
             });
         });
+    app.results_view.soil_cloud = soil_cloud;
     if (apply || remove) && d.tool == BoundaryTool::Settlement {
         let dd = d.disp;
         let label = trf!(
@@ -336,8 +483,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         let dd = d.clone();
         let ns: Vec<u32> = nodes.iter().map(|n| n.0).collect();
         let ms: Vec<u32> = members.iter().map(|m| m.0).collect();
+        let ps: Vec<u32> = plates.iter().map(|p| p.0).collect();
         app.commit_prop(label, move |m| {
-            m.edit_boundary(|b| apply_draft(b, &dd, &ns, &ms, apply))
+            m.edit_boundary(|b| apply_draft(b, &dd, &ns, &ms, &ps, apply))
         });
     }
     app.p4.draft = (open && !close).then_some(d);
@@ -349,6 +497,7 @@ pub(crate) fn apply_draft(
     d: &BoundaryDraft,
     nodes: &[u32],
     members: &[u32],
+    plates: &[u32],
     add: bool,
 ) {
     match d.tool {
@@ -366,7 +515,11 @@ pub(crate) fn apply_draft(
             b.general_springs.retain(|s| !nodes.contains(&s.node));
             if add {
                 b.general_springs
-                    .extend(nodes.iter().map(|&n| GeneralSpring { node: n, k: d.kk }));
+                    .extend(nodes.iter().map(|&n| GeneralSpring {
+                        node: n,
+                        k: d.kk,
+                        kind: d.kind,
+                    }));
             }
         }
         BoundaryTool::ElasticLink => {
@@ -413,6 +566,34 @@ pub(crate) fn apply_draft(
             }
         }
         BoundaryTool::Settlement => {}
+        BoundaryTool::SurfaceSpring => {
+            if add {
+                b.surface_spring_control = d.ss_control;
+                if !plates.is_empty() {
+                    // Reassign: selected plates leave any old
+                    // definition, then form one new definition.
+                    b.remove_plates(plates);
+                    let id = b.alloc_surface_spring_id();
+                    b.surface_springs.push(SurfaceSpringDef {
+                        id,
+                        name: if d.ss_name.trim().is_empty() {
+                            format!("Surface spring {id}")
+                        } else {
+                            d.ss_name.trim().to_string()
+                        },
+                        plates: plates.to_vec(),
+                        ks: d.ss_ks,
+                        direction: d.ss_direction,
+                        flip: d.ss_flip,
+                        kind: d.kind,
+                    });
+                }
+            } else {
+                // Delete: selected plates leave their definitions
+                // (empty definitions are dropped).
+                b.remove_plates(plates);
+            }
+        }
         BoundaryTool::NodeAxes => {
             b.node_axes.retain(|a| !nodes.contains(&a.node));
             if add {
@@ -473,6 +654,7 @@ pub(crate) fn boundary_rows(
                 "K55",
                 "K66",
                 "Off-diagonal",
+                "Type",
             ]
             .map(s)
             .to_vec(),
@@ -486,6 +668,7 @@ pub(crate) fn boundary_rows(
                         .filter(|&(a, c)| g.k[a][c] != 0.0)
                         .count();
                     r.push(trf!("{off} term(s)", "{off} 项"));
+                    r.push(kind_cell(g.kind));
                     r
                 })
                 .collect(),
@@ -563,6 +746,37 @@ pub(crate) fn boundary_rows(
                 })
                 .collect(),
         ),
+        T::SurfaceSpring => (
+            [
+                "Def",
+                "Name",
+                "Plates",
+                "ks (N/m³)",
+                "Direction",
+                "Flip",
+                "Type",
+            ]
+            .map(s)
+            .to_vec(),
+            b.surface_springs
+                .iter()
+                .map(|d| {
+                    vec![
+                        d.id.to_string(),
+                        d.name.clone(),
+                        d.plates
+                            .iter()
+                            .map(|p| p.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        fmt_num(d.ks),
+                        d.direction.label().to_string(),
+                        if d.flip { s("yes") } else { s("no") },
+                        kind_cell(d.kind),
+                    ]
+                })
+                .collect(),
+        ),
         T::BeamRelease => (
             ["Element", "Rx-i", "Ry-i", "Rz-i", "Rx-j", "Ry-j", "Rz-j"]
                 .map(s)
@@ -596,6 +810,98 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
     let Ok(scenario) = std::env::var("NX_P4_DEMO") else {
         return;
     };
+    if scenario == "surface" || scenario == "surface_cloud" {
+        // B1a screenshot: eccentric raft (4×2 plates) on
+        // compression-only face springs — the x=0 edge lifts, soil
+        // pressure cloud (vertical legend) + dialog + result table.
+        use viewport_poc::edit_model::{EditModel, NodalLoadSpec, SupportSpec};
+        let mut m = EditModel::new();
+        let mut n = Vec::new();
+        for i in 0..=4 {
+            for j in 0..=2 {
+                n.push(m.add_node(i as f64, j as f64, 0.0).unwrap());
+            }
+        }
+        let at = |i: usize, j: usize| n[i * 3 + j];
+        let mut plates = Vec::new();
+        for i in 0..4 {
+            for j in 0..2 {
+                plates.push(
+                    m.add_plate(&[at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)])
+                        .unwrap(),
+                );
+            }
+        }
+        m.edit_plates(|d| {
+            for p in &mut d.plates {
+                p.thickness = 0.5;
+            }
+        })
+        .unwrap();
+        let in_plane = SupportSpec::custom([Some(0.0), Some(0.0), None, None, None, Some(0.0)]);
+        for &id in &n {
+            m.set_support(id, in_plane).unwrap();
+        }
+        m.edit_boundary(|b| {
+            let id = b.alloc_surface_spring_id();
+            b.surface_springs.push(SurfaceSpringDef {
+                id,
+                name: "Raft".into(),
+                plates: plates.clone(),
+                ks: 2.0e7,
+                ..Default::default()
+            });
+        })
+        .unwrap();
+        // Eccentric vertical load: heavy at x=4, light at x=3.
+        for j in 0..=2 {
+            m.set_nodal_load(
+                at(4, j),
+                NodalLoadSpec {
+                    fz: -400e3,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            m.set_nodal_load(
+                at(3, j),
+                NodalLoadSpec {
+                    fz: -100e3,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        app.project.load_model("B1a surface spring demo".into(), m);
+        app.history.clear();
+        app.rebuild_scene();
+        app.run_solve();
+        app.results_view.soil_cloud = true;
+        app.refresh_soil();
+        app.bottom_dock_collapsed = false;
+        app.bottom_tab = BottomTab::Table;
+        app.table_kind = TableKind::ResultSoilPressure;
+        if let Some(t) =
+            crate::ui::nx::registry::tab_for_module(crate::ui::module::WorkModule::Model)
+        {
+            app.nx_tab = t;
+        }
+        if scenario == "surface_cloud" {
+            app.left_panel_collapsed = true;
+            app.inspector_collapsed = true;
+            app.selected.clear();
+        } else {
+            app.selected.clear();
+            for &pid in &plates {
+                app.selected
+                    .add_plate(viewport_poc::selection::PlateId(pid));
+            }
+            app.open_boundary_tool(BoundaryTool::SurfaceSpring);
+        }
+        app.camera.set_view(viewport_poc::camera::StandardView::Iso);
+        app.fit_view_tight(1.6);
+        return;
+    }
     app.load_preset(crate::model::PresetModel::Portal);
     app.bottom_dock_collapsed = false;
     app.bottom_tab = BottomTab::Table;
@@ -762,26 +1068,55 @@ mod tests {
     fn apply_and_delete_drafts() {
         let mut b = BoundaryData::default();
         let mut d = BoundaryDraft::new(BoundaryTool::PointSpring);
-        apply_draft(&mut b, &d, &[1, 2], &[], true);
-        apply_draft(&mut b, &d, &[2], &[], true);
+        apply_draft(&mut b, &d, &[1, 2], &[], &[], true);
+        apply_draft(&mut b, &d, &[2], &[], &[], true);
         assert_eq!(b.point_springs.len(), 2, "re-assign replaces");
-        apply_draft(&mut b, &d, &[1], &[], false);
+        apply_draft(&mut b, &d, &[1], &[], &[], false);
         assert_eq!(b.point_springs.len(), 1);
         d.tool = BoundaryTool::RigidLink;
-        apply_draft(&mut b, &d, &[5, 6, 7], &[], true);
+        apply_draft(&mut b, &d, &[5, 6, 7], &[], &[], true);
         assert_eq!(b.rigid_links[0].slaves, vec![6, 7]);
         d.tool = BoundaryTool::ElasticLink;
-        apply_draft(&mut b, &d, &[1, 2], &[], true);
-        apply_draft(&mut b, &d, &[3, 4], &[], true);
+        apply_draft(&mut b, &d, &[1, 2], &[], &[], true);
+        apply_draft(&mut b, &d, &[3, 4], &[], &[], true);
         assert_eq!(
             b.elastic_links.iter().map(|l| l.id).collect::<Vec<_>>(),
             vec![1, 2]
         );
         d.tool = BoundaryTool::EndOffset;
-        apply_draft(&mut b, &d, &[], &[9], true);
+        apply_draft(&mut b, &d, &[], &[9], &[], true);
         assert_eq!(b.end_offsets.len(), 1);
         for t in BoundaryTool::ALL {
             assert!(!t.label().is_empty());
         }
+    }
+
+    #[test]
+    fn surface_spring_draft() {
+        // B1a: apply assigns plates to one definition (+ control),
+        // re-apply reassigns, delete removes, no-plate apply is
+        // control-only.
+        let mut b = BoundaryData::default();
+        let mut d = BoundaryDraft::new(BoundaryTool::SurfaceSpring);
+        d.kind = SpringKind::CompressionOnly;
+        d.ss_ks = 3.0e7;
+        d.ss_control.max_iterations = 7;
+        apply_draft(&mut b, &d, &[], &[], &[10, 11], true);
+        assert_eq!(b.surface_springs.len(), 1);
+        assert_eq!(b.surface_springs[0].plates, vec![10, 11]);
+        assert_eq!(b.surface_springs[0].ks, 3.0e7);
+        assert_eq!(b.surface_spring_control.max_iterations, 7);
+        // Reassign plate 11 to a new definition.
+        apply_draft(&mut b, &d, &[], &[], &[11], true);
+        assert_eq!(b.surface_springs.len(), 2);
+        assert_eq!(b.surface_springs[0].plates, vec![10]);
+        // Control-only apply keeps definitions.
+        d.ss_control.enabled = false;
+        apply_draft(&mut b, &d, &[], &[], &[], true);
+        assert_eq!(b.surface_springs.len(), 2);
+        assert!(!b.surface_spring_control.enabled);
+        // Delete removes plates and empty definitions.
+        apply_draft(&mut b, &d, &[], &[], &[10, 11], false);
+        assert!(b.surface_springs.is_empty());
     }
 }

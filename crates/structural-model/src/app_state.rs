@@ -215,6 +215,9 @@ pub struct AnalysisResult {
     pub cable: Option<crate::cable::CableResults>,
     /// Linear cable report: compressed cables + tension-only log (P10).
     pub cable_linear: crate::cable::LinearCableReport,
+    /// B1a surface-spring report: compression-only iteration log +
+    /// soil pressure per case / combination.
+    pub surface_springs: crate::surface_spring::SurfaceSpringReport,
     solved_revision: u64,
     solved_backend: SolverBackend,
 }
@@ -261,6 +264,7 @@ impl AnalysisResult {
             stage_display: None,
             cable: None,
             cable_linear: crate::cable::LinearCableReport::default(),
+            surface_springs: crate::surface_spring::SurfaceSpringReport::default(),
             solved_revision,
             solved_backend,
         }
@@ -1272,6 +1276,34 @@ pub fn compute_analysis(
     let mut cable_linear = crate::cable::LinearCableReport::default();
     let lin = edit.cable().linear.clone();
     let tension_only = lin.tension_only && !edit.cable().elements.is_empty();
+    // B1a surface springs: expansion once (geometry only), one-sided
+    // iteration on by default whenever one-sided definitions exist.
+    let expansion = edit.surface_spring_expansion().map_err(|e| e.message())?;
+    let sctl = edit.boundary().surface_spring_control;
+    let face_one_sided = expansion
+        .iter()
+        .any(|g| g.kind != crate::boundary::SpringKind::Linear);
+    let face_iter = sctl.enabled && face_one_sided;
+    let bnd = edit.boundary();
+    let manual_one_sided = bnd
+        .point_springs
+        .iter()
+        .any(|s| s.kind != crate::boundary::SpringKind::Linear)
+        || bnd
+            .general_springs
+            .iter()
+            .any(|s| s.kind != crate::boundary::SpringKind::Linear)
+        || bnd
+            .elastic_links
+            .iter()
+            .any(|s| s.kind != crate::boundary::SpringKind::Linear);
+    let mut surface_report = crate::surface_spring::SurfaceSpringReport {
+        iterated: face_iter,
+        switch_off: !sctl.enabled && face_one_sided,
+        manual_one_sided,
+        total_springs: expansion.len(),
+        ..Default::default()
+    };
     let n_cases = edit.n_load_cases().max(1);
     for (ci, case) in edit.load_cases().iter().enumerate() {
         crate::progress::step(
@@ -1289,35 +1321,102 @@ pub fn compute_analysis(
                 solver.solve().map_err(|e| format!("{e}"))
             };
         let mut result = solve(&frame_model)?;
-        if tension_only {
-            // P10: tension-only iteration of the linear analysis (Civil
-            // NX Main Control Data): compressed cables keep only
-            // `slack_factor` of their stiffness; iterate until the slack
-            // set and the displacements converge.
-            let mut slack: Vec<usize> = Vec::new();
-            let mut converged = false;
-            let mut it = 0;
-            while it < lin.max_iterations {
-                it += 1;
-                let mut next: Vec<usize> = edit
-                    .cable_axial(&result)
-                    .into_iter()
-                    .filter(|(_, _, n)| *n < 0.0)
-                    .map(|(_, mi, _)| mi)
-                    .collect();
-                next.sort_unstable();
-                if next == slack {
-                    // The result was solved with exactly this slack set.
+        // P10 tension-only cables + B1a compression-only surface
+        // springs share one active-set iteration: compressed cables
+        // and lifted face springs keep only their slack factor of
+        // stiffness; iterate until both sets are stable (hysteresis
+        // band on n·u for the springs), with oscillation detection.
+        // P-Δ axial forces stay fixed at the pre-iteration values
+        // (same note as the cable-only iteration).
+        let mut slack: Vec<usize> = Vec::new();
+        let mut lifted: Vec<usize> = Vec::new();
+        let mut iterations = 0usize;
+        let mut converged = true;
+        let mut oscillated = false;
+        if tension_only || face_iter {
+            let max_iter = (if tension_only { lin.max_iterations } else { 0 }).max(if face_iter {
+                sctl.max_iterations
+            } else {
+                0
+            });
+            let tol = (if tension_only {
+                lin.tolerance
+            } else {
+                f64::MAX
+            })
+            .min(if face_iter { sctl.tolerance } else { f64::MAX });
+            converged = false;
+            let mut history: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
+            let next_sets =
+                |result: &FrameAnalysisResult3D, lifted: &[usize]| -> (Vec<usize>, Vec<usize>) {
+                    let mut next_slack: Vec<usize> = if tension_only {
+                        edit.cable_axial(result)
+                            .into_iter()
+                            .filter(|(_, _, n)| *n < 0.0)
+                            .map(|(_, mi, _)| mi)
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    next_slack.sort_unstable();
+                    let next_lifted: Vec<usize> = if face_iter {
+                        expansion
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, g)| {
+                                g.kind != crate::boundary::SpringKind::Linear
+                                    && !crate::surface_spring::spring_active(
+                                        g.kind,
+                                        g.n_dot_u(&result.displacements),
+                                        !lifted.contains(i),
+                                        sctl.disp_band,
+                                    )
+                            })
+                            .map(|(i, _)| i)
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    (next_slack, next_lifted)
+                };
+            while iterations < max_iter {
+                iterations += 1;
+                let next = next_sets(&result, &lifted);
+                if next.0 == slack && next.1 == lifted {
+                    // Solved with exactly this active set: fixed point.
                     converged = true;
                     break;
                 }
-                slack = next;
+                if history.contains(&next) {
+                    // The set cycles back to a state already solved:
+                    // keep the current result, flag it explicitly.
+                    oscillated = true;
+                    break;
+                }
+                history.push((slack.clone(), lifted.clone()));
+                slack = next.0;
+                lifted = next.1;
                 let mut fm = frame_model.clone();
                 for &mi in &slack {
                     fm.scale_member_moduli(mi, lin.slack_factor)
                         .map_err(|e| format!("{e}"))?;
                 }
-                let r = solve(&fm)?;
+                for &i in &lifted {
+                    fm.scale_spring(expansion[i].spring_index, sctl.slack_factor)
+                        .map_err(|e| format!("{e}"))?;
+                }
+                let r = solve(&fm).map_err(|e| {
+                    if face_iter && !lifted.is_empty() {
+                        trf!(
+                            "case '{}': solve failed with {} lifted surface spring(s) — the structure may overturn / become a mechanism once contact is lost (add supports or check the load): {e}",
+                            "工况“{}”：{} 个面弹簧脱开后求解失败——失去接触后结构可能倾覆/成为机构（请增加支承或检查荷载）：{e}",
+                            case.name,
+                            lifted.len()
+                        )
+                    } else {
+                        e
+                    }
+                })?;
                 let du: f64 = r
                     .displacements
                     .iter()
@@ -1326,26 +1425,70 @@ pub fn compute_analysis(
                     .sum();
                 let uu: f64 = r.displacements.iter().map(|a| a * a).sum();
                 result = r;
-                // Displacement error norm (Civil NX convergence measure).
-                if uu > 0.0 && (du / uu).sqrt() < lin.tolerance {
-                    converged = true;
-                    break;
+                // Displacement error norm (Civil NX convergence
+                // measure).  Cable-only keeps the legacy acceptance;
+                // with face springs the set must also be consistent
+                // (or differ only inside the hysteresis band).
+                if uu > 0.0 && (du / uu).sqrt() < tol {
+                    if !face_iter {
+                        converged = true;
+                        break;
+                    }
+                    let next = next_sets(&result, &lifted);
+                    let band_only = next.0 == slack
+                        && next
+                            .1
+                            .iter()
+                            .filter(|i| !lifted.contains(i))
+                            .chain(lifted.iter().filter(|i| !next.1.contains(i)))
+                            .all(|&i| {
+                                expansion[i].n_dot_u(&result.displacements).abs() <= sctl.disp_band
+                            });
+                    if (next.0 == slack && next.1 == lifted) || band_only {
+                        converged = true;
+                        break;
+                    }
                 }
             }
-            let ids: Vec<u32> = edit
-                .cable_axial(&result)
-                .into_iter()
-                .filter(|(_, mi, _)| slack.contains(mi))
-                .map(|(m, _, _)| m)
-                .collect();
-            cable_linear
-                .tension_only
-                .push(crate::cable::TensionOnlyCase {
+            if tension_only {
+                let ids: Vec<u32> = edit
+                    .cable_axial(&result)
+                    .into_iter()
+                    .filter(|(_, mi, _)| slack.contains(mi))
+                    .map(|(m, _, _)| m)
+                    .collect();
+                cable_linear
+                    .tension_only
+                    .push(crate::cable::TensionOnlyCase {
+                        case: case.id.0,
+                        name: case.name.clone(),
+                        iterations,
+                        slack: ids,
+                        converged,
+                    });
+            }
+        }
+        if !expansion.is_empty() {
+            let lifted_set: std::collections::HashSet<usize> = lifted.iter().copied().collect();
+            let pressures = edit.soil_pressure_rows(
+                &expansion,
+                &result.displacements,
+                face_iter.then_some(&lifted_set),
+            );
+            let mut lifted_nodes: Vec<u32> = lifted.iter().map(|&i| expansion[i].node).collect();
+            lifted_nodes.sort_unstable();
+            lifted_nodes.dedup();
+            surface_report
+                .cases
+                .push(crate::surface_spring::SurfaceSpringCaseReport {
                     case: case.id.0,
                     name: case.name.clone(),
-                    iterations: it,
-                    slack: ids,
-                    converged,
+                    iterations: if face_iter { iterations } else { 0 },
+                    converged: if face_iter { converged } else { true },
+                    oscillated,
+                    lifted_nodes,
+                    lifted: lifted.clone(),
+                    pressures,
                 });
         }
         cases.push(CaseResult {
@@ -1447,6 +1590,79 @@ pub fn compute_analysis(
         }
     }
     result.cable_linear = cable_linear;
+    // B1a combo soil pressure: Add combinations superpose the
+    // per-case rows (each with its own contact state); envelope /
+    // Abs / SRSS / interval combinations are cleared, like plate
+    // results — no concurrent pressure exists for them.
+    if !expansion.is_empty() {
+        for combo in edit.combinations() {
+            let ext = edit.loads().combo(combo.id.0);
+            let kind = ext.map(|e| e.kind).unwrap_or_default();
+            let has_dyn = ext.is_some_and(|e| !e.dyn_terms.is_empty());
+            let rows = if kind == crate::loads::ComboKind::Add && !has_dyn {
+                let mut acc: Option<Vec<crate::surface_spring::SoilPressureRow>> = None;
+                let mut ok = true;
+                let add_rows = |src: &[crate::surface_spring::SoilPressureRow],
+                                    factor: f64,
+                                    acc: &mut Option<Vec<crate::surface_spring::SoilPressureRow>>| {
+                    match acc {
+                        None => {
+                            *acc = Some(
+                                src.iter()
+                                    .map(|r| {
+                                        let mut r = r.clone();
+                                        r.pressure *= factor;
+                                        r.force *= factor;
+                                        r
+                                    })
+                                    .collect(),
+                            );
+                        }
+                        Some(rows) => {
+                            for r in rows.iter_mut() {
+                                if let Some(s) = src
+                                    .iter()
+                                    .find(|s| s.def_id == r.def_id && s.node == r.node)
+                                {
+                                    r.pressure += factor * s.pressure;
+                                    r.force += factor * s.force;
+                                    r.lifted |= s.lifted;
+                                    r.fully_lifted &= s.fully_lifted;
+                                }
+                            }
+                        }
+                    }
+                };
+                for term in &combo.terms {
+                    match surface_report.cases.iter().find(|c| c.case == term.case.0) {
+                        Some(c) => {
+                            let src = c.pressures.clone();
+                            add_rows(&src, term.factor, &mut acc);
+                        }
+                        None => ok = false,
+                    }
+                }
+                if let Some(e) = ext {
+                    for &(id, factor) in &e.sub {
+                        match surface_report
+                            .combo_pressures
+                            .iter()
+                            .find(|(c, _)| *c == id)
+                            .and_then(|(_, r)| r.clone())
+                        {
+                            Some(src) => add_rows(&src, factor, &mut acc),
+                            None => ok = false,
+                        }
+                    }
+                }
+                if ok { acc } else { None }
+            } else {
+                None
+            };
+            surface_report.combo_pressures.push((combo.id.0, rows));
+        }
+    }
+    result.surface_springs = surface_report;
     crate::progress::step(1.0, "done")?;
     Ok(result)
 }
