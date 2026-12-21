@@ -1877,3 +1877,54 @@
 {"en": "extra (not a Civil NX command): tooltip with the value under the cursor — node displacements / reactions, beam N / V / T / M at the hovered station, plate contour value; PP2a envelope governing source per component; default on", "zh": "extra（非 Civil NX 命令）：光标处数值提示——节点位移/反力、悬停站位梁 N/V/T/M、板云图值；PP2a 包络逐分量控制来源；默认开"}
 {"en": "Displacement (relative)", "zh": "位移（相对）"}
 {"en": "Velocity (relative)", "zh": "速度（相对）"}
+{"en": "Dual-Model Comparison", "zh": "双模型对比"}
+{"en": "Reference model analysis", "zh": "参考模型分析"}
+{"en": "Dual-model diff cloud", "zh": "双模型差值云图"}
+{"en": "Node displacements", "zh": "节点位移"}
+{"en": "Node reactions", "zh": "节点反力"}
+{"en": "Element end forces", "zh": "单元杆端力"}
+{"en": "Solid", "zh": "实体"}
+{"en": "Reference", "zh": "参考"}
+{"en": "Legend…", "zh": "图例…"}
+{"en": "Diff (rel)", "zh": "差异（相对）"}
+{"en": "|u| diff", "zh": "|u| 差异"}
+{"en": "Element end-force diff", "zh": "单元杆端力差异"}
+{"en": "Element end forces (governing)", "zh": "单元杆端力（控制值）"}
+{"en": "Reference .saproject is solved in memory (no results stored) and diffed by entity id; only path, mapping and tolerances are saved.", "zh": "加载参考 .saproject 模型：在内存中求解（项目文件不存结果），按实体编号与当前模型对比。本项目只保存参考路径、映射与容差。"}
+{"en": "Reference model", "zh": "参考模型"}
+{"en": "Load & solve reference", "zh": "加载并求解参考模型"}
+{"en": "No reference model loaded yet.", "zh": "尚未加载参考模型。"}
+{"en": "Current model has no current analysis — run the analysis first (loading the reference also solves the current model when stale).", "zh": "当前模型尚无现行分析结果——请先运行分析（加载参考模型时若当前结果过期也会一并求解）。"}
+{"en": "Coordinate tolerance (mm)", "zh": "坐标容差 (mm)"}
+{"en": "Relative floor, displacement (mm)", "zh": "相对差下限·位移 (mm)"}
+{"en": "Relative floor, force (N)", "zh": "相对差下限·力 (N)"}
+{"en": "Case / combination mapping appears once both models are solved.", "zh": "两模型都求解后显示工况/组合映射。"}
+{"en": "Result mapping (current → reference)", "zh": "结果映射（当前 → 参考）"}
+{"en": "Auto-matched by name, then id; edit a row to override (saved by name). Click a row to diff that pair.", "zh": "按名称、再按编号自动匹配；编辑一行可覆盖（按名称保存）。点击一行对比该对。"}
+{"en": "Diff this pair", "zh": "对比该对"}
+{"en": "(unmatched)", "zh": "（未匹配）"}
+{"en": "No matched result pair to diff.", "zh": "没有可对比的匹配结果对。"}
+{"en": "max |abs|", "zh": "最大 |绝对差|"}
+{"en": "max |rel|", "zh": "最大 |相对差|"}
+{"en": "Largest relative differences", "zh": "最大相对差异"}
+{"en": "Diff cloud", "zh": "差值云图"}
+{"en": "Show diff cloud", "zh": "显示差值云图"}
+{"en": "Relative %", "zh": "相对 %"}
+{"en": "Absolute (SI)", "zh": "绝对值 (SI)"}
+{"en": "Hide cloud", "zh": "隐藏云图"}
+{"en": "Legend defaults to vertical on the right, symmetric ±, magenta out-of-range. Plate / solid fields exist only for cases and Add combinations (envelope fold clears them — shown as no value).", "zh": "图例默认右侧竖排、对称 ±、超限品红。板/实体场仅工况与 Add 组合有（包络折叠会清除——显示为无值）。"}
+{"en": "Export diff CSV…", "zh": "导出差异 CSV…"}
+{"en": "Partial: cases + combinations only (response spectrum / moving / construction stage deferred); design-utilisation diff deferred; no coordinate/topology fallback matching — unmatched ids are listed above.", "zh": "Partial：仅工况+组合（反应谱/移动荷载/施工阶段延期）；设计利用率对比延期；无坐标/拓扑兜底匹配——未匹配编号见上。"}
+{"en": "extra (PP4a): reference .saproject loaded read-only and solved in memory (serial job slot, editing locked), entities matched by (kind, id) with unmatched lists and same-id coordinate warnings, cases/combinations auto-matched by name then id with manual override saved by name, node displacement/reaction + element end-force diff table (absolute + relative % with GUI-editable floors) and CSV, diff cloud via custom-field injection (node/plate/solid nodal fields, member governing segments; vertical legend right, symmetric ±, magenta out-of-range by default); partial: RS/moving/stage and design-utilisation diff deferred, no coordinate fallback matching", "zh": "extra（PP4a）：参考 .saproject 只读加载、内存求解（串行 job 槽、编辑锁定），实体按（类型,编号）匹配、未匹配清单与同号坐标警告，工况/组合按名称再编号自动匹配、手动覆盖按名称保存，节点位移/反力+单元杆端力差异表（绝对+相对%，下限 GUI 可编辑）与 CSV，差值云图经场源注入（节点/板/实体节点场、杆件控制段；图例默认右侧竖排、对称 ±、超限品红）；partial：反应谱/移动/施工阶段与设计利用率对比延期，无坐标兜底匹配"}
+{"en": "DX diff", "zh": "DX 差异"}
+{"en": "DY diff", "zh": "DY 差异"}
+{"en": "DZ diff", "zh": "DZ 差异"}
+{"en": "RX diff", "zh": "RX 差异"}
+{"en": "RY diff", "zh": "RY 差异"}
+{"en": "RZ diff", "zh": "RZ 差异"}
+{"en": "FX diff", "zh": "FX 差异"}
+{"en": "FY diff", "zh": "FY 差异"}
+{"en": "FZ diff", "zh": "FZ 差异"}
+{"en": "MX diff", "zh": "MX 差异"}
+{"en": "MY diff", "zh": "MY 差异"}
+{"en": "MZ diff", "zh": "MZ 差异"}

@@ -119,6 +119,7 @@ fn opens_dialog(cmd: Command) -> bool {
                     | super::nx::results_view::RvCmd::Probe
                     | super::nx::results_view::RvCmd::SectionResultant
                     | super::nx::results_view::RvCmd::EnvelopeSource
+                    | super::nx::results_view::RvCmd::ModelCompare
             )
             | Command::AddSupport
             | Command::AddNodeLoad

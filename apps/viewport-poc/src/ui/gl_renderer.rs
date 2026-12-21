@@ -530,22 +530,26 @@ fn push_plates(
     if ps.is_empty() || !pd.show {
         return None;
     }
-    let values = pd.contour.and_then(|c| {
-        let r = inp.result?;
-        if r.shell_results.len() != ps.plates.len() {
-            return None;
-        }
-        let v = structural_analysis::nodal_averaged_shell_results(r, c);
-        let (lo, hi) = v
-            .iter()
-            .filter(|x| x.is_finite())
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
-                (a.min(x), b.max(x))
-            });
-        (lo.is_finite() && hi.is_finite()).then_some((v, lo, hi))
-    });
+    // PP4a: a custom field (diff cloud) replaces the component field.
+    let values = match inp.custom_field {
+        Some(cf) => cf.range().map(|(lo, hi)| (cf.values.to_vec(), lo, hi)),
+        None => pd.contour.and_then(|c| {
+            let r = inp.result?;
+            if r.shell_results.len() != ps.plates.len() {
+                return None;
+            }
+            let v = structural_analysis::nodal_averaged_shell_results(r, c);
+            let (lo, hi) = v
+                .iter()
+                .filter(|x| x.is_finite())
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+                    (a.min(x), b.max(x))
+                });
+            (lo.is_finite() && hi.is_finite()).then_some((v, lo, hi))
+        }),
+    };
     // Legend settings (results round): effective range + colouring.
-    let leg = inp.legend_plate;
+    let leg = inp.custom_field.map_or(inp.legend_plate, |cf| cf.legend);
     let values = values.map(|(v, lo, hi)| {
         let (lo, hi) = leg.range(lo, hi);
         (v, lo, hi)
@@ -640,21 +644,25 @@ fn push_solids(
     if ss.is_empty() || !sd.show {
         return None;
     }
-    let values = sd.contour.and_then(|c| {
-        let r = inp.result?;
-        if r.solid_results.len() != ss.ids.len() {
-            return None;
-        }
-        let v = viewport_poc::hover::nodal_averaged_solid_values(r, c, positions.len());
-        let (lo, hi) = v
-            .iter()
-            .filter(|x| x.is_finite())
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
-                (a.min(x), b.max(x))
-            });
-        (lo.is_finite() && hi.is_finite()).then_some((v, lo, hi))
-    });
-    let leg = inp.legend_solid;
+    // PP4a: a custom field (diff cloud) replaces the component field.
+    let values = match inp.custom_field {
+        Some(cf) => cf.range().map(|(lo, hi)| (cf.values.to_vec(), lo, hi)),
+        None => sd.contour.and_then(|c| {
+            let r = inp.result?;
+            if r.solid_results.len() != ss.ids.len() {
+                return None;
+            }
+            let v = viewport_poc::hover::nodal_averaged_solid_values(r, c, positions.len());
+            let (lo, hi) = v
+                .iter()
+                .filter(|x| x.is_finite())
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+                    (a.min(x), b.max(x))
+                });
+            (lo.is_finite() && hi.is_finite()).then_some((v, lo, hi))
+        }),
+    };
+    let leg = inp.custom_field.map_or(inp.legend_solid, |cf| cf.legend);
     let values = values.map(|(v, lo, hi)| {
         let (lo, hi) = leg.range(lo, hi);
         (v, lo, hi)
@@ -765,6 +773,45 @@ pub struct GeomInputs<'a> {
     pub legend_plate: viewport_poc::result_view::LegendSettings,
     /// Legend of the shown solid contour component.
     pub legend_solid: viewport_poc::result_view::LegendSettings,
+    /// PP4a custom nodal field injection (dual-model diff cloud):
+    /// when present it replaces the displacement / plate / solid
+    /// contour field sources (members, plates and solids all colour
+    /// by these nodal values, NaN = no value).  `generation` must change
+    /// whenever the values change (cache key).
+    pub custom_field: Option<CustomField<'a>>,
+}
+
+/// An externally computed nodal scalar field (PP4a diff cloud; the
+/// injection point PP4b external comparison will reuse).
+#[derive(Clone, Copy)]
+pub struct CustomField<'a> {
+    /// Values in scene node order (NaN = unmatched / no value).
+    pub values: &'a [f64],
+    pub legend: viewport_poc::result_view::LegendSettings,
+    pub generation: u64,
+}
+
+impl CustomField<'_> {
+    /// Effective legend range over the finite values.
+    pub fn range(&self) -> Option<(f64, f64)> {
+        let (lo, hi) = self
+            .values
+            .iter()
+            .filter(|x| x.is_finite())
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+                (a.min(x), b.max(x))
+            });
+        if !(lo.is_finite() && hi.is_finite()) {
+            return None;
+        }
+        // Degenerate all-equal field: widen so the legend still draws.
+        let (lo, hi) = if hi > lo {
+            (lo, hi)
+        } else {
+            (lo - 0.5, hi + 0.5)
+        };
+        Some(self.legend.range(lo, hi))
+    }
 }
 
 /// Colour of value `x` under legend `s` with effective range `[lo, hi]`.
@@ -978,6 +1025,23 @@ fn mesh_key(inp: &GeomInputs<'_>) -> u64 {
         h.bool(l.symmetric);
         h.u64(l.out_of_range as u64);
     }
+    // PP4a custom field (diff cloud).
+    match inp.custom_field {
+        Some(cf) => {
+            h.u64(0x5050_3461);
+            h.u64(cf.generation);
+            h.u64(cf.values.len() as u64);
+            let l = &cf.legend;
+            h.bool(l.manual);
+            h.f64(l.min);
+            h.f64(l.max);
+            h.bool(l.auto_divisions);
+            h.u64(l.divisions as u64);
+            h.bool(l.symmetric);
+            h.u64(l.out_of_range as u64);
+        }
+        None => h.u64(0),
+    }
     h.finish()
 }
 
@@ -1189,6 +1253,12 @@ fn push_point(
 /// Displacement magnitudes + peak for the contour colouring, when the
 /// contour is active.
 fn contour_data(inp: &GeomInputs<'_>) -> Option<(Vec<f64>, f64, f64)> {
+    // PP4a: a custom field (diff cloud) colours the members whatever
+    // the result display mode.
+    if let Some(cf) = inp.custom_field {
+        let (lo, hi) = cf.range()?;
+        return (hi > lo).then(|| (cf.values.to_vec(), lo, hi));
+    }
     if inp.display.mode != ResultViewMode::Displacement {
         return None;
     }
@@ -1250,7 +1320,8 @@ fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
             // selection highlight is the separate overlay mesh).
             let (ci, cj) = match &contour {
                 Some((mags, lo, hi)) => {
-                    let leg = &inp.legend_disp;
+                    let leg_owned = inp.custom_field.map_or(inp.legend_disp, |cf| cf.legend);
+                    let leg = &leg_owned;
                     let c = |n: usize| {
                         mags.get(n)
                             .map_or(contour_colour(0.0), |&m| legend_colour(leg, m, *lo, *hi))
@@ -1963,6 +2034,7 @@ impl GlGeometry {
             legend_disp: Default::default(),
             legend_plate: Default::default(),
             legend_solid: Default::default(),
+            custom_field: None,
         };
         GeomCache::default().geometry(&inp, camera, aspect)
     }
