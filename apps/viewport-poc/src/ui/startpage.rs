@@ -132,7 +132,7 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
                     header(app, ui);
                     ui.separator();
                     // Two columns: actions | recent + favourites.
-                    let col_h = height - 150.0;
+                    let col_h = height - 174.0;
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(300.0);
@@ -196,11 +196,14 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
 
 fn header(app: &ViewportApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(trf!("雨燕 Apus — Start", "雨燕 Apus — 开始页"))
-                .size(18.0)
-                .strong(),
-        );
+        // Brand lockup; text title only if the artwork is unavailable.
+        if !super::brand::logo(ui, 40.0) {
+            ui.label(
+                egui::RichText::new(trf!("雨燕 Apus — Start", "雨燕 Apus — 开始页"))
+                    .size(18.0)
+                    .strong(),
+            );
+        }
         ui.label(
             theme::small(trf!("Version {}", "版本 {}", env!("CARGO_PKG_VERSION")))
                 .color(ui.visuals().weak_text_color()),

@@ -16,6 +16,7 @@ pub(crate) static LANG_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new((
 
 pub mod actions;
 pub mod ai;
+pub mod brand;
 pub mod commands;
 pub mod diagnostics;
 pub mod diagrams;

@@ -44,6 +44,11 @@ design-codes = { path = "../../crates/design-codes" }
 structural-model = { path = "../../crates/structural-model" }
 section-properties = { path = "../../crates/section-properties" }
 rfd = "0.15"
+# Brand icon/logo decode (2026-12-21): the APUS artwork is
+# palette-quantised PNG, base64-embedded as text in src/app_icon.rs
+# (no binary asset in the repo); `png` 0.18 is already in the lock
+# tree via egui's screenshot path, so this adds no new download.
+png = "0.18"
 # Update check (release D3): blocking HTTPS GET of the GitHub latest
 # release, prompt only (never downloads).  ureq + rustls only — no
 # gzip/cookies/JSON features (serde_json above parses the body), no
@@ -71,10 +76,13 @@ windows-sys = { version = "0.59", features = [
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Embeds assets/apus.ico + version info into apus.exe (build.rs).
-# Target-gated: Linux/macOS builds never compile it.
+# Embeds the generated apus.ico + version info into apus.exe
+# (build.rs).  Target-gated: Linux/macOS builds never compile it.
+# `png` lets build.rs decode the same embedded brand artwork that
+# src/app_icon.rs shares with the window icon.
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+png = "0.18"
 
 [dev-dependencies]
 # WGSL validation of the wgpu viewport shader (same naga as wgpu 30).

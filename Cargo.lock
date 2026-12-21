@@ -3759,6 +3759,7 @@ dependencies = [
  "libc",
  "naga",
  "nx-i18n",
+ "png",
  "pollster 1.0.3",
  "rfd",
  "section-properties",

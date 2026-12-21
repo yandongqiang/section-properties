@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- 雨燕 Apus app icon — human-editable source sketch.
-     The shipped icon is drawn procedurally by src/app_icon.rs (window
-     icon + generated .ico in build.rs) so the repo needs no binary
-     assets; keep this sketch and app_icon.rs in sync when the
-     artwork changes.  A swift in flight: two swept crescent wings
-     and an amber body on a deep-teal rounded square. -->
+<!-- SUPERSEDED 2026-12-21: the shipped brand artwork is now the
+     extracted APUS logo kit (orange swift over a cyan "A" on
+     midnight navy), palette-quantised and base64-embedded in
+     src/app_icon.rs.  This sketch only documents the old procedural
+     fallback icon (kept in app_icon.rs for decode failure): a swift
+     in flight, two swept crescent wings and an amber body on a
+     deep-teal rounded square. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">

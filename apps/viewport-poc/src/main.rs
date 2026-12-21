@@ -922,9 +922,11 @@ fn main() -> eframe::Result {
         .with_decorations(false)
         .with_title(WINDOW_TITLE)
         .with_icon(egui::IconData {
-            rgba: app_icon::render_rgba(64),
-            width: 64,
-            height: 64,
+            // Embedded brand artwork at native 256×256; the OS
+            // downscales for taskbar / title bar as needed.
+            rgba: app_icon::render_rgba(256),
+            width: 256,
+            height: 256,
         }),
         // Request the adapter-specific format features (8× MSAA) when the
         // adapter offers them; otherwise egui-wgpu's default device.
