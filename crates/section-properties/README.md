@@ -9,10 +9,6 @@ It reimplements the functionality of the Python
 [`sectionproperties`](https://github.com/robbievanleeuwen/section-properties)
 library in a single, dependency-light Rust crate.
 
-This crate is part of the `section-properties` workspace. Structural analysis
-(beam/frame FEM, mechanism diagnostics) lives in the companion crate
-[`structural-analysis`](../structural-analysis).
-
 ## Features
 
 - **Geometric properties** (`SectionProperties`): area, centroid, second moments
@@ -83,9 +79,3 @@ Generate API docs with:
 ```bash
 cargo doc --open
 ```
-
-Beam FEM conventions (DOF ordering, coordinate systems, sign conventions,
-load ownership, boundary conditions, model snapshot semantics, solver
-selection and error behaviour) are documented in
-[`docs/beam_fem.md`](../../docs/beam_fem.md). End-to-end usage is shown by the
-`beam_*` and `frame_*` examples in the `structural-analysis` crate.

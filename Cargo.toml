@@ -1,17 +1,10 @@
 [workspace]
-members = [
-    "crates/nx-i18n",
-    "crates/section-properties",
-    "crates/structural-analysis",
-    "crates/design-codes",
-    "crates/structural-model",
-    "apps/viewport-poc",
-]
+members = ["crates/section-properties"]
 resolver = "2"
 
-# Single version source for the whole workspace (release D1 round):
-# every member inherits `version.workspace = true`, so a release bump
-# is this one line.  First public release: 雨燕 Apus 0.5.0; current 0.6.0.
+# 雨燕 Apus (the structural analysis app and its crates) moved to
+# https://github.com/yandongqiang/apus on 2026-12-21.  This repository
+# now holds only the section-properties library.
 [workspace.package]
 version = "0.6.0"
 license = "MIT"

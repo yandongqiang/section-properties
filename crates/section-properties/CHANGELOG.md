@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **No more `nx-i18n` dependency.** Civil-section validation failures are
+  returned as `CivilError { key, params, message }` (English message template
+  key + pre-formatted parameters + rendered English text) so callers can
+  translate them; the crate is now self-contained (serde, serde_json, csv,
+  thiserror only).
+- Repository trimmed to this library only (workspace with a single member).
+
 ## 0.4.0 - 2026-09-22
 
 ### Breaking changes
